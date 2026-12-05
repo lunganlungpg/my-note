@@ -69,6 +69,7 @@ fun MathCanvasView(
     penWidthPx: Float,
     highlighterColorArgb: Int,
     highlighterWidthPx: Float,
+    eraserSizeDp: Float,
     selectedStrokeIds: Set<String>,
     selectedRegionIds: Set<String>,
     zoom: Float,
@@ -264,7 +265,7 @@ fun MathCanvasView(
                             DrawingTool.ERASER -> {
                                 onEraserStarted()
                                 eraserCursorCanvas = canvasPt
-                                onEraseAt(canvasPt.x, canvasPt.y, 18f * density / zoom)
+                                onEraseAt(canvasPt.x, canvasPt.y, eraserSizeDp * density / zoom)
                             }
                             DrawingTool.LASSO -> {
                                 val pad = 16f * density / zoom
@@ -314,7 +315,7 @@ fun MathCanvasView(
                             }
                             DrawingTool.ERASER -> {
                                 eraserCursorCanvas = canvasPt
-                                onEraseAt(canvasPt.x, canvasPt.y, 18f * density / zoom)
+                                onEraseAt(canvasPt.x, canvasPt.y, eraserSizeDp * density / zoom)
                             }
                             DrawingTool.LASSO -> {
                                 if (isDraggingLassoSelection) {
@@ -487,7 +488,7 @@ fun MathCanvasView(
 
                 // 8. Render Eraser cursor indicator
                 eraserCursorCanvas?.let { cursor ->
-                    val r = 18f * density / zoom
+                    val r = eraserSizeDp * density / zoom
                     drawCircle(
                         color = CobaltPrimary.copy(alpha = 0.12f),
                         radius = r,
@@ -641,9 +642,9 @@ fun DrawScope.drawMathRegionInline(
     val safeLine = region.lineHeight.coerceIn(32f, 115f)
 
     when (region.state) {
-        SolveState.IDLE, SolveState.DETECTED -> Unit
+        SolveState.IDLE, SolveState.DETECTED, SolveState.DEBOUNCING -> Unit
 
-        SolveState.DEBOUNCING, SolveState.SOLVING -> {
+        SolveState.SOLVING -> {
             val badgeCenter = region.retryBadgeCenter()
             drawQuestionBadge(
                 nativeCanvas = nativeCanvas,
@@ -708,12 +709,15 @@ fun DrawScope.drawMathRegionInline(
                     inkColor = inkColor,
                     textPaint = textPaint,
                 )
-            } else if (!region.answerText.isNullOrBlank()) {
-                textPaint.textSize = safeLine * 0.88f
-                textPaint.textAlign = Paint.Align.LEFT
-                val fm = textPaint.fontMetrics
-                val baselineY = region.anchorPoint.y - (fm.ascent + fm.descent) / 2f
-                nativeCanvas.drawText(region.answerText, region.anchorPoint.x, baselineY, textPaint)
+            } else {
+                val displayText = region.formattedAnswerText()
+                if (displayText.isNotBlank()) {
+                    textPaint.textSize = safeLine * 0.88f
+                    textPaint.textAlign = Paint.Align.LEFT
+                    val fm = textPaint.fontMetrics
+                    val baselineY = region.anchorPoint.y - (fm.ascent + fm.descent) / 2f
+                    nativeCanvas.drawText(displayText, region.anchorPoint.x, baselineY, textPaint)
+                }
             }
 
             if (isPreview) {

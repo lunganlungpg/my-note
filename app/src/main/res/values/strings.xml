@@ -67,4 +67,22 @@
     <string name="settings_autosolve_desc">Automatically solve expressions after drawing an equals sign</string>
     <string name="settings_debounce_title">Debounce Delay</string>
     <string name="settings_paper_section">Paper Background</string>
+
+    <!-- PDF Export -->
+    <string name="cd_export_pdf">Save or share as PDF</string>
+    <string name="title_export_pdf">Export as PDF</string>
+    <string name="pdf_scope_section">Pages to Include</string>
+    <string name="pdf_scope_all">All Pages</string>
+    <string name="pdf_scope_current">Current Page</string>
+    <string name="pdf_include_paper">Include paper pattern (Grid / Ruled)</string>
+    <string name="pdf_include_previews">Include unaccepted gray math previews</string>
+    <string name="action_save_pdf">Save as PDF</string>
+    <string name="action_share_pdf">Share PDF</string>
+    <string name="pdf_exporting">Generating PDF…</string>
+
+    <!-- Eraser Options -->
+    <string name="eraser_options_title">Eraser</string>
+    <string name="eraser_size_label">Size</string>
+    <string name="action_clear_entire_page">Clear Entire Page</string>
+    <string name="settings_app_version">Version %1$s</string>
 </resources>

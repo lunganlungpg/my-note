@@ -12,13 +12,16 @@ import kotlin.math.min
 
 data class ClusterResult(
     val clusterBounds: RectF,
+    val equalsBounds: RectF,
     val clusteredStrokeIds: Set<String>,
     val strokeHash: String,
+    val hasRightHandSide: Boolean,
+    val anchorPoint: PointF,
 )
 
 /**
- * Algorithm C (Part 1): Smart Spatial Clustering + Algorithm B Deduplication Hashing
- * plus stroke-erase and freeform lasso geometric hit testing.
+ * Algorithm C (Part 1): Smart Spatial Clustering (both LHS and RHS of '=') + Algorithm B
+ * Deduplication Hashing plus stroke-erase and freeform lasso geometric hit testing.
  */
 object StrokeClusterer {
 
@@ -27,12 +30,20 @@ object StrokeClusterer {
         lineHeight: Float,
         allStrokes: List<Stroke>,
         acceptedRegions: List<MathRegion> = emptyList(),
+        density: Float = 2f,
     ): ClusterResult {
         val inkStrokes = allStrokes.filter { !it.isHighlighter }
         val s1 = inkStrokes.firstOrNull { it.id == equalsStrokeIds.first }
         val s2 = inkStrokes.firstOrNull { it.id == equalsStrokeIds.second }
         if (s1 == null || s2 == null) {
-            return ClusterResult(RectF(), emptySet(), "")
+            return ClusterResult(
+                clusterBounds = RectF(),
+                equalsBounds = RectF(),
+                clusteredStrokeIds = emptySet(),
+                strokeHash = "",
+                hasRightHandSide = false,
+                anchorPoint = PointF(0f, 0f),
+            )
         }
 
         val eqBounds = RectF(
@@ -41,11 +52,14 @@ object StrokeClusterer {
             max(s1.bounds.right, s2.bounds.right),
             max(s1.bounds.bottom, s2.bounds.bottom),
         )
+        val eqCenterY = (s1.bounds.centerY() + s2.bounds.centerY()) / 2f
 
         val minCanvasX = inkStrokes.minOfOrNull { it.bounds.left }?.coerceAtMost(0f) ?: 0f
+        val maxCanvasX = inkStrokes.maxOfOrNull { it.bounds.right }?.coerceAtLeast(eqBounds.right) ?: eqBounds.right
 
-        // 1. Seed Region: equals bounds expanded to left edge and +/- 1.5 * lineHeight vertically
-        val clusterBox = RectF(
+        // 1. Seed Region: expand across the equation band horizontally (both LHS and RHS!)
+        // and +/- 1.5 * lineHeight vertically so tall expressions (fractions, exponents, integrals) fit.
+        val lhsSeedBox = RectF(
             minCanvasX,
             eqBounds.top - 1.5f * lineHeight,
             eqBounds.right,
@@ -53,23 +67,25 @@ object StrokeClusterer {
         )
 
         val includedIds = mutableSetOf(s1.id, s2.id)
-        val margin = 0.4f * lineHeight
+        val clusterBox = RectF(eqBounds)
+        val lhsMargin = 0.45f * lineHeight
 
-        // 2. Iterative Bounding-Box Expansion (capped at 3 iterations)
+        // 2a. Iterative Bounding-Box Expansion for LHS (capped at 3 iterations)
+        val lhsWorkingBox = RectF(lhsSeedBox)
         repeat(3) {
             var addedAny = false
             val expandedBox = RectF(
-                clusterBox.left - margin,
-                clusterBox.top - margin,
-                clusterBox.right + margin,
-                clusterBox.bottom + margin,
+                lhsWorkingBox.left - lhsMargin,
+                lhsWorkingBox.top - lhsMargin,
+                lhsWorkingBox.right + lhsMargin,
+                lhsWorkingBox.bottom + lhsMargin,
             )
             for (stroke in inkStrokes) {
                 if (stroke.id in includedIds) continue
-                // Only merge strokes to the left of (or aligned with) the '=' sign
-                if (stroke.bounds.left > eqBounds.right + margin) continue
+                if (stroke.bounds.left > eqBounds.right + lhsMargin) continue
                 if (RectF.intersects(stroke.bounds, expandedBox)) {
                     includedIds.add(stroke.id)
+                    lhsWorkingBox.union(stroke.bounds)
                     clusterBox.union(stroke.bounds)
                     addedAny = true
                 }
@@ -77,7 +93,37 @@ object StrokeClusterer {
             if (!addedAny) return@repeat
         }
 
-        // Compute tight bounding box of clustered strokes
+        // 2b. Connected RHS Expansion: pick up right-hand side of equations like "2x + 3 = 7" or "x^2 - 5x + 6 = 0"
+        val rhsHorizontalReach = max(lineHeight * 1.4f, 52f * density)
+        val rhsBandTop = eqCenterY - 1.45f * lineHeight
+        val rhsBandBottom = eqCenterY + 1.45f * lineHeight
+        val rhsBox = RectF(eqBounds.right, rhsBandTop, eqBounds.right, rhsBandBottom)
+        var hasRightHandSide = false
+
+        repeat(4) {
+            var addedRhs = false
+            val reachRight = min(maxCanvasX + 1f, rhsBox.right + rhsHorizontalReach)
+            val searchBox = RectF(
+                eqBounds.right - 0.15f * lineHeight,
+                min(rhsBandTop, rhsBox.top - 0.35f * lineHeight),
+                reachRight,
+                max(rhsBandBottom, rhsBox.bottom + 0.35f * lineHeight),
+            )
+            for (stroke in inkStrokes) {
+                if (stroke.id in includedIds) continue
+                if (stroke.bounds.right <= eqBounds.right) continue
+                if (RectF.intersects(stroke.bounds, searchBox)) {
+                    includedIds.add(stroke.id)
+                    hasRightHandSide = true
+                    rhsBox.union(stroke.bounds)
+                    clusterBox.union(stroke.bounds)
+                    addedRhs = true
+                }
+            }
+            if (!addedRhs) return@repeat
+        }
+
+        // Compute tight bounding box of all clustered equation strokes
         val tightBox = RectF(eqBounds)
         for (stroke in inkStrokes) {
             if (stroke.id in includedIds) {
@@ -85,8 +131,13 @@ object StrokeClusterer {
             }
         }
 
-        // Also include global context strokes above this equation in the hash so editing an earlier variable invalidates cache
-        val contextCutY = tightBox.bottom + 0.5f * lineHeight
+        // Anchor point sits cleanly after '=' if expression, or after RHS if full equation
+        val anchorOffsetPx = if (hasRightHandSide) 18f * density else 12f * density
+        val anchorX = (if (hasRightHandSide) tightBox.right else eqBounds.right) + anchorOffsetPx
+        val anchorPoint = PointF(anchorX, eqCenterY)
+
+        // Include global context strokes above and including this equation in the deduplication hash
+        val contextCutY = tightBox.bottom + 0.55f * lineHeight
         val contextStrokes = inkStrokes
             .filter { it.bounds.top <= contextCutY }
             .sortedBy { it.id }
@@ -96,7 +147,7 @@ object StrokeClusterer {
             .sortedBy { it.id }
 
         val hashInput = buildString {
-            append("EQ:${equalsStrokeIds.first}:${equalsStrokeIds.second}|")
+            append("EQ:${equalsStrokeIds.first}:${equalsStrokeIds.second}:RHS=$hasRightHandSide|")
             for (st in contextStrokes) {
                 append(st.id)
                 append(':')
@@ -116,9 +167,46 @@ object StrokeClusterer {
 
         return ClusterResult(
             clusterBounds = tightBox,
+            equalsBounds = eqBounds,
             clusteredStrokeIds = includedIds,
             strokeHash = sha256Short(hashInput),
+            hasRightHandSide = hasRightHandSide,
+            anchorPoint = anchorPoint,
         )
+    }
+
+    /**
+     * Returns true if a newly drawn stroke likely extends or edits an existing equation
+     * (for example, writing '0' or '7' or '2x + 1' right after '=', or correcting a digit on the LHS).
+     */
+    fun isStrokeOnSameEquationLine(
+        stroke: Stroke,
+        region: MathRegion,
+        allStrokes: List<Stroke>,
+        density: Float,
+    ): Boolean {
+        val s1 = allStrokes.firstOrNull { it.id == region.equalsStrokeIds.first } ?: return false
+        val s2 = allStrokes.firstOrNull { it.id == region.equalsStrokeIds.second } ?: return false
+        val eqCenterY = (s1.bounds.centerY() + s2.bounds.centerY()) / 2f
+        val lineH = region.lineHeight.coerceIn(32f, 120f)
+
+        // Must lie in the same vertical line band as the '=' sign (avoid triggering from next line)
+        val verticalDist = kotlin.math.abs(stroke.bounds.centerY() - eqCenterY)
+        if (verticalDist > lineH * 1.25f) return false
+
+        // Compute current horizontal span of the equation
+        var minX = min(s1.bounds.left, s2.bounds.left)
+        var maxX = max(s1.bounds.right, s2.bounds.right)
+        for (st in allStrokes) {
+            if (st.id in region.clusteredStrokeIds) {
+                minX = min(minX, st.bounds.left)
+                maxX = max(maxX, st.bounds.right)
+            }
+        }
+
+        val horizontalReach = max(lineH * 2.2f, 72f * density)
+        return stroke.bounds.right >= minX - horizontalReach &&
+            stroke.bounds.left <= maxX + horizontalReach
     }
 
     fun hitTestStroke(
@@ -145,6 +233,73 @@ object StrokeClusterer {
             if (d <= pad) return true
         }
         return false
+    }
+
+    /**
+     * Precision/partial eraser: removes points within radius of (x, y) and splits any surviving
+     * segments into clean independent strokes. Returns null if the stroke was untouched.
+     */
+    fun eraseStrokePartially(
+        x: Float,
+        y: Float,
+        stroke: Stroke,
+        radiusPx: Float,
+    ): List<Stroke>? {
+        val pad = radiusPx + stroke.width * 0.45f
+        if (x < stroke.bounds.left - pad ||
+            x > stroke.bounds.right + pad ||
+            y < stroke.bounds.top - pad ||
+            y > stroke.bounds.bottom + pad
+        ) {
+            return null
+        }
+
+        val pts = stroke.points
+        if (pts.isEmpty()) return null
+
+        val hitIndices = BooleanArray(pts.size)
+        var anyHit = false
+        for (i in pts.indices) {
+            if (hypot(pts[i].x - x, pts[i].y - y) <= pad) {
+                hitIndices[i] = true
+                anyHit = true
+            }
+        }
+        if (!anyHit) {
+            // Also check segment intersection for fast swipes between sparse points
+            for (i in 0 until pts.size - 1) {
+                if (distancePointToSegment(x, y, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= pad) {
+                    hitIndices[i] = true
+                    hitIndices[i + 1] = true
+                    anyHit = true
+                }
+            }
+        }
+        if (!anyHit) return null
+
+        val segments = mutableListOf<List<com.example.model.Point>>()
+        var current = mutableListOf<com.example.model.Point>()
+        for (i in pts.indices) {
+            if (!hitIndices[i]) {
+                current.add(pts[i])
+            } else {
+                if (current.size >= 2) {
+                    segments.add(current)
+                }
+                current = mutableListOf()
+            }
+        }
+        if (current.size >= 2) {
+            segments.add(current)
+        }
+
+        return segments.mapIndexed { idx, segPts ->
+            stroke.copy(
+                id = if (idx == 0) stroke.id else "${stroke.id}_p${System.nanoTime()}_$idx",
+                points = segPts,
+                bounds = com.example.model.computeBounds(segPts),
+            )
+        }
     }
 
     fun selectStrokesInPolygon(

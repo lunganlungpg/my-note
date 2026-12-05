@@ -52,10 +52,21 @@ data class MathRegion(
     val strokeHash: String = "",
     val clusteredStrokeIds: Set<String> = emptySet(),
     val errorMessage: String? = null,
+    val hasRightHandSide: Boolean = false,
 ) {
     fun translated(dx: Float, dy: Float): MathRegion = copy(
         anchorPoint = PointF(anchorPoint.x + dx, anchorPoint.y + dy),
     )
+
+    fun formattedAnswerText(): String {
+        val raw = answerText.orEmpty().trim()
+        if (raw.isEmpty()) return ""
+        return if (hasRightHandSide && !raw.startsWith("⇒") && !raw.startsWith("→")) {
+            "⇒ $raw"
+        } else {
+            raw
+        }
+    }
 
     fun estimatedAnswerBounds(): RectF {
         val safeLine = lineHeight.coerceIn(32f, 120f)
@@ -74,8 +85,9 @@ data class MathRegion(
                 anchorPoint.y + totalH / 2f,
             )
         } else {
-            val textLen = (answerText?.length ?: 2).coerceAtLeast(1)
-            val width = (textLen * safeLine * 0.48f + safeLine * 0.4f).coerceAtLeast(safeLine * 1.1f)
+            val display = formattedAnswerText()
+            val textLen = display.length.coerceAtLeast(2)
+            val width = (textLen * safeLine * 0.48f + safeLine * 0.45f).coerceAtLeast(safeLine * 1.2f)
             val halfH = safeLine * 0.58f
             RectF(
                 anchorPoint.x,
@@ -107,6 +119,11 @@ enum class DrawingTool {
     HIGHLIGHTER,
     ERASER,
     LASSO,
+}
+
+enum class EraserMode(val label: String) {
+    STROKE("Whole Stroke"),
+    PARTIAL("Precision"),
 }
 
 enum class ConnectionMode {
