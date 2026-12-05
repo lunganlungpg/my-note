@@ -36,11 +36,10 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: |
-            tools
             platform-tools
             build-tools;36.0.0
             platforms;android-36
-            platforms;android-36-extension1
+            platforms;android-36-ext1
 
       - name: Cache Gradle dependencies
         uses: actions/cache@v4
