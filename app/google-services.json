@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "658125614880",
+    "project_id": "gen-lang-client-0604453981",
+    "storage_bucket": "gen-lang-client-0604453981.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:658125614880:android:b4c64d7ba67e5141677145",
+        "android_client_info": {
+          "package_name": "com.aistudio.livemathsnote.kxmpzr"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC3dzJ7pw_cTB80JNUM6e8f_RK81VjlEg4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
