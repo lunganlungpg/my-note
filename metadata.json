@@ -1,0 +1,6 @@
+{
+  "name": "LiveMaths Note",
+  "description": "Real-time handwritten math note-taking app with automatic equals detection, inline handwritten Gemini math solving, matrix rendering, and local multi-page notebooks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

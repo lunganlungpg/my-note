@@ -1,0 +1,425 @@
+package com.example.ui.library
+
+import android.graphics.RectF
+import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.res.ResourcesCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.local.NoteRepository
+import com.example.model.NoteLibraryCardData
+import com.example.model.PaperStyle
+import com.example.ui.canvas.drawBezierStrokeCompose
+import com.example.ui.canvas.drawMathRegionInline
+import com.example.ui.theme.CobaltContainer
+import com.example.ui.theme.CobaltOnContainer
+import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.SlateInk
+import com.example.ui.theme.SlateInkMuted
+import com.example.ui.theme.StudioBorder
+import com.example.ui.theme.StudioGridLine
+import com.example.ui.theme.StudioPaper
+import com.example.ui.theme.StudioSurface
+import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.TargetRed
+import com.example.ui.viewmodel.NotesLibraryViewModel
+import kotlin.math.max
+import kotlin.math.min
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NotesLibraryScreen(
+    viewModel: NotesLibraryViewModel,
+    activeNoteId: String,
+    onSelectNote: (String) -> Unit,
+    onCreateNote: () -> Unit,
+    onBackToCanvas: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var notePendingDelete by remember { mutableStateOf<NoteLibraryCardData?>(null) }
+
+    BackHandler(onBack = onBackToCanvas)
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = StudioPaper,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = stringResource(R.string.title_notes_library),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = SlateInk,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBackToCanvas,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("library_back_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back_to_library),
+                            tint = SlateInk,
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = StudioPaper),
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onCreateNote,
+                containerColor = CobaltPrimary,
+                contentColor = Color.White,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = stringResource(R.string.cd_new_note),
+                    )
+                },
+                text = { Text(stringResource(R.string.action_new_note)) },
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .testTag("library_new_note_fab"),
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp),
+        ) {
+            OutlinedTextField(
+                value = uiState.searchQuery,
+                onValueChange = viewModel::updateSearchQuery,
+                placeholder = { Text(stringResource(R.string.hint_search_notes)) },
+                singleLine = true,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = stringResource(R.string.cd_search_notes),
+                        tint = SlateInkMuted,
+                    )
+                },
+                trailingIcon = {
+                    if (uiState.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.cd_close_dialog),
+                                tint = SlateInkMuted,
+                            )
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(20.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = StudioSurface,
+                    unfocusedContainerColor = StudioSurface,
+                    focusedBorderColor = CobaltPrimary,
+                    unfocusedBorderColor = StudioBorder,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
+                    .testTag("library_search_input"),
+            )
+
+            if (uiState.notes.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(32.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = CobaltContainer,
+                            modifier = Modifier.size(64.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Draw,
+                                contentDescription = null,
+                                tint = CobaltPrimary,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.empty_library_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = SlateInk,
+                        )
+                        Text(
+                            text = stringResource(R.string.empty_library_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SlateInkMuted,
+                        )
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 168.dp),
+                    contentPadding = PaddingValues(bottom = 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("notes_library_grid"),
+                ) {
+                    items(uiState.notes, key = { it.id }) { card ->
+                        NoteLibraryCard(
+                            card = card,
+                            isActive = card.id == activeNoteId,
+                            onClick = { onSelectNote(card.id) },
+                            onDeleteClick = { notePendingDelete = card },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    notePendingDelete?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { notePendingDelete = null },
+            title = { Text(stringResource(R.string.title_delete_note)) },
+            text = { Text(stringResource(R.string.msg_delete_note)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteNote(pending.id)
+                        notePendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TargetRed),
+                    modifier = Modifier.testTag("confirm_delete_note_button"),
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { notePendingDelete = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun NoteLibraryCard(
+    card: NoteLibraryCardData,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val handwrittenTypeface = remember(context) {
+        runCatching { ResourcesCompat.getFont(context, R.font.caveat) }.getOrNull() ?: Typeface.SERIF
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = StudioSurface,
+        border = BorderStroke(
+            width = if (isActive) 2.dp else 1.dp,
+            color = if (isActive) CobaltPrimary else StudioBorder,
+        ),
+        shadowElevation = if (isActive) 4.dp else 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .testTag("note_card_${card.id}"),
+    ) {
+        Column {
+            // Miniature Handwritten Preview Canvas
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.15f)
+                    .background(StudioPaper),
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    // Miniature paper lines
+                    if (card.paperStyle == PaperStyle.GRID) {
+                        val step = 18.dp.toPx()
+                        var x = step
+                        while (x < size.width) {
+                            drawLine(StudioGridLine, Offset(x, 0f), Offset(x, size.height), 0.7f)
+                            x += step
+                        }
+                        var y = step
+                        while (y < size.height) {
+                            drawLine(StudioGridLine, Offset(0f, y), Offset(size.width, y), 0.7f)
+                            y += step
+                        }
+                    } else if (card.paperStyle == PaperStyle.RULED) {
+                        val step = 20.dp.toPx()
+                        var y = step
+                        while (y < size.height) {
+                            drawLine(StudioGridLine, Offset(0f, y), Offset(size.width, y), 0.8f)
+                            y += step
+                        }
+                    }
+
+                    // Render actual handwritten strokes scaled to fit thumbnail
+                    if (card.previewStrokes.isNotEmpty()) {
+                        val bounds = RectF(card.previewStrokes.first().bounds)
+                        card.previewStrokes.forEach { bounds.union(it.bounds) }
+                        card.previewRegions.forEach { bounds.union(it.estimatedAnswerBounds()) }
+
+                        val pad = 16.dp.toPx()
+                        val contentW = max(bounds.width(), 120f)
+                        val contentH = max(bounds.height(), 120f)
+                        val scale = min(
+                            (size.width - pad * 2f) / contentW,
+                            (size.height - pad * 2f) / contentH,
+                        ).coerceAtMost(0.45f)
+
+                        val tx = (size.width - contentW * scale) / 2f - bounds.left * scale
+                        val ty = (size.height - contentH * scale) / 2f - bounds.top * scale
+
+                        withTransform({
+                            translate(tx, ty)
+                            scale(scale, scale, Offset.Zero)
+                        }) {
+                            card.previewStrokes.forEach { stroke ->
+                                drawBezierStrokeCompose(stroke = stroke)
+                            }
+                            card.previewRegions.forEach { region ->
+                                drawMathRegionInline(
+                                    region = region,
+                                    handwrittenTypeface = handwrittenTypeface,
+                                    pulseAlpha = 0.8f,
+                                    density = density,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Page Count Badge
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isActive) CobaltContainer else StudioSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        text = if (card.pageCount == 1) "1 pg" else "${card.pageCount} pgs",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isActive) CobaltOnContainer else SlateInkMuted,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            // Card Footer
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = card.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = SlateInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = NoteRepository.formatShortDate(card.updatedAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateInkMuted,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                IconButton(
+                    onClick = onDeleteClick,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = stringResource(R.string.cd_delete_note),
+                        tint = SlateInkMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
