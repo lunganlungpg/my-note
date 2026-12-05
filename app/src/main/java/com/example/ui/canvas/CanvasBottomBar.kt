@@ -1,0 +1,309 @@
+package com.example.ui.canvas
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.ui.theme.CobaltContainer
+import com.example.ui.theme.CobaltOnContainer
+import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.DarkPillAccent
+import com.example.ui.theme.DarkPillSurface
+import com.example.ui.theme.DarkPillText
+import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.SlateInk
+import com.example.ui.theme.SlateInkMuted
+import com.example.ui.theme.StudioBorder
+import com.example.ui.theme.StudioSurface
+import com.example.ui.theme.TargetRed
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Composable
+fun CanvasBottomBar(
+    currentPageIndex: Int,
+    totalPages: Int,
+    zoom: Float,
+    isSolving: Boolean,
+    isRetryingHighAccuracy: Boolean,
+    autoSolveEnabled: Boolean,
+    hasLassoSelection: Boolean,
+    onPreviousPage: () -> Unit,
+    onNextPage: () -> Unit,
+    onAddPage: () -> Unit,
+    onResetZoom: () -> Unit,
+    onReSolveLasso: () -> Unit,
+    onDeleteLasso: () -> Unit,
+    onClearLasso: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Floating Lasso Action Bar when strokes/answers are selected
+        AnimatedVisibility(
+            visible = hasLassoSelection,
+            enter = fadeIn(spring()) + slideInVertically(spring()) { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = StudioSurface,
+                border = BorderStroke(1.dp, CobaltPrimary.copy(alpha = 0.45f)),
+                shadowElevation = 6.dp,
+                modifier = Modifier.testTag("lasso_action_bar"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.OpenWith,
+                        contentDescription = null,
+                        tint = CobaltPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.action_move),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SlateInkMuted,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                    TextButton(
+                        onClick = onReSolveLasso,
+                        modifier = Modifier.testTag("lasso_resolve_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_resolve),
+                            color = CobaltPrimary,
+                        )
+                    }
+                    TextButton(
+                        onClick = onDeleteLasso,
+                        modifier = Modifier.testTag("lasso_delete_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = null,
+                            tint = TargetRed,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_delete),
+                            color = TargetRed,
+                        )
+                    }
+                    IconButton(
+                        onClick = onClearLasso,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.cd_close_dialog),
+                            tint = SlateInkMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Zoom Reset Pill when zoomed away from 100%
+        AnimatedVisibility(
+            visible = abs(zoom - 1f) > 0.04f,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Surface(
+                onClick = onResetZoom,
+                shape = RoundedCornerShape(20.dp),
+                color = CobaltContainer,
+                modifier = Modifier.testTag("zoom_reset_pill"),
+            ) {
+                Text(
+                    text = "${(zoom * 100).roundToInt()}% · Reset zoom",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CobaltOnContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        // Bottom Row: Dark Status Pill + Bottom-Right Page Switcher (1/1 & +)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Dark Pill Banner
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = DarkPillSurface.copy(alpha = 0.94f),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("live_maths_status_banner"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (isSolving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = DarkPillAccent,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = DarkPillAccent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+
+                    val bannerText = when {
+                        isSolving && isRetryingHighAccuracy -> stringResource(R.string.live_maths_banner_retrying)
+                        isSolving -> stringResource(R.string.live_maths_banner_solving)
+                        !autoSolveEnabled -> stringResource(R.string.live_maths_banner_paused)
+                        else -> stringResource(R.string.live_maths_banner)
+                    }
+
+                    Text(
+                        text = bannerText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DarkPillText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Bottom-Right Page Switcher Pill: < 1/1 > +
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = StudioSurface.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, StudioBorder),
+                shadowElevation = 6.dp,
+                modifier = Modifier.testTag("page_switcher_pill"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    if (totalPages > 1) {
+                        IconButton(
+                            onClick = onPreviousPage,
+                            enabled = currentPageIndex > 0,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("prev_page_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = stringResource(R.string.cd_prev_page),
+                                tint = if (currentPageIndex > 0) SlateInk else SlateInkMuted.copy(alpha = 0.35f),
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "${currentPageIndex + 1}/${totalPages.coerceAtLeast(1)}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
+                        color = SlateInk,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp)
+                            .testTag("page_indicator_text"),
+                    )
+
+                    if (totalPages > 1) {
+                        IconButton(
+                            onClick = onNextPage,
+                            enabled = currentPageIndex < totalPages - 1,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("next_page_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = stringResource(R.string.cd_next_page),
+                                tint = if (currentPageIndex < totalPages - 1) SlateInk else SlateInkMuted.copy(alpha = 0.35f),
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onAddPage,
+                        shape = RoundedCornerShape(18.dp),
+                        color = CobaltPrimary,
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .size(40.dp)
+                            .testTag("add_page_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.cd_add_page),
+                            tint = Color.White,
+                            modifier = Modifier.padding(8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
