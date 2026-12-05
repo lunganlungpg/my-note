@@ -1,5 +1,8 @@
 package com.example.ui.canvas
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,20 +22,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.export.ExportPdfDialog
+import com.example.export.NotePdfExporter
+import com.example.export.PdfExportOptions
+import com.example.model.NoteDocument
 import com.example.ui.settings.SettingsDialog
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.TargetRed
 import com.example.ui.viewmodel.CanvasViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun CanvasScreen(
@@ -40,6 +50,8 @@ fun CanvasScreen(
     onOpenLibrary: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
@@ -51,8 +63,40 @@ fun CanvasScreen(
     var renameDraft by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showExportPdfDialog by remember { mutableStateOf(false) }
+    var isExportingPdf by remember { mutableStateOf(false) }
+    var pendingPdfOptions by remember { mutableStateOf(PdfExportOptions()) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+
+    fun buildCurrentNoteDocument(): NoteDocument = NoteDocument(
+        id = uiState.noteId,
+        title = uiState.title.ifBlank { "LiveMaths Note" },
+        createdAt = uiState.createdAt,
+        updatedAt = System.currentTimeMillis(),
+        paperStyle = uiState.paperStyle,
+        pages = uiState.pages,
+    )
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { destUri ->
+        if (destUri == null) return@rememberLauncherForActivityResult
+        val doc = buildCurrentNoteDocument()
+        val opts = pendingPdfOptions
+        scope.launch {
+            isExportingPdf = true
+            val result = NotePdfExporter.exportToUri(context, destUri, doc, opts)
+            isExportingPdf = false
+            showExportPdfDialog = false
+            result.onSuccess { pageCount ->
+                val label = if (pageCount == 1) "1 page" else "$pageCount pages"
+                viewModel.showToast("Saved PDF ($label)")
+            }.onFailure { err ->
+                viewModel.showToast(err.localizedMessage ?: "Failed to save PDF")
+            }
+        }
+    }
 
     LaunchedEffect(uiState.toastMessage) {
         val msg = uiState.toastMessage
@@ -74,6 +118,7 @@ fun CanvasScreen(
             penWidthPx = uiState.penWidthPx,
             highlighterColorArgb = uiState.highlighterColorArgb,
             highlighterWidthPx = uiState.highlighterWidthPx,
+            eraserSizeDp = uiState.eraserSizeDp,
             selectedStrokeIds = uiState.selectedStrokeIds,
             selectedRegionIds = uiState.selectedRegionIds,
             zoom = zoom,
@@ -107,6 +152,8 @@ fun CanvasScreen(
             penWidthPx = uiState.penWidthPx,
             highlighterColorArgb = uiState.highlighterColorArgb,
             highlighterWidthPx = uiState.highlighterWidthPx,
+            eraserMode = uiState.eraserMode,
+            eraserSizeDp = uiState.eraserSizeDp,
             canUndo = uiState.canUndo,
             canRedo = uiState.canRedo,
             onBackClick = onOpenLibrary,
@@ -121,8 +168,11 @@ fun CanvasScreen(
             onPenWidthChange = viewModel::setPenWidth,
             onSelectHighlighterColor = viewModel::setHighlighterColor,
             onHighlighterWidthChange = viewModel::setHighlighterWidth,
+            onSelectEraserMode = viewModel::setEraserMode,
+            onEraserSizeChange = viewModel::setEraserSize,
             onClearPageClick = { showClearConfirm = true },
             onSelectPaperStyle = viewModel::setPaperStyle,
+            onExportPdf = { showExportPdfDialog = true },
             onOpenSettings = { showSettingsDialog = true },
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -217,6 +267,46 @@ fun CanvasScreen(
         )
     }
 
+    if (showExportPdfDialog) {
+        ExportPdfDialog(
+            noteTitle = uiState.title.ifBlank { "LiveMaths Note" },
+            totalPages = uiState.pages.size.coerceAtLeast(1),
+            currentPageIndex = uiState.currentPageIndex,
+            allowCurrentPageChoice = true,
+            isExporting = isExportingPdf,
+            onDismiss = { showExportPdfDialog = false },
+            onSaveAsPdf = { options ->
+                pendingPdfOptions = options
+                val fileName = NotePdfExporter.buildSuggestedFileName(uiState.title)
+                savePdfLauncher.launch(fileName)
+            },
+            onSharePdf = { options ->
+                val doc = buildCurrentNoteDocument()
+                scope.launch {
+                    isExportingPdf = true
+                    val result = NotePdfExporter.exportToShareUri(context, doc, options)
+                    isExportingPdf = false
+                    showExportPdfDialog = false
+                    result.onSuccess { (shareUri, _) ->
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_STREAM, shareUri)
+                            putExtra(Intent.EXTRA_SUBJECT, doc.title)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching {
+                            context.startActivity(Intent.createChooser(shareIntent, "Share PDF"))
+                        }.onFailure {
+                            viewModel.showToast("No app found to share PDF")
+                        }
+                    }.onFailure { err ->
+                        viewModel.showToast(err.localizedMessage ?: "Failed to create PDF")
+                    }
+                }
+            },
+        )
+    }
+
     if (showSettingsDialog) {
         SettingsDialog(
             settings = settings,
@@ -230,3 +320,4 @@ fun CanvasScreen(
         )
     }
 }
+

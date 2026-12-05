@@ -38,7 +38,7 @@ object EqualsSignDetector {
         allInkStrokes: List<Stroke>,
         density: Float,
     ): EqualsDetectionResult? {
-        val minWidthPx = 18f * density
+        val minWidthPx = 14f * density
         val anchorOffsetPx = 12f * density
 
         val w1 = s1.bounds.width()
@@ -46,29 +46,34 @@ object EqualsSignDetector {
         val w2 = s2.bounds.width()
         val h2 = max(s2.bounds.height(), 1f)
 
-        // 1. Horizontal Check: width(S) > 2.2 * height(S) and width(S) >= 18dp
-        if (w1 <= 2.2f * h1 || w1 < minWidthPx) return null
-        if (w2 <= 2.2f * h2 || w2 < minWidthPx) return null
+        // 1. Horizontal Check: predominantly horizontal and wide enough to be an '=' bar
+        if (w1 <= 1.85f * h1 || w1 < minWidthPx) return null
+        if (w2 <= 1.85f * h2 || w2 < minWidthPx) return null
 
         // 2. Similarity & Alignment
         val maxW = max(w1, w2)
         val minW = min(w1, w2)
-        if (minW / maxW < 0.55f) return null
+        if (minW / maxW < 0.50f) return null
 
         val centerDiffX = abs(s1.bounds.centerX() - s2.bounds.centerX())
-        if (centerDiffX > 0.35f * maxW) return null
+        if (centerDiffX > 0.40f * maxW) return null
 
-        // 3. Vertical Stacking
+        // 3. Vertical Stacking (allow slightly slanted parallel bars if center Y separation is clear)
         val (top, bottom) = if (s1.bounds.centerY() <= s2.bounds.centerY()) s1 to s2 else s2 to s1
         val verticalGap = bottom.bounds.top - top.bounds.bottom
-        if (verticalGap <= 0f || verticalGap > 1.2f * maxW) return null
+        val centerGapY = bottom.bounds.centerY() - top.bounds.centerY()
+        val minCenterGap = max(4f * density, (h1 + h2) * 0.45f)
+        if (centerGapY < minCenterGap) return null
+        if (verticalGap < -3f * density || verticalGap > 1.25f * maxW) return null
 
         // 4. No Interference between S1 and S2
+        val gapTop = min(top.bounds.bottom, bottom.bounds.top)
+        val gapBottom = max(top.bounds.bottom, bottom.bounds.top)
         val gapRect = RectF(
             min(top.bounds.left, bottom.bounds.left),
-            top.bounds.bottom,
+            gapTop,
             max(top.bounds.right, bottom.bounds.right),
-            bottom.bounds.top,
+            gapBottom,
         )
         val hasInterference = allInkStrokes.any { other ->
             other.id != s1.id &&

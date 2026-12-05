@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.AppSettings
 import com.example.model.ConnectionMode
@@ -536,38 +537,46 @@ fun SettingsDialog(
                 // Footer Actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(
-                        onClick = {
-                            onResetConnectionTest()
-                            onDismiss()
-                        },
-                    ) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            onSaveSettings(
-                                AppSettings(
-                                    connectionMode = mode,
-                                    customApiKey = apiKey.trim(),
-                                    defaultModel = selectedModel,
-                                    autoSolveEnabled = autoSolve,
-                                    debounceMs = debounceMs,
-                                    defaultPaperStyle = paperStyle,
-                                ),
-                            )
-                            onSelectPaperStyle(paperStyle)
-                            onResetConnectionTest()
-                            onDismiss()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
-                        modifier = Modifier.testTag("settings_save_button"),
-                    ) {
-                        Text(stringResource(R.string.action_save))
+                    Text(
+                        text = stringResource(R.string.settings_app_version, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SlateInkMuted,
+                        modifier = Modifier.testTag("settings_version_label"),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                onResetConnectionTest()
+                                onDismiss()
+                            },
+                        ) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                onSaveSettings(
+                                    AppSettings(
+                                        connectionMode = mode,
+                                        customApiKey = apiKey.trim(),
+                                        defaultModel = selectedModel,
+                                        autoSolveEnabled = autoSolve,
+                                        debounceMs = debounceMs,
+                                        defaultPaperStyle = paperStyle,
+                                    ),
+                                )
+                                onSelectPaperStyle(paperStyle)
+                                onResetConnectionTest()
+                                onDismiss()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+                            modifier = Modifier.testTag("settings_save_button"),
+                        ) {
+                            Text(stringResource(R.string.action_save))
+                        }
                     }
                 }
             }

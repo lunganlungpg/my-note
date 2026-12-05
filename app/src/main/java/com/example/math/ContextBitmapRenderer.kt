@@ -103,16 +103,18 @@ object ContextBitmapRenderer {
         }
 
         // Draw normal strokes in pure black first, then target '=' in bright red on top
+        val minNormalStroke = (3.2f / scale).coerceIn(3.5f, 10f)
+        val minRedStroke = (4.5f / scale).coerceIn(5.0f, 12f)
         val targetSet = setOf(equalsStrokeIds.first, equalsStrokeIds.second)
         for (stroke in relevantStrokes) {
             if (stroke.id in targetSet) continue
-            normalPaint.strokeWidth = max(stroke.width, 3.5f)
+            normalPaint.strokeWidth = max(stroke.width, minNormalStroke)
             drawBezierStroke(canvas, stroke, normalPaint)
         }
 
         for (stroke in relevantStrokes) {
             if (stroke.id !in targetSet) continue
-            redEqualsPaint.strokeWidth = max(stroke.width * 1.25f, 5f)
+            redEqualsPaint.strokeWidth = max(stroke.width * 1.25f, minRedStroke)
             drawBezierStroke(canvas, stroke, redEqualsPaint)
         }
 
@@ -212,12 +214,15 @@ object ContextBitmapRenderer {
                     canvas.drawText(row[c], cx, cy + verticalAdjust, textPaint)
                 }
             }
-        } else if (!region.answerText.isNullOrBlank()) {
-            textPaint.textSize = safeLine * 0.85f
-            textPaint.textAlign = Paint.Align.LEFT
-            val fm = textPaint.fontMetrics
-            val baselineY = region.anchorPoint.y - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(region.answerText, region.anchorPoint.x, baselineY, textPaint)
+        } else {
+            val display = region.formattedAnswerText()
+            if (display.isNotBlank()) {
+                textPaint.textSize = safeLine * 0.85f
+                textPaint.textAlign = Paint.Align.LEFT
+                val fm = textPaint.fontMetrics
+                val baselineY = region.anchorPoint.y - (fm.ascent + fm.descent) / 2f
+                canvas.drawText(display, region.anchorPoint.x, baselineY, textPaint)
+            }
         }
     }
 }

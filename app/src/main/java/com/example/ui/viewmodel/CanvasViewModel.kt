@@ -16,6 +16,7 @@ import com.example.math.EqualsSignDetector
 import com.example.math.StrokeClusterer
 import com.example.model.AppSettings
 import com.example.model.DrawingTool
+import com.example.model.EraserMode
 import com.example.model.GeminiModelOption
 import com.example.model.MathRegion
 import com.example.model.NoteDocument
@@ -65,6 +66,8 @@ data class CanvasUiState(
     val penWidthPx: Float = 6f,
     val highlighterColorArgb: Int = 0x66FDE047,
     val highlighterWidthPx: Float = 26f,
+    val eraserMode: EraserMode = EraserMode.STROKE,
+    val eraserSizeDp: Float = 22f,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val selectedStrokeIds: Set<String> = emptySet(),
@@ -78,7 +81,7 @@ data class CanvasUiState(
 
     val isAnySolving: Boolean
         get() = currentPage?.mathRegions?.any {
-            it.state == SolveState.SOLVING || it.state == SolveState.DEBOUNCING
+            it.state == SolveState.SOLVING
         } == true
 
     val hasLassoSelection: Boolean
@@ -105,6 +108,7 @@ class CanvasViewModel(
     private val activeSolveJobs = mutableMapOf<String, Job>()
     private var eraserSnapshotPushed = false
     private var lassoMoveSnapshotPushed = false
+    private var lastDensity: Float = 2f
 
     init {
         loadOrCreateLatestNote()
@@ -181,6 +185,14 @@ class CanvasViewModel(
         _uiState.update { it.copy(highlighterWidthPx = widthPx.coerceIn(14f, 48f)) }
     }
 
+    fun setEraserMode(mode: EraserMode) {
+        _uiState.update { it.copy(eraserMode = mode, activeTool = DrawingTool.ERASER) }
+    }
+
+    fun setEraserSize(sizeDp: Float) {
+        _uiState.update { it.copy(eraserSizeDp = sizeDp.coerceIn(10f, 44f)) }
+    }
+
     fun renameCurrentNote(newTitle: String) {
         val noteId = _uiState.value.noteId
         if (noteId.isEmpty()) return
@@ -210,6 +222,7 @@ class CanvasViewModel(
 
     fun onStrokeCompleted(points: List<Point>, density: Float) {
         if (points.isEmpty()) return
+        lastDensity = density
         val state = _uiState.value
         val page = state.currentPage ?: return
 
@@ -230,22 +243,67 @@ class CanvasViewModel(
         updateCurrentPage(updatedPage, persist = true)
 
         if (!isHighlighter && settings.value.autoSolveEnabled) {
-            runEqualsDetectionAndSchedule(updatedPage, density)
+            runEqualsDetectionOrEquationUpdate(updatedPage, stroke, density)
         }
     }
 
-    private fun runEqualsDetectionAndSchedule(page: NotePageData, density: Float) {
-        val detected = EqualsSignDetector.detect(page.strokes, density) ?: return
+    private fun runEqualsDetectionOrEquationUpdate(
+        page: NotePageData,
+        latestStroke: Stroke,
+        density: Float,
+    ) {
+        // 1. Check if the last two strokes just formed a new '=' sign
+        val detected = EqualsSignDetector.detect(page.strokes, density)
+        if (detected != null) {
+            val existingForPair = page.mathRegions.firstOrNull { it.equalsStrokeIds == detected.equalsStrokeIds }
+            if (existingForPair?.state == SolveState.ACCEPTED) return
 
-        // Avoid re-triggering if this exact '=' pair was already ACCEPTED.
-        val existingForPair = page.mathRegions.firstOrNull { it.equalsStrokeIds == detected.equalsStrokeIds }
-        if (existingForPair?.state == SolveState.ACCEPTED) return
+            scheduleSolveForEqualsPair(
+                page = page,
+                regionId = existingForPair?.id ?: UUID.randomUUID().toString(),
+                equalsStrokeIds = detected.equalsStrokeIds,
+                lineHeight = detected.estimatedLineHeight,
+                density = density,
+            )
+            return
+        }
 
+        // 2. Otherwise check if the user just wrote the RHS (e.g. '= 0', '= 7', '= 2x + 1')
+        // or edited the LHS of an existing non-ACCEPTED equation on the same horizontal line!
+        val activeRegion = page.mathRegions
+            .asReversed()
+            .firstOrNull { region ->
+                region.state != SolveState.ACCEPTED &&
+                    StrokeClusterer.isStrokeOnSameEquationLine(
+                        stroke = latestStroke,
+                        region = region,
+                        allStrokes = page.strokes,
+                        density = density,
+                    )
+            } ?: return
+
+        scheduleSolveForEqualsPair(
+            page = page,
+            regionId = activeRegion.id,
+            equalsStrokeIds = activeRegion.equalsStrokeIds,
+            lineHeight = activeRegion.lineHeight,
+            density = density,
+        )
+    }
+
+    private fun scheduleSolveForEqualsPair(
+        page: NotePageData,
+        regionId: String,
+        equalsStrokeIds: Pair<String, String>,
+        lineHeight: Float,
+        density: Float,
+    ) {
         val cluster = StrokeClusterer.clusterEquation(
-            equalsStrokeIds = detected.equalsStrokeIds,
-            lineHeight = detected.estimatedLineHeight,
+            equalsStrokeIds = equalsStrokeIds,
+            lineHeight = lineHeight,
             allStrokes = page.strokes,
             acceptedRegions = page.mathRegions,
+            density = density,
         )
 
         // Require at least one stroke besides the '=' sign itself
@@ -253,19 +311,19 @@ class CanvasViewModel(
 
         // Algorithm B: Deduplication check via strokeHash
         val cached = solvedHashCache[cluster.strokeHash]
-        val regionId = existingForPair?.id ?: UUID.randomUUID().toString()
         if (cached != null) {
             val cachedRegion = MathRegion(
                 id = regionId,
-                equalsStrokeIds = detected.equalsStrokeIds,
-                anchorPoint = detected.anchorPoint,
-                lineHeight = detected.estimatedLineHeight,
+                equalsStrokeIds = equalsStrokeIds,
+                anchorPoint = cluster.anchorPoint,
+                lineHeight = lineHeight,
                 state = SolveState.PREVIEW,
                 answerText = cached.answerText,
                 isMatrix = cached.isMatrix,
                 matrixRows = cached.matrixRows,
                 strokeHash = cluster.strokeHash,
                 clusteredStrokeIds = cluster.clusteredStrokeIds,
+                hasRightHandSide = cluster.hasRightHandSide,
             )
             upsertRegionOnPage(page.id, cachedRegion, persist = true)
             return
@@ -273,12 +331,13 @@ class CanvasViewModel(
 
         val pendingRegion = MathRegion(
             id = regionId,
-            equalsStrokeIds = detected.equalsStrokeIds,
-            anchorPoint = detected.anchorPoint,
-            lineHeight = detected.estimatedLineHeight,
+            equalsStrokeIds = equalsStrokeIds,
+            anchorPoint = cluster.anchorPoint,
+            lineHeight = lineHeight,
             state = SolveState.DEBOUNCING,
             strokeHash = cluster.strokeHash,
             clusteredStrokeIds = cluster.clusteredStrokeIds,
+            hasRightHandSide = cluster.hasRightHandSide,
         )
         upsertRegionOnPage(page.id, pendingRegion, persist = false)
 
@@ -371,6 +430,20 @@ class CanvasViewModel(
                             persist = true,
                         )
                     }
+                    is MathSolveResult.Definition -> {
+                        // Pure assignment (e.g. a = 5 or A = [[1,2],[3,4]]): keep quietly without an error badge
+                        upsertRegionOnPage(
+                            pageId = pageId,
+                            region = currentRegion.copy(
+                                state = SolveState.IDLE,
+                                answerText = null,
+                                isMatrix = false,
+                                matrixRows = emptyList(),
+                                errorMessage = null,
+                            ),
+                            persist = false,
+                        )
+                    }
                     is MathSolveResult.Error -> {
                         upsertRegionOnPage(
                             pageId = pageId,
@@ -425,14 +498,17 @@ class CanvasViewModel(
             lineHeight = region.lineHeight,
             allStrokes = page.strokes,
             acceptedRegions = page.mathRegions,
+            density = lastDensity,
         )
         // Always retry with high-accuracy gemini-4-hydrogen & full-page context
         solvedHashCache.remove(cluster.strokeHash)
         executeSolveForRegion(
             pageId = page.id,
             region = region.copy(
+                anchorPoint = cluster.anchorPoint,
                 strokeHash = cluster.strokeHash,
                 clusteredStrokeIds = cluster.clusteredStrokeIds,
+                hasRightHandSide = cluster.hasRightHandSide,
             ),
             clusterBounds = cluster.clusterBounds,
             model = GeminiModelOption.HYDROGEN,
@@ -446,36 +522,55 @@ class CanvasViewModel(
     }
 
     fun eraseAt(x: Float, y: Float, tolerancePx: Float) {
-        val page = _uiState.value.currentPage ?: return
+        val state = _uiState.value
+        val page = state.currentPage ?: return
 
-        val hitStrokeIds = page.strokes
-            .filter { StrokeClusterer.hitTestStroke(x, y, it, tolerancePx) }
-            .map { it.id }
-            .toSet()
+        val affectedStrokeIds = mutableSetOf<String>()
+        val remainingStrokes = when (state.eraserMode) {
+            EraserMode.STROKE -> {
+                val hitIds = page.strokes
+                    .filter { StrokeClusterer.hitTestStroke(x, y, it, tolerancePx) }
+                    .map { it.id }
+                    .toSet()
+                affectedStrokeIds.addAll(hitIds)
+                page.strokes.filterNot { it.id in hitIds }
+            }
+            EraserMode.PARTIAL -> {
+                val nextList = mutableListOf<Stroke>()
+                for (stroke in page.strokes) {
+                    val split = StrokeClusterer.eraseStrokePartially(x, y, stroke, tolerancePx)
+                    if (split == null) {
+                        nextList.add(stroke)
+                    } else {
+                        affectedStrokeIds.add(stroke.id)
+                        nextList.addAll(split)
+                    }
+                }
+                nextList
+            }
+        }
 
         val hitAcceptedRegionIds = page.mathRegions
             .filter { region ->
-                region.state == SolveState.ACCEPTED &&
+                (region.state == SolveState.ACCEPTED || region.state == SolveState.PREVIEW) &&
                     region.estimatedAnswerBounds().contains(x, y)
             }
             .map { it.id }
             .toSet()
 
-        if (hitStrokeIds.isEmpty() && hitAcceptedRegionIds.isEmpty()) return
+        if (affectedStrokeIds.isEmpty() && hitAcceptedRegionIds.isEmpty()) return
 
         if (!eraserSnapshotPushed) {
             pushUndoSnapshot(page)
             eraserSnapshotPushed = true
         }
 
-        val remainingStrokes = page.strokes.filterNot { it.id in hitStrokeIds }
-
-        // Erase / Edit Invalidation: remove any MathRegion whose '=' or clustered strokes were erased
+        // Erase / Edit Invalidation: remove any MathRegion whose '=' or clustered strokes were erased/trimmed
         val invalidatedRegions = page.mathRegions.filter { region ->
             region.id in hitAcceptedRegionIds ||
-                region.equalsStrokeIds.first in hitStrokeIds ||
-                region.equalsStrokeIds.second in hitStrokeIds ||
-                region.clusteredStrokeIds.any { it in hitStrokeIds }
+                region.equalsStrokeIds.first in affectedStrokeIds ||
+                region.equalsStrokeIds.second in affectedStrokeIds ||
+                region.clusteredStrokeIds.any { it in affectedStrokeIds }
         }
         invalidatedRegions.forEach { reg ->
             activeSolveJobs.remove(reg.id)?.cancel()
@@ -615,16 +710,18 @@ class CanvasViewModel(
             lineHeight = detected.estimatedLineHeight,
             allStrokes = page.strokes,
             acceptedRegions = page.mathRegions,
+            density = density,
         )
         solvedHashCache.remove(cluster.strokeHash)
         val region = MathRegion(
             id = UUID.randomUUID().toString(),
             equalsStrokeIds = detected.equalsStrokeIds,
-            anchorPoint = detected.anchorPoint,
+            anchorPoint = cluster.anchorPoint,
             lineHeight = detected.estimatedLineHeight,
             state = SolveState.SOLVING,
             strokeHash = cluster.strokeHash,
             clusteredStrokeIds = cluster.clusteredStrokeIds,
+            hasRightHandSide = cluster.hasRightHandSide,
         )
         clearLassoSelection()
         upsertRegionOnPage(page.id, region, persist = false)

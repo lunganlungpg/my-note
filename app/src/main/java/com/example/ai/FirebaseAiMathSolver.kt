@@ -42,19 +42,20 @@ class FirebaseAiMathSolver {
 
     private val mathSolutionSchema = Schema.obj(
         properties = mapOf(
-            "solved" to Schema.boolean(description = "Whether the expression ending in the red equals sign was solved"),
-            "answer_text" to Schema.string(description = "Final simplified answer text, or empty if is_matrix is true"),
+            "solved" to Schema.boolean(description = "Whether the expression or equation with the red equals sign was solved"),
+            "is_definition" to Schema.boolean(description = "True only when the red equals line is a pure variable, function, or matrix assignment like a = 5 with nothing to solve"),
+            "answer_text" to Schema.string(description = "Final simplified answer or equation roots (e.g. x = 2, 3), or empty if is_matrix is true"),
             "is_matrix" to Schema.boolean(description = "True when the result is a matrix"),
             "matrix_rows" to Schema.array(
                 items = Schema.array(items = Schema.string()),
                 description = "2D array of strings representing matrix rows when is_matrix is true",
             ),
             "error" to Schema.string(
-                description = "Brief reason when solved is false",
+                description = "Brief reason when solved is false and is_definition is false",
                 nullable = true,
             ),
         ),
-        optionalProperties = listOf("error"),
+        optionalProperties = listOf("error", "is_definition"),
     )
 
     private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
@@ -81,9 +82,10 @@ class FirebaseAiMathSolver {
     }
 
     private val flashLiteModel by lazy {
+        // LOW thinking keeps latency low while enabling reliable multi-step quadratic/algebra solving.
         createModel(
             modelName = GeminiModelOption.FLASH_LITE.modelId,
-            level = ThinkingLevel.MINIMAL,
+            level = ThinkingLevel.LOW,
         )
     }
 

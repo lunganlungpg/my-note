@@ -1,8 +1,11 @@
 package com.example.ui.library
 
+import android.content.Intent
 import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +47,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,8 +75,12 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.NoteRepository
+import com.example.export.ExportPdfDialog
+import com.example.export.NotePdfExporter
+import com.example.export.PdfExportOptions
 import com.example.model.NoteLibraryCardData
 import com.example.model.PaperStyle
+import kotlinx.coroutines.launch
 import com.example.ui.canvas.drawBezierStrokeCompose
 import com.example.ui.canvas.drawMathRegionInline
 import com.example.ui.theme.CobaltContainer
@@ -97,14 +108,47 @@ fun NotesLibraryScreen(
     onBackToCanvas: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var notePendingDelete by remember { mutableStateOf<NoteLibraryCardData?>(null) }
+    var notePendingExport by remember { mutableStateOf<NoteLibraryCardData?>(null) }
+    var pendingExportOptions by remember { mutableStateOf(PdfExportOptions()) }
+    var isExportingPdf by remember { mutableStateOf(false) }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { destUri ->
+        val card = notePendingExport
+        if (destUri == null || card == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isExportingPdf = true
+            val doc = viewModel.loadNoteForExport(card.id)
+            if (doc != null) {
+                val result = NotePdfExporter.exportToUri(context, destUri, doc, pendingExportOptions)
+                isExportingPdf = false
+                notePendingExport = null
+                result.onSuccess { count ->
+                    val label = if (count == 1) "1 page" else "$count pages"
+                    snackbarHostState.showSnackbar("Saved PDF ($label)")
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to save PDF")
+                }
+            } else {
+                isExportingPdf = false
+                notePendingExport = null
+                snackbarHostState.showSnackbar("Could not load note for export")
+            }
+        }
+    }
 
     BackHandler(onBack = onBackToCanvas)
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = StudioPaper,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -240,12 +284,57 @@ fun NotesLibraryScreen(
                             card = card,
                             isActive = card.id == activeNoteId,
                             onClick = { onSelectNote(card.id) },
+                            onExportPdfClick = { notePendingExport = card },
                             onDeleteClick = { notePendingDelete = card },
                         )
                     }
                 }
             }
         }
+    }
+
+    notePendingExport?.let { exporting ->
+        ExportPdfDialog(
+            noteTitle = exporting.title,
+            totalPages = exporting.pageCount,
+            currentPageIndex = 0,
+            allowCurrentPageChoice = false,
+            isExporting = isExportingPdf,
+            onDismiss = { notePendingExport = null },
+            onSaveAsPdf = { options ->
+                pendingExportOptions = options
+                savePdfLauncher.launch(NotePdfExporter.buildSuggestedFileName(exporting.title))
+            },
+            onSharePdf = { options ->
+                scope.launch {
+                    isExportingPdf = true
+                    val doc = viewModel.loadNoteForExport(exporting.id)
+                    if (doc != null) {
+                        val result = NotePdfExporter.exportToShareUri(context, doc, options)
+                        isExportingPdf = false
+                        notePendingExport = null
+                        result.onSuccess { (shareUri, _) ->
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/pdf"
+                                putExtra(Intent.EXTRA_STREAM, shareUri)
+                                putExtra(Intent.EXTRA_SUBJECT, doc.title)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(shareIntent, "Share PDF"))
+                            }.onFailure {
+                                snackbarHostState.showSnackbar("No app found to share PDF")
+                            }
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to create PDF")
+                        }
+                    } else {
+                        isExportingPdf = false
+                        notePendingExport = null
+                    }
+                }
+            },
+        )
     }
 
     notePendingDelete?.let { pending ->
@@ -279,6 +368,7 @@ private fun NoteLibraryCard(
     card: NoteLibraryCardData,
     isActive: Boolean,
     onClick: () -> Unit,
+    onExportPdfClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -407,10 +497,21 @@ private fun NoteLibraryCard(
                         maxLines = 1,
                     )
                 }
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(2.dp))
+                IconButton(
+                    onClick = onExportPdfClick,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PictureAsPdf,
+                        contentDescription = stringResource(R.string.cd_export_pdf),
+                        tint = SlateInkMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 IconButton(
                     onClick = onDeleteClick,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,

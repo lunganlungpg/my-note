@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.NoteRepository
+import com.example.model.NoteDocument
 import com.example.model.NoteLibraryCardData
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -56,5 +57,9 @@ class NotesLibraryViewModel(
         viewModelScope.launch {
             noteRepository.deleteNote(noteId)
         }
+    }
+
+    suspend fun loadNoteForExport(noteId: String): NoteDocument? {
+        return noteRepository.loadNoteDocument(noteId)
     }
 }

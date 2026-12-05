@@ -47,6 +47,7 @@ data class MathRegionDto(
     val strokeHash: String = "",
     val clusteredStrokeIds: List<String> = emptyList(),
     val errorMessage: String? = null,
+    val hasRightHandSide: Boolean = false,
 )
 
 class PageJsonSerializer {
@@ -113,6 +114,7 @@ class PageJsonSerializer {
                 strokeHash = r.strokeHash,
                 clusteredStrokeIds = r.clusteredStrokeIds.toList(),
                 errorMessage = r.errorMessage,
+                hasRightHandSide = r.hasRightHandSide,
             )
         }
         return regionListAdapter.toJson(dtos)
@@ -141,6 +143,7 @@ class PageJsonSerializer {
                     strokeHash = dto.strokeHash,
                     clusteredStrokeIds = dto.clusteredStrokeIds.toSet(),
                     errorMessage = dto.errorMessage,
+                    hasRightHandSide = dto.hasRightHandSide,
                 )
             }
         }.getOrDefault(emptyList())
