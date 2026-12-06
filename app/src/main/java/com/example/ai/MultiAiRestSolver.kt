@@ -1,0 +1,482 @@
+package com.example.ai
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.util.Log
+import com.example.math.ContextBitmapRenderer
+import com.example.model.AiProviderType
+import com.example.model.PairedAiProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+
+private const val TAG = "MultiAiRestSolver"
+private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+/**
+ * High-speed HTTP/2 pooled REST vision client supporting multiple AI providers:
+ * Google Gemini API, OpenAI, Anthropic Claude, Groq, OpenRouter, and xAI Grok.
+ * Automatically detects and pairs pasted API keys via prefix fingerprinting + live verification.
+ */
+class MultiAiRestSolver {
+
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    suspend fun solveWithProvider(
+        bitmap: Bitmap,
+        paired: PairedAiProvider,
+        highAccuracy: Boolean,
+    ): MathSolveResult = withContext(Dispatchers.IO) {
+        val startMs = SystemClock.elapsedRealtime()
+        val modelId = if (highAccuracy) paired.accuracyModelId else paired.fastModelId
+        val base64Jpeg = ContextBitmapRenderer.bitmapToBase64Jpeg(bitmap, quality = if (highAccuracy) 90 else 80)
+
+        when (val textResult = executeVisionRequest(
+            provider = paired.provider,
+            apiKey = paired.apiKey,
+            modelId = modelId,
+            systemPrompt = MathSolverContract.SYSTEM_PROMPT,
+            userPrompt = MathSolverContract.USER_PROMPT,
+            base64Jpeg = base64Jpeg,
+        )) {
+            is RawTextResult.Success -> {
+                val elapsed = SystemClock.elapsedRealtime() - startMs
+                MathSolverContract.parseSolutionJson(
+                    rawJson = textResult.text,
+                    latencyMs = elapsed,
+                    providerName = paired.provider.badgeShort,
+                )
+            }
+            is RawTextResult.Error -> MathSolveResult.Error(textResult.message)
+        }
+    }
+
+    suspend fun transcribeWithProvider(
+        bitmap: Bitmap,
+        paired: PairedAiProvider,
+    ): HandwritingOcrResult = withContext(Dispatchers.IO) {
+        val startMs = SystemClock.elapsedRealtime()
+        val base64Jpeg = ContextBitmapRenderer.bitmapToBase64Jpeg(bitmap, quality = 82)
+
+        when (val textResult = executeVisionRequest(
+            provider = paired.provider,
+            apiKey = paired.apiKey,
+            modelId = paired.fastModelId,
+            systemPrompt = MathSolverContract.OCR_SYSTEM_PROMPT,
+            userPrompt = MathSolverContract.OCR_USER_PROMPT,
+            base64Jpeg = base64Jpeg,
+        )) {
+            is RawTextResult.Success -> {
+                val elapsed = SystemClock.elapsedRealtime() - startMs
+                HandwritingOcrResult.Success(
+                    text = when (val parsed = MathSolverContract.parseOcrJson(textResult.text, elapsed, paired.provider.badgeShort)) {
+                        is HandwritingOcrResult.Success -> parsed.text
+                        is HandwritingOcrResult.Error -> return@withContext parsed
+                    },
+                    latencyMs = elapsed,
+                    providerName = paired.provider.badgeShort,
+                )
+            }
+            is RawTextResult.Error -> HandwritingOcrResult.Error(textResult.message)
+        }
+    }
+
+    /**
+     * Automatically detects which AI provider owns the given key, tests live connectivity,
+     * measures round-trip latency, and returns the paired provider + optimal vision models.
+     */
+    suspend fun autoDetectAndPairKey(
+        rawApiKey: String,
+        preferredProvider: AiProviderType? = null,
+    ): AutoPairResult = withContext(Dispatchers.IO) {
+        val apiKey = rawApiKey.trim()
+        if (apiKey.length < 10) {
+            return@withContext AutoPairResult.Error("Paste a complete API key first.")
+        }
+
+        val prefixDetected = preferredProvider?.takeIf { it != AiProviderType.BUILTIN_GEMINI }
+            ?: AiProviderDetector.detectFromPrefix(apiKey)
+
+        // Build ordered probe list: prefix match first; if ambiguous, probe all providers cleanly
+        val candidates = if (prefixDetected != null) {
+            listOf(prefixDetected)
+        } else {
+            AiProviderDetector.externalProviders
+        }
+
+        var lastError = "Could not verify API key with any supported AI provider."
+        for (provider in candidates) {
+            val probe = pingProvider(provider, apiKey)
+            if (probe is AutoPairResult.Success) {
+                return@withContext probe
+            } else if (probe is AutoPairResult.Error) {
+                lastError = probe.message
+                if (prefixDetected != null) {
+                    return@withContext AutoPairResult.Error(lastError, detectedProvider = provider)
+                }
+            }
+        }
+        AutoPairResult.Error(lastError, detectedProvider = prefixDetected)
+    }
+
+    private fun pingProvider(provider: AiProviderType, apiKey: String): AutoPairResult {
+        val startMs = SystemClock.elapsedRealtime()
+        val request = buildTextPingRequest(provider, apiKey, provider.defaultFastModel)
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val elapsed = SystemClock.elapsedRealtime() - startMs
+                if (response.isSuccessful) {
+                    AutoPairResult.Success(
+                        provider = provider,
+                        fastModelId = provider.defaultFastModel,
+                        accuracyModelId = provider.defaultAccuracyModel,
+                        latencyMs = elapsed,
+                    )
+                } else {
+                    AutoPairResult.Error(
+                        message = mapHttpError(provider, response.code, body),
+                        detectedProvider = provider,
+                    )
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            AutoPairResult.Error("${provider.badgeShort} timed out — check network", provider)
+        } catch (e: UnknownHostException) {
+            AutoPairResult.Error("Offline — no internet connection", provider)
+        } catch (e: Exception) {
+            AutoPairResult.Error(e.localizedMessage ?: "Failed to connect to ${provider.badgeShort}", provider)
+        }
+    }
+
+    private sealed interface RawTextResult {
+        data class Success(val text: String) : RawTextResult
+        data class Error(val message: String) : RawTextResult
+    }
+
+    private fun executeVisionRequest(
+        provider: AiProviderType,
+        apiKey: String,
+        modelId: String,
+        systemPrompt: String,
+        userPrompt: String,
+        base64Jpeg: String,
+    ): RawTextResult {
+        val request = when (provider) {
+            AiProviderType.GOOGLE_GEMINI -> buildGeminiVisionRequest(apiKey, modelId, systemPrompt, userPrompt, base64Jpeg)
+            AiProviderType.ANTHROPIC -> buildAnthropicVisionRequest(apiKey, modelId, systemPrompt, userPrompt, base64Jpeg)
+            AiProviderType.OPENAI -> buildOpenAiCompatVisionRequest(
+                url = "https://api.openai.com/v1/chat/completions",
+                apiKey = apiKey,
+                modelId = modelId,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                base64Jpeg = base64Jpeg,
+            )
+            AiProviderType.GROQ -> buildOpenAiCompatVisionRequest(
+                url = "https://api.groq.com/openai/v1/chat/completions",
+                apiKey = apiKey,
+                modelId = modelId,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                base64Jpeg = base64Jpeg,
+            )
+            AiProviderType.OPENROUTER -> buildOpenAiCompatVisionRequest(
+                url = "https://openrouter.ai/api/v1/chat/completions",
+                apiKey = apiKey,
+                modelId = modelId,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                base64Jpeg = base64Jpeg,
+                extraHeaders = mapOf("HTTP-Referer" to "https://livemathsnote.app", "X-Title" to "LiveMaths Note"),
+            )
+            AiProviderType.XAI -> buildOpenAiCompatVisionRequest(
+                url = "https://api.x.ai/v1/chat/completions",
+                apiKey = apiKey,
+                modelId = modelId,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                base64Jpeg = base64Jpeg,
+            )
+            AiProviderType.BUILTIN_GEMINI -> return RawTextResult.Error("Use Built-in Gemini engine")
+        }
+
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return RawTextResult.Error(mapHttpError(provider, response.code, body))
+                }
+                val text = extractProviderText(provider, body)
+                    ?: return RawTextResult.Error("Empty response from ${provider.badgeShort}")
+                RawTextResult.Success(text)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            Log.e(TAG, "${provider.badgeShort} vision request timed out", e)
+            RawTextResult.Error("${provider.badgeShort} timed out")
+        } catch (e: UnknownHostException) {
+            RawTextResult.Error("No internet connection")
+        } catch (e: IOException) {
+            Log.e(TAG, "${provider.badgeShort} network error", e)
+            RawTextResult.Error("Network error — check your connection")
+        } catch (e: Exception) {
+            Log.e(TAG, "${provider.badgeShort} unexpected error", e)
+            RawTextResult.Error(e.localizedMessage ?: "AI request failed")
+        }
+    }
+
+    private fun buildTextPingRequest(
+        provider: AiProviderType,
+        apiKey: String,
+        modelId: String,
+    ): Request = when (provider) {
+        AiProviderType.GOOGLE_GEMINI -> {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
+            val payload = JSONObject()
+                .put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "2+2="))),
+                    ),
+                )
+                .put("generationConfig", JSONObject().put("temperature", 0.0).put("maxOutputTokens", 12))
+            Request.Builder().url(url).post(payload.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
+        }
+        AiProviderType.ANTHROPIC -> {
+            val payload = JSONObject()
+                .put("model", modelId)
+                .put("max_tokens", 12)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Reply 4")))
+            Request.Builder()
+                .url("https://api.anthropic.com/v1/messages")
+                .header("x-api-key", apiKey)
+                .header("anthropic-version", "2023-06-01")
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        }
+        else -> {
+            val url = when (provider) {
+                AiProviderType.OPENAI -> "https://api.openai.com/v1/chat/completions"
+                AiProviderType.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
+                AiProviderType.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
+                AiProviderType.XAI -> "https://api.x.ai/v1/chat/completions"
+                else -> "https://api.openai.com/v1/chat/completions"
+            }
+            val payload = JSONObject()
+                .put("model", modelId)
+                .put("max_tokens", 12)
+                .put("temperature", 0.0)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Reply 4")))
+            Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $apiKey")
+                .apply {
+                    if (provider == AiProviderType.OPENROUTER) {
+                        header("HTTP-Referer", "https://livemathsnote.app")
+                        header("X-Title", "LiveMaths Note")
+                    }
+                }
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        }
+    }
+
+    private fun buildGeminiVisionRequest(
+        apiKey: String,
+        modelId: String,
+        systemPrompt: String,
+        userPrompt: String,
+        base64Jpeg: String,
+    ): Request {
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
+        val payload = JSONObject().apply {
+            put(
+                "system_instruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))),
+            )
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put(
+                            "parts",
+                            JSONArray()
+                                .put(
+                                    JSONObject().put(
+                                        "inline_data",
+                                        JSONObject()
+                                            .put("mime_type", "image/jpeg")
+                                            .put("data", base64Jpeg),
+                                    ),
+                                )
+                                .put(JSONObject().put("text", userPrompt)),
+                        ),
+                ),
+            )
+            put(
+                "generationConfig",
+                JSONObject()
+                    .put("temperature", 0.0)
+                    .put("responseMimeType", "application/json")
+                    .put("maxOutputTokens", 1024),
+            )
+        }
+        return Request.Builder()
+            .url(endpoint)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+    }
+
+    private fun buildAnthropicVisionRequest(
+        apiKey: String,
+        modelId: String,
+        systemPrompt: String,
+        userPrompt: String,
+        base64Jpeg: String,
+    ): Request {
+        val contentArr = JSONArray()
+            .put(
+                JSONObject()
+                    .put("type", "image")
+                    .put(
+                        "source",
+                        JSONObject()
+                            .put("type", "base64")
+                            .put("media_type", "image/jpeg")
+                            .put("data", base64Jpeg),
+                    ),
+            )
+            .put(JSONObject().put("type", "text").put("text", userPrompt))
+
+        val payload = JSONObject()
+            .put("model", modelId)
+            .put("max_tokens", 512)
+            .put("temperature", 0.0)
+            .put("system", systemPrompt)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+
+        return Request.Builder()
+            .url("https://api.anthropic.com/v1/messages")
+            .header("x-api-key", apiKey)
+            .header("anthropic-version", "2023-06-01")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+    }
+
+    private fun buildOpenAiCompatVisionRequest(
+        url: String,
+        apiKey: String,
+        modelId: String,
+        systemPrompt: String,
+        userPrompt: String,
+        base64Jpeg: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Request {
+        val userContent = JSONArray()
+            .put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put(
+                        "image_url",
+                        JSONObject()
+                            .put("url", "data:image/jpeg;base64,$base64Jpeg")
+                            .put("detail", "auto"),
+                    ),
+            )
+            .put(JSONObject().put("type", "text").put("text", userPrompt))
+
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", systemPrompt))
+            .put(JSONObject().put("role", "user").put("content", userContent))
+
+        val payload = JSONObject()
+            .put("model", modelId)
+            .put("temperature", 0.0)
+            .put("max_tokens", 512)
+            .put("messages", messages)
+
+        return Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $apiKey")
+            .apply { extraHeaders.forEach { (k, v) -> header(k, v) } }
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+    }
+
+    private fun extractProviderText(provider: AiProviderType, rawResponse: String): String? {
+        return runCatching {
+            val root = JSONObject(rawResponse)
+            when (provider) {
+                AiProviderType.GOOGLE_GEMINI -> {
+                    val candidates = root.optJSONArray("candidates") ?: return null
+                    if (candidates.length() == 0) return null
+                    val parts = candidates.getJSONObject(0)
+                        .optJSONObject("content")
+                        ?.optJSONArray("parts") ?: return null
+                    val sb = StringBuilder()
+                    for (i in 0 until parts.length()) {
+                        sb.append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+                    }
+                    sb.toString().ifBlank { null }
+                }
+                AiProviderType.ANTHROPIC -> {
+                    val content = root.optJSONArray("content") ?: return null
+                    val sb = StringBuilder()
+                    for (i in 0 until content.length()) {
+                        val block = content.optJSONObject(i)
+                        if (block?.optString("type") == "text") {
+                            sb.append(block.optString("text", ""))
+                        }
+                    }
+                    sb.toString().ifBlank { null }
+                }
+                else -> {
+                    val choices = root.optJSONArray("choices") ?: return null
+                    if (choices.length() == 0) return null
+                    choices.getJSONObject(0)
+                        .optJSONObject("message")
+                        ?.optString("content", "")
+                        ?.ifBlank { null }
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun mapHttpError(provider: AiProviderType, code: Int, body: String): String {
+        val apiMsg = runCatching {
+            val obj = JSONObject(body)
+            obj.optJSONObject("error")?.optString("message", "")
+                ?.ifBlank { obj.optString("message", "") }
+        }.getOrNull().orEmpty()
+
+        return when (code) {
+            401, 403 -> "${provider.badgeShort}: Invalid or unauthorized API key ($code)"
+            429 -> "${provider.badgeShort} rate limit (429) — retrying or switch provider"
+            500, 502, 503, 504 -> "${provider.badgeShort} busy ($code) — tap ? to retry"
+            else -> "${provider.badgeShort} ($code): ${apiMsg.ifBlank { "Request failed" }}"
+        }
+    }
+}

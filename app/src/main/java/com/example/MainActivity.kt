@@ -18,6 +18,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.HybridMathSolver
 import com.example.ai.configureAppCheck
+import com.example.calligraphy.CustomHandwritingFontRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.EncryptedSettingsRepository
 import com.example.data.local.NoteRepository
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
         val db = AppDatabase.getInstance(applicationContext)
         val noteRepository = NoteRepository(db.noteDao())
         val settingsRepository = EncryptedSettingsRepository(applicationContext)
+        val customFontRepository = CustomHandwritingFontRepository(applicationContext)
         val mathSolver = HybridMathSolver()
 
         canvasViewModel = ViewModelProvider(
@@ -59,6 +61,7 @@ class MainActivity : ComponentActivity() {
                         appContext = applicationContext,
                         noteRepository = noteRepository,
                         settingsRepository = settingsRepository,
+                        customFontRepository = customFontRepository,
                         mathSolver = mathSolver,
                     ) as T
                 }
@@ -96,6 +99,7 @@ private fun LiveMathsAppRoot(
     // Canvas-first launch; Back button in top toolbar opens Notes Library
     var currentScreen by rememberSaveable { mutableStateOf(AppScreen.CANVAS) }
     val canvasUiState by canvasViewModel.uiState.collectAsStateWithLifecycle()
+    val customFonts by canvasViewModel.customFonts.collectAsStateWithLifecycle()
 
     Crossfade(
         targetState = currentScreen,
@@ -112,6 +116,7 @@ private fun LiveMathsAppRoot(
                 NotesLibraryScreen(
                     viewModel = libraryViewModel,
                     activeNoteId = canvasUiState.noteId,
+                    customFonts = customFonts,
                     onSelectNote = { noteId ->
                         canvasViewModel.loadNote(noteId)
                         currentScreen = AppScreen.CANVAS

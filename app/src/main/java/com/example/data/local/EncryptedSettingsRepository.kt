@@ -5,14 +5,21 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import com.example.model.AiProviderType
 import com.example.model.AppSettings
+import com.example.model.BUILTIN_GEMINI_PROVIDER_ID
+import com.example.model.BuiltinCalligraphyFont
 import com.example.model.ConnectionMode
 import com.example.model.GeminiModelOption
+import com.example.model.PairedAiProvider
 import com.example.model.PaperStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,10 +34,18 @@ private const val TRANSFORMATION = "AES/GCM/NoPadding"
 private const val KEY_CONNECTION_MODE = "connection_mode"
 private const val KEY_ENCRYPTED_API_KEY = "encrypted_api_key"
 private const val KEY_API_KEY_IV = "encrypted_api_key_iv"
+private const val KEY_ENCRYPTED_PROVIDERS = "encrypted_paired_providers_v4"
+private const val KEY_PROVIDERS_IV = "encrypted_paired_providers_iv_v4"
+private const val KEY_ACTIVE_PROVIDER_ID = "active_provider_id_v4"
+private const val KEY_AUTO_FAILOVER = "auto_failover_v4"
+private const val KEY_TURBO_LATENCY = "turbo_latency_v4"
 private const val KEY_DEFAULT_MODEL = "default_model"
 private const val KEY_AUTO_SOLVE = "auto_solve"
 private const val KEY_DEBOUNCE_MS = "debounce_ms"
 private const val KEY_PAPER_STYLE = "default_paper_style"
+private const val KEY_ACTIVE_CALLIGRAPHY_FONT = "active_calligraphy_font_v4"
+private const val KEY_AUTO_CALLIGRAPHY = "auto_calligraphy_v4"
+private const val KEY_CALLIGRAPHY_FOR_MATH = "use_calligraphy_for_math_v4"
 
 class EncryptedSettingsRepository(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -52,16 +67,53 @@ class EncryptedSettingsRepository(context: Context) {
         }.getOrDefault(PaperStyle.GRID)
 
         val autoSolve = prefs.getBoolean(KEY_AUTO_SOLVE, true)
-        val debounce = prefs.getLong(KEY_DEBOUNCE_MS, 750L).coerceIn(300L, 2000L)
-        val apiKey = readDecryptedApiKey()
+        val debounce = prefs.getLong(KEY_DEBOUNCE_MS, 450L).coerceIn(200L, 1800L)
+        val legacyApiKey = readDecryptedApiKey()
+
+        var pairedProviders = readDecryptedPairedProviders()
+        var activeProviderId = prefs.getString(KEY_ACTIVE_PROVIDER_ID, null)
+
+        // Seamless migration from v3 single custom Gemini API key -> v4 Multi-AI Paired Provider list
+        if (pairedProviders.isEmpty() && legacyApiKey.isNotBlank()) {
+            val migrated = PairedAiProvider(
+                id = UUID.randomUUID().toString(),
+                provider = AiProviderType.GOOGLE_GEMINI,
+                apiKey = legacyApiKey,
+                fastModelId = model.modelId,
+                accuracyModelId = GeminiModelOption.HYDROGEN.modelId,
+                isVerified = true,
+            )
+            pairedProviders = listOf(migrated)
+            if (activeProviderId == null && mode == ConnectionMode.CUSTOM_API_KEY) {
+                activeProviderId = migrated.id
+            }
+        }
+
+        val resolvedActiveId = activeProviderId?.takeIf { id ->
+            id == BUILTIN_GEMINI_PROVIDER_ID || pairedProviders.any { it.id == id }
+        } ?: BUILTIN_GEMINI_PROVIDER_ID
 
         return AppSettings(
-            connectionMode = mode,
-            customApiKey = apiKey,
+            connectionMode = if (resolvedActiveId == BUILTIN_GEMINI_PROVIDER_ID) {
+                ConnectionMode.BUILTIN_GEMINI
+            } else {
+                ConnectionMode.CUSTOM_API_KEY
+            },
+            customApiKey = legacyApiKey,
+            activeProviderId = resolvedActiveId,
+            pairedProviders = pairedProviders,
+            autoFailoverEnabled = prefs.getBoolean(KEY_AUTO_FAILOVER, true),
+            turboLatencyMode = prefs.getBoolean(KEY_TURBO_LATENCY, true),
             defaultModel = model,
             autoSolveEnabled = autoSolve,
             debounceMs = debounce,
             defaultPaperStyle = paper,
+            activeCalligraphyFontId = prefs.getString(
+                KEY_ACTIVE_CALLIGRAPHY_FONT,
+                BuiltinCalligraphyFont.GREAT_VIBES.id,
+            ) ?: BuiltinCalligraphyFont.GREAT_VIBES.id,
+            autoCalligraphyEnabled = prefs.getBoolean(KEY_AUTO_CALLIGRAPHY, true),
+            useCalligraphyFontForMath = prefs.getBoolean(KEY_CALLIGRAPHY_FOR_MATH, false),
         )
     }
 
@@ -74,10 +126,16 @@ class EncryptedSettingsRepository(context: Context) {
     private fun persist(settings: AppSettings) {
         val editor = prefs.edit()
             .putString(KEY_CONNECTION_MODE, settings.connectionMode.name)
+            .putString(KEY_ACTIVE_PROVIDER_ID, settings.activeProviderId)
+            .putBoolean(KEY_AUTO_FAILOVER, settings.autoFailoverEnabled)
+            .putBoolean(KEY_TURBO_LATENCY, settings.turboLatencyMode)
             .putString(KEY_DEFAULT_MODEL, settings.defaultModel.name)
             .putBoolean(KEY_AUTO_SOLVE, settings.autoSolveEnabled)
-            .putLong(KEY_DEBOUNCE_MS, settings.debounceMs.coerceIn(300L, 2000L))
+            .putLong(KEY_DEBOUNCE_MS, settings.debounceMs.coerceIn(200L, 1800L))
             .putString(KEY_PAPER_STYLE, settings.defaultPaperStyle.name)
+            .putString(KEY_ACTIVE_CALLIGRAPHY_FONT, settings.activeCalligraphyFontId)
+            .putBoolean(KEY_AUTO_CALLIGRAPHY, settings.autoCalligraphyEnabled)
+            .putBoolean(KEY_CALLIGRAPHY_FOR_MATH, settings.useCalligraphyFontForMath)
 
         if (settings.customApiKey.isBlank()) {
             editor.remove(KEY_ENCRYPTED_API_KEY).remove(KEY_API_KEY_IV)
@@ -87,7 +145,66 @@ class EncryptedSettingsRepository(context: Context) {
                     .putString(KEY_API_KEY_IV, ivB64)
             }
         }
+
+        if (settings.pairedProviders.isEmpty()) {
+            editor.remove(KEY_ENCRYPTED_PROVIDERS).remove(KEY_PROVIDERS_IV)
+        } else {
+            val encodedJson = encodePairedProviders(settings.pairedProviders)
+            encryptString(encodedJson)?.let { (cipherB64, ivB64) ->
+                editor.putString(KEY_ENCRYPTED_PROVIDERS, cipherB64)
+                    .putString(KEY_PROVIDERS_IV, ivB64)
+            }
+        }
         editor.apply()
+    }
+
+    private fun encodePairedProviders(list: List<PairedAiProvider>): String {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("provider", item.provider.name)
+                    .put("apiKey", item.apiKey)
+                    .put("fastModelId", item.fastModelId)
+                    .put("accuracyModelId", item.accuracyModelId)
+                    .put("lastLatencyMs", item.lastLatencyMs)
+                    .put("isVerified", item.isVerified)
+                    .put("pairedAt", item.pairedAt),
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun readDecryptedPairedProviders(): List<PairedAiProvider> {
+        val cipherB64 = prefs.getString(KEY_ENCRYPTED_PROVIDERS, null) ?: return emptyList()
+        val ivB64 = prefs.getString(KEY_PROVIDERS_IV, null) ?: return emptyList()
+        val jsonStr = decryptString(cipherB64, ivB64) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(jsonStr)
+            val result = mutableListOf<PairedAiProvider>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val providerType = runCatching {
+                    AiProviderType.valueOf(obj.getString("provider"))
+                }.getOrNull() ?: continue
+                val key = obj.optString("apiKey", "").trim()
+                if (key.isEmpty()) continue
+                result.add(
+                    PairedAiProvider(
+                        id = obj.optString("id", UUID.randomUUID().toString()),
+                        provider = providerType,
+                        apiKey = key,
+                        fastModelId = obj.optString("fastModelId", providerType.defaultFastModel),
+                        accuracyModelId = obj.optString("accuracyModelId", providerType.defaultAccuracyModel),
+                        lastLatencyMs = obj.optLong("lastLatencyMs", 0L),
+                        isVerified = obj.optBoolean("isVerified", true),
+                        pairedAt = obj.optLong("pairedAt", System.currentTimeMillis()),
+                    ),
+                )
+            }
+            result
+        }.getOrDefault(emptyList())
     }
 
     private fun readDecryptedApiKey(): String {
@@ -128,7 +245,7 @@ class EncryptedSettingsRepository(context: Context) {
             val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
             cipherB64 to ivB64
         }.onFailure {
-            Log.e(TAG, "Failed to encrypt API key", it)
+            Log.e(TAG, "Failed to encrypt API credentials", it)
         }.getOrNull()
     }
 
@@ -141,7 +258,7 @@ class EncryptedSettingsRepository(context: Context) {
             val decrypted = cipher.doFinal(Base64.decode(cipherB64, Base64.NO_WRAP))
             String(decrypted, Charsets.UTF_8)
         }.onFailure {
-            Log.e(TAG, "Failed to decrypt API key", it)
+            Log.e(TAG, "Failed to decrypt API credentials", it)
         }.getOrNull()
     }
 }

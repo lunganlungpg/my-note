@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -38,8 +40,10 @@ import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.core.content.res.ResourcesCompat
-import com.example.R
+import com.example.calligraphy.CalligraphyFontRenderer
+import com.example.model.BuiltinCalligraphyFont
+import com.example.model.CalligraphyItem
+import com.example.model.CustomHandwritingFont
 import com.example.model.DrawingTool
 import com.example.model.MathRegion
 import com.example.model.PaperStyle
@@ -54,27 +58,39 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 
 private const val STYLUS_PRIORITY_WINDOW_MS = 900L
+
+private data class CachedStrokePath(
+    val signature: Long,
+    val path: Path,
+)
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun MathCanvasView(
     strokes: List<Stroke>,
     mathRegions: List<MathRegion>,
+    calligraphyItems: List<CalligraphyItem>,
+    customFonts: List<CustomHandwritingFont>,
+    activeCalligraphyFontId: String,
+    useCalligraphyFontForMath: Boolean,
     paperStyle: PaperStyle,
     activeTool: DrawingTool,
     penColorArgb: Int,
     penWidthPx: Float,
+    calligraphyColorArgb: Int,
+    calligraphyWidthPx: Float,
     highlighterColorArgb: Int,
     highlighterWidthPx: Float,
     eraserSizeDp: Float,
     selectedStrokeIds: Set<String>,
     selectedRegionIds: Set<String>,
+    selectedCalligraphyIds: Set<String>,
     zoom: Float,
     panOffset: Offset,
     onViewportChange: (Float, Offset) -> Unit,
+    onCanvasTouchDown: () -> Unit,
     onStrokeStarted: () -> Unit,
     onStrokeCompleted: (List<Point>, Float) -> Unit,
     onEraserStarted: () -> Unit,
@@ -82,6 +98,7 @@ fun MathCanvasView(
     onEraserEnded: () -> Unit,
     onAcceptRegion: (String) -> Unit,
     onRetryRegion: (String) -> Unit,
+    onEditCalligraphyItem: (String) -> Unit,
     onCompleteLasso: (List<PointF>) -> Unit,
     onClearLasso: () -> Unit,
     onStartLassoDrag: () -> Unit,
@@ -92,8 +109,10 @@ fun MathCanvasView(
     val context = LocalContext.current
     val density = LocalDensity.current.density
 
-    val handwrittenTypeface = remember(context) {
-        runCatching { ResourcesCompat.getFont(context, R.font.caveat) }.getOrNull() ?: Typeface.SERIF
+    val mathFontId = if (useCalligraphyFontForMath) {
+        activeCalligraphyFontId
+    } else {
+        BuiltinCalligraphyFont.CAVEAT.id
     }
 
     val pulseTransition = rememberInfiniteTransition(label = "solving_pulse")
@@ -101,18 +120,21 @@ fun MathCanvasView(
         initialValue = 0.35f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650),
+            animation = tween(durationMillis = 550),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "pulse_alpha",
     )
 
-    // Active live stroke / lasso / eraser UI states
-    val livePoints = remember { mutableStateListOf<Point>() }
+    // Pre-cached stroke paths eliminate per-frame Path allocation for silky-smooth 120Hz rendering
+    val strokePathCache = remember { HashMap<String, CachedStrokePath>(128) }
+    val livePath = remember { Path() }
+    val livePoints = remember { ArrayList<Point>(256) }
+    var liveRenderTick by remember { mutableIntStateOf(0) }
+
     val lassoPolygon = remember { mutableStateListOf<PointF>() }
     var eraserCursorCanvas by remember { mutableStateOf<Offset?>(null) }
 
-    // Pointer gesture tracking (stylus priority, palm rejection, pinch-zoom & pan, tap hit test)
     var lastStylusEventMs by remember { mutableLongStateOf(0L) }
     var isMultiTouchGesture by remember { mutableStateOf(false) }
     var isDraggingLassoSelection by remember { mutableStateOf(false) }
@@ -124,8 +146,22 @@ fun MathCanvasView(
     var movedBeyondTapSlop by remember { mutableStateOf(false) }
     var ignoreCurrentPointer by remember { mutableStateOf(false) }
 
-    val selectionBounds = remember(strokes, mathRegions, selectedStrokeIds, selectedRegionIds) {
-        computeSelectionBounds(strokes, mathRegions, selectedStrokeIds, selectedRegionIds)
+    val selectionBounds = remember(
+        strokes,
+        mathRegions,
+        calligraphyItems,
+        selectedStrokeIds,
+        selectedRegionIds,
+        selectedCalligraphyIds,
+    ) {
+        computeSelectionBounds(
+            strokes = strokes,
+            regions = mathRegions,
+            calligraphyItems = calligraphyItems,
+            selectedStrokeIds = selectedStrokeIds,
+            selectedRegionIds = selectedRegionIds,
+            selectedCalligraphyIds = selectedCalligraphyIds,
+        )
     }
 
     fun screenToCanvas(sx: Float, sy: Float): Offset {
@@ -135,9 +171,25 @@ fun MathCanvasView(
         )
     }
 
-    fun tryHandleRegionTap(canvasPt: Offset): Boolean {
+    fun appendLivePoint(pt: Point) {
+        val count = livePoints.size
+        if (count == 0) {
+            livePoints.add(pt)
+            livePath.reset()
+            livePath.moveTo(pt.x, pt.y)
+        } else {
+            val prev = livePoints[count - 1]
+            if (hypot(pt.x - prev.x, pt.y - prev.y) < 1.2f) return
+            livePoints.add(pt)
+            val midX = (prev.x + pt.x) * 0.5f
+            val midY = (prev.y + pt.y) * 0.5f
+            livePath.quadraticTo(prev.x, prev.y, midX, midY)
+        }
+    }
+
+    fun tryHandleTapHit(canvasPt: Offset): Boolean {
         val badgeHitRadius = (28f * density / zoom).coerceAtLeast(24f)
-        // 1. Check '?' badges first so tapping '?' beside a preview never accidentally accepts it
+        // 1. Check '?' badges first
         for (region in mathRegions.asReversed()) {
             if (region.state == SolveState.PREVIEW || region.state == SolveState.ERROR) {
                 val badgeCenter = region.retryBadgeCenter()
@@ -147,21 +199,27 @@ fun MathCanvasView(
                 }
             }
         }
-        // 2. Check PREVIEW answer hitboxes to accept into permanent dark ink
+        // 2. Check PREVIEW math answers to accept into dark ink
         val tapPad = 14f * density / zoom
         for (region in mathRegions.asReversed()) {
             if (region.state == SolveState.PREVIEW) {
                 val box = region.estimatedAnswerBounds()
-                val expanded = RectF(
-                    box.left - tapPad,
-                    box.top - tapPad,
-                    box.right + tapPad,
-                    box.bottom + tapPad,
-                )
-                if (expanded.contains(canvasPt.x, canvasPt.y)) {
+                if (RectF(box.left - tapPad, box.top - tapPad, box.right + tapPad, box.bottom + tapPad)
+                        .contains(canvasPt.x, canvasPt.y)
+                ) {
                     onAcceptRegion(region.id)
                     return true
                 }
+            }
+        }
+        // 3. Check converted Calligraphy items to open quick style/font editor
+        for (item in calligraphyItems.asReversed()) {
+            val box = item.estimatedBounds()
+            if (RectF(box.left - tapPad, box.top - tapPad, box.right + tapPad, box.bottom + tapPad)
+                    .contains(canvasPt.x, canvasPt.y)
+            ) {
+                onEditCalligraphyItem(item.id)
+                return true
             }
         }
         return false
@@ -189,6 +247,8 @@ fun MathCanvasView(
                     if (!isMultiTouchGesture) {
                         isMultiTouchGesture = true
                         livePoints.clear()
+                        livePath.reset()
+                        liveRenderTick++
                         lassoPolygon.clear()
                         eraserCursorCanvas = null
                         if (isDraggingLassoSelection) {
@@ -231,7 +291,6 @@ fun MathCanvasView(
                     return@pointerInteropFilter true
                 }
 
-                // Stylus priority & Palm rejection for single-pointer events
                 val isFinger = primaryToolType == MotionEvent.TOOL_TYPE_FINGER
                 val stylusRecentlyActive = (now - lastStylusEventMs) < STYLUS_PRIORITY_WINDOW_MS
                 val touchMajor = event.getTouchMajor(0)
@@ -252,15 +311,18 @@ fun MathCanvasView(
                         ignoreCurrentPointer = isLargePalm || (isFinger && stylusRecentlyActive)
                         if (ignoreCurrentPointer) return@pointerInteropFilter true
 
+                        onCanvasTouchDown()
                         downScreenPos = Offset(sx, sy)
                         downTimeMs = now
                         movedBeyondTapSlop = false
 
                         when (effectiveTool) {
-                            DrawingTool.PEN, DrawingTool.HIGHLIGHTER -> {
+                            DrawingTool.PEN, DrawingTool.CALLIGRAPHY, DrawingTool.HIGHLIGHTER -> {
                                 onStrokeStarted()
                                 livePoints.clear()
-                                livePoints.add(Point(canvasPt.x, canvasPt.y, now))
+                                livePath.reset()
+                                appendLivePoint(Point(canvasPt.x, canvasPt.y, now))
+                                liveRenderTick++
                             }
                             DrawingTool.ERASER -> {
                                 onEraserStarted()
@@ -299,19 +361,13 @@ fun MathCanvasView(
                         }
 
                         when (effectiveTool) {
-                            DrawingTool.PEN, DrawingTool.HIGHLIGHTER -> {
-                                // Process historical points for ultra-smooth handwriting curves
+                            DrawingTool.PEN, DrawingTool.CALLIGRAPHY, DrawingTool.HIGHLIGHTER -> {
                                 for (h in 0 until event.historySize) {
                                     val hPt = screenToCanvas(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
-                                    val prev = livePoints.lastOrNull()
-                                    if (prev == null || hypot(hPt.x - prev.x, hPt.y - prev.y) >= 1.5f) {
-                                        livePoints.add(Point(hPt.x, hPt.y, event.getHistoricalEventTime(h)))
-                                    }
+                                    appendLivePoint(Point(hPt.x, hPt.y, event.getHistoricalEventTime(h)))
                                 }
-                                val prev = livePoints.lastOrNull()
-                                if (prev == null || hypot(canvasPt.x - prev.x, canvasPt.y - prev.y) >= 1.5f) {
-                                    livePoints.add(Point(canvasPt.x, canvasPt.y, now))
-                                }
+                                appendLivePoint(Point(canvasPt.x, canvasPt.y, now))
+                                liveRenderTick++
                             }
                             DrawingTool.ERASER -> {
                                 eraserCursorCanvas = canvasPt
@@ -342,10 +398,12 @@ fun MathCanvasView(
                         val isQuickTap = !movedBeyondTapSlop && (now - downTimeMs) < 320L
 
                         when (effectiveTool) {
-                            DrawingTool.PEN, DrawingTool.HIGHLIGHTER -> {
+                            DrawingTool.PEN, DrawingTool.CALLIGRAPHY, DrawingTool.HIGHLIGHTER -> {
                                 val captured = livePoints.toList()
                                 livePoints.clear()
-                                if (isQuickTap && tryHandleRegionTap(canvasPt)) {
+                                livePath.reset()
+                                liveRenderTick++
+                                if (isQuickTap && tryHandleTapHit(canvasPt)) {
                                     return@pointerInteropFilter true
                                 }
                                 if (captured.isNotEmpty()) {
@@ -363,7 +421,7 @@ fun MathCanvasView(
                                 } else {
                                     val poly = lassoPolygon.toList()
                                     lassoPolygon.clear()
-                                    if (isQuickTap && tryHandleRegionTap(canvasPt)) {
+                                    if (isQuickTap && tryHandleTapHit(canvasPt)) {
                                         return@pointerInteropFilter true
                                     }
                                     if (poly.size >= 3) {
@@ -377,6 +435,8 @@ fun MathCanvasView(
                     MotionEvent.ACTION_CANCEL -> {
                         ignoreCurrentPointer = false
                         livePoints.clear()
+                        livePath.reset()
+                        liveRenderTick++
                         lassoPolygon.clear()
                         eraserCursorCanvas = null
                         if (isDraggingLassoSelection) {
@@ -389,7 +449,11 @@ fun MathCanvasView(
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // 1. Crisp Studio Paper pattern (Grid / Ruled / Blank)
+            // Read liveRenderTick so live stroke updates invalidate Canvas with zero extra recomposition
+            @Suppress("UNUSED_VARIABLE")
+            val tick = liveRenderTick
+
+            // 1. Crisp Studio Paper pattern
             drawPaperPattern(
                 paperStyle = paperStyle,
                 density = density,
@@ -401,65 +465,109 @@ fun MathCanvasView(
                 translate(left = panOffset.x, top = panOffset.y)
                 scale(scaleX = zoom, scaleY = zoom, pivot = Offset.Zero)
             }) {
-                // 2. Render Highlighter strokes first so translucent highlights sit beneath crisp ink
+                // 2. Highlighter strokes beneath crisp ink
                 for (stroke in strokes) {
                     if (!stroke.isHighlighter) continue
-                    drawBezierStrokeCompose(
+                    drawCachedStroke(
                         stroke = stroke,
+                        cache = strokePathCache,
                         isSelected = stroke.id in selectedStrokeIds,
                     )
                 }
 
-                // 3. Render Pen strokes
+                // 3. Pen & Calligraphy raw strokes (using pre-cached Bezier Paths)
                 for (stroke in strokes) {
                     if (stroke.isHighlighter) continue
-                    drawBezierStrokeCompose(
+                    drawCachedStroke(
                         stroke = stroke,
+                        cache = strokePathCache,
                         isSelected = stroke.id in selectedStrokeIds,
                     )
                 }
 
-                // 4. Render Live active stroke
+                // 4. Incremental Live Stroke (zero per-frame rebuild!)
                 if (livePoints.isNotEmpty()) {
-                    val isHL = activeTool == DrawingTool.HIGHLIGHTER
-                    val liveColor = Color(if (isHL) highlighterColorArgb else penColorArgb)
-                    val liveWidth = if (isHL) highlighterWidthPx else penWidthPx
-                    drawBezierPointsCompose(
-                        points = livePoints,
-                        color = liveColor,
-                        strokeWidth = liveWidth,
+                    val liveColor = Color(
+                        when (activeTool) {
+                            DrawingTool.HIGHLIGHTER -> highlighterColorArgb
+                            DrawingTool.CALLIGRAPHY -> calligraphyColorArgb
+                            else -> penColorArgb
+                        },
+                    )
+                    val liveWidth = when (activeTool) {
+                        DrawingTool.HIGHLIGHTER -> highlighterWidthPx
+                        DrawingTool.CALLIGRAPHY -> calligraphyWidthPx
+                        else -> penWidthPx
+                    }
+                    if (livePoints.size == 1) {
+                        drawCircle(
+                            color = liveColor,
+                            radius = max(liveWidth / 2f, 1.5f),
+                            center = Offset(livePoints[0].x, livePoints[0].y),
+                        )
+                    } else {
+                        drawPath(
+                            path = livePath,
+                            color = liveColor,
+                            style = ComposeStroke(
+                                width = liveWidth,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
+                        )
+                    }
+                }
+
+                // 5. Converted Real-Time Calligraphy & Personal Handwriting Items
+                val nativeCanvas = drawContext.canvas.nativeCanvas
+                for (item in calligraphyItems) {
+                    val isSelected = item.id in selectedCalligraphyIds
+                    if (isSelected) {
+                        val b = item.estimatedBounds()
+                        drawRect(
+                            color = CobaltPrimary.copy(alpha = 0.14f),
+                            topLeft = Offset(b.left - 8f, b.top - 6f),
+                            size = Size(b.width() + 16f, b.height() + 12f),
+                        )
+                    }
+                    CalligraphyFontRenderer.drawStyledText(
+                        canvas = nativeCanvas,
+                        context = context,
+                        text = item.text,
+                        anchorX = item.anchorPoint.x,
+                        anchorY = item.anchorPoint.y,
+                        fontSizePx = item.fontSizePx,
+                        colorArgb = item.colorArgb,
+                        fontId = item.fontId,
+                        customFonts = customFonts,
                     )
                 }
 
-                // 5. Render Inline Math Regions (SOLVING, PREVIEW, ACCEPTED, ERROR)
+                // 6. Inline Math Regions (SOLVING, PREVIEW, ACCEPTED, ERROR)
                 for (region in mathRegions) {
                     drawMathRegionInline(
+                        context = context,
                         region = region,
-                        handwrittenTypeface = handwrittenTypeface,
+                        mathFontId = mathFontId,
+                        customFonts = customFonts,
                         pulseAlpha = pulseAlpha,
                         density = density,
                         isSelected = region.id in selectedRegionIds,
                     )
                 }
 
-                // 6. Render active Lasso selection bounding frame
+                // 7. Lasso selection bounding frame
                 if (selectionBounds != null) {
                     val pad = 12f
                     drawRect(
                         color = CobaltPrimary.copy(alpha = 0.06f),
                         topLeft = Offset(selectionBounds.left - pad, selectionBounds.top - pad),
-                        size = androidx.compose.ui.geometry.Size(
-                            selectionBounds.width() + pad * 2f,
-                            selectionBounds.height() + pad * 2f,
-                        ),
+                        size = Size(selectionBounds.width() + pad * 2f, selectionBounds.height() + pad * 2f),
                     )
                     drawRect(
                         color = CobaltPrimary,
                         topLeft = Offset(selectionBounds.left - pad, selectionBounds.top - pad),
-                        size = androidx.compose.ui.geometry.Size(
-                            selectionBounds.width() + pad * 2f,
-                            selectionBounds.height() + pad * 2f,
-                        ),
+                        size = Size(selectionBounds.width() + pad * 2f, selectionBounds.height() + pad * 2f),
                         style = ComposeStroke(
                             width = 2f / zoom,
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f / zoom, 8f / zoom)),
@@ -467,7 +575,7 @@ fun MathCanvasView(
                     )
                 }
 
-                // 7. Render live Lasso freeform loop
+                // 8. Live Lasso loop
                 if (lassoPolygon.size >= 2) {
                     val path = Path().apply {
                         moveTo(lassoPolygon[0].x, lassoPolygon[0].y)
@@ -486,7 +594,7 @@ fun MathCanvasView(
                     )
                 }
 
-                // 8. Render Eraser cursor indicator
+                // 9. Eraser live circular cursor
                 eraserCursorCanvas?.let { cursor ->
                     val r = eraserSizeDp * density / zoom
                     drawCircle(
@@ -504,6 +612,73 @@ fun MathCanvasView(
             }
         }
     }
+}
+
+private fun DrawScope.drawCachedStroke(
+    stroke: Stroke,
+    cache: HashMap<String, CachedStrokePath>,
+    isSelected: Boolean,
+) {
+    val pts = stroke.points
+    if (pts.isEmpty()) return
+    if (pts.size == 1) {
+        if (isSelected) {
+            drawCircle(
+                color = CobaltPrimary.copy(alpha = 0.25f),
+                radius = max((stroke.width + 10f) / 2f, 4f),
+                center = Offset(pts[0].x, pts[0].y),
+            )
+        }
+        drawCircle(
+            color = Color(stroke.color),
+            radius = max(stroke.width / 2f, 1.5f),
+            center = Offset(pts[0].x, pts[0].y),
+        )
+        return
+    }
+
+    val sig = (pts.size.toLong() shl 32) xor
+        (stroke.bounds.left.toBits().toLong() * 31L + stroke.bounds.top.toBits().toLong())
+    val cached = cache[stroke.id]
+    val path = if (cached != null && cached.signature == sig) {
+        cached.path
+    } else {
+        val built = Path().apply {
+            moveTo(pts[0].x, pts[0].y)
+            for (i in 1 until pts.size) {
+                val prev = pts[i - 1]
+                val curr = pts[i]
+                quadraticTo(prev.x, prev.y, (prev.x + curr.x) * 0.5f, (prev.y + curr.y) * 0.5f)
+            }
+            val last = pts.last()
+            lineTo(last.x, last.y)
+        }
+        if (cache.size > 600) cache.clear()
+        cache[stroke.id] = CachedStrokePath(sig, built)
+        built
+    }
+
+    if (isSelected) {
+        drawPath(
+            path = path,
+            color = CobaltPrimary.copy(alpha = 0.25f),
+            style = ComposeStroke(
+                width = stroke.width + 10f,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            ),
+        )
+    }
+
+    drawPath(
+        path = path,
+        color = Color(stroke.color),
+        style = ComposeStroke(
+            width = stroke.width,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        ),
+    )
 }
 
 private fun DrawScope.drawPaperPattern(
@@ -560,7 +735,6 @@ private fun DrawScope.drawPaperPattern(
                     strokeWidth = 1f,
                 )
             }
-            // Subtle vertical drafting margin line
             val marginX = panOffset.x + 56f * density * zoom
             if (marginX in 0f..size.width) {
                 drawLine(
@@ -613,9 +787,7 @@ fun DrawScope.drawBezierPointsCompose(
         for (i in 1 until points.size) {
             val prev = points[i - 1]
             val curr = points[i]
-            val midX = (prev.x + curr.x) / 2f
-            val midY = (prev.y + curr.y) / 2f
-            quadraticTo(prev.x, prev.y, midX, midY)
+            quadraticTo(prev.x, prev.y, (prev.x + curr.x) / 2f, (prev.y + curr.y) / 2f)
         }
         val last = points.last()
         lineTo(last.x, last.y)
@@ -632,8 +804,10 @@ fun DrawScope.drawBezierPointsCompose(
 }
 
 fun DrawScope.drawMathRegionInline(
+    context: android.content.Context,
     region: MathRegion,
-    handwrittenTypeface: Typeface,
+    mathFontId: String,
+    customFonts: List<CustomHandwritingFont>,
     pulseAlpha: Float,
     density: Float,
     isSelected: Boolean = false,
@@ -679,12 +853,11 @@ fun DrawScope.drawMathRegionInline(
                 drawRect(
                     color = CobaltPrimary.copy(alpha = 0.14f),
                     topLeft = Offset(box.left - 6f, box.top - 6f),
-                    size = androidx.compose.ui.geometry.Size(box.width() + 12f, box.height() + 12f),
+                    size = Size(box.width() + 12f, box.height() + 12f),
                 )
             }
 
             if (isPreview) {
-                // Subtle underline hint inviting tap-to-accept
                 val box = region.estimatedAnswerBounds()
                 drawLine(
                     color = CobaltPrimary.copy(alpha = 0.25f),
@@ -695,13 +868,13 @@ fun DrawScope.drawMathRegionInline(
                 )
             }
 
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = inkColor
-                typeface = handwrittenTypeface
-                style = Paint.Style.FILL
-            }
-
             if (region.isMatrix && region.matrixRows.isNotEmpty()) {
+                val tf = CalligraphyFontRenderer.resolveTypeface(context, mathFontId, customFonts)
+                val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = inkColor
+                    typeface = tf
+                    style = Paint.Style.FILL
+                }
                 drawMatrixAnswer(
                     nativeCanvas = nativeCanvas,
                     region = region,
@@ -712,11 +885,17 @@ fun DrawScope.drawMathRegionInline(
             } else {
                 val displayText = region.formattedAnswerText()
                 if (displayText.isNotBlank()) {
-                    textPaint.textSize = safeLine * 0.88f
-                    textPaint.textAlign = Paint.Align.LEFT
-                    val fm = textPaint.fontMetrics
-                    val baselineY = region.anchorPoint.y - (fm.ascent + fm.descent) / 2f
-                    nativeCanvas.drawText(displayText, region.anchorPoint.x, baselineY, textPaint)
+                    CalligraphyFontRenderer.drawStyledText(
+                        canvas = nativeCanvas,
+                        context = context,
+                        text = displayText,
+                        anchorX = region.anchorPoint.x,
+                        anchorY = region.anchorPoint.y,
+                        fontSizePx = safeLine * 0.88f,
+                        colorArgb = inkColor,
+                        fontId = mathFontId,
+                        customFonts = customFonts,
+                    )
                 }
             }
 
@@ -770,12 +949,9 @@ private fun drawMatrixAnswer(
         strokeJoin = Paint.Join.ROUND
     }
 
-    // Left square bracket '['
     nativeCanvas.drawLine(left + hook, top, left, top, bracketPaint)
     nativeCanvas.drawLine(left, top, left, bottom, bracketPaint)
     nativeCanvas.drawLine(left, bottom, left + hook, bottom, bracketPaint)
-
-    // Right square bracket ']'
     nativeCanvas.drawLine(right - hook, top, right, top, bracketPaint)
     nativeCanvas.drawLine(right, top, right, bottom, bracketPaint)
     nativeCanvas.drawLine(right, bottom, right - hook, bottom, bracketPaint)
@@ -829,10 +1005,12 @@ private fun drawQuestionBadge(
 private fun computeSelectionBounds(
     strokes: List<Stroke>,
     regions: List<MathRegion>,
+    calligraphyItems: List<CalligraphyItem>,
     selectedStrokeIds: Set<String>,
     selectedRegionIds: Set<String>,
+    selectedCalligraphyIds: Set<String>,
 ): RectF? {
-    if (selectedStrokeIds.isEmpty() && selectedRegionIds.isEmpty()) return null
+    if (selectedStrokeIds.isEmpty() && selectedRegionIds.isEmpty() && selectedCalligraphyIds.isEmpty()) return null
     var rect: RectF? = null
     for (s in strokes) {
         if (s.id in selectedStrokeIds) {
@@ -842,6 +1020,12 @@ private fun computeSelectionBounds(
     for (r in regions) {
         if (r.id in selectedRegionIds) {
             val b = r.estimatedAnswerBounds()
+            if (rect == null) rect = RectF(b) else rect.union(b)
+        }
+    }
+    for (c in calligraphyItems) {
+        if (c.id in selectedCalligraphyIds) {
+            val b = c.estimatedBounds()
             if (rect == null) rect = RectF(b) else rect.union(b)
         }
     }

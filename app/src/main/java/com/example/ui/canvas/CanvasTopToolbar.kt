@@ -1,6 +1,8 @@
 package com.example.ui.canvas
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -10,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +25,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Create
@@ -48,8 +53,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,10 +72,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.calligraphy.CalligraphyFontRenderer
 import com.example.data.local.NoteRepository
+import com.example.model.BuiltinCalligraphyFont
+import com.example.model.CustomHandwritingFont
 import com.example.model.DrawingTool
 import com.example.model.EraserMode
 import com.example.model.PaperStyle
@@ -80,6 +94,7 @@ import com.example.ui.theme.SlateInk
 import com.example.ui.theme.SlateInkMuted
 import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioSurface
+import com.example.ui.theme.StudioSurfaceVariant
 import com.example.ui.theme.TargetRed
 
 @Composable
@@ -90,12 +105,19 @@ fun CanvasTopToolbar(
     activeTool: DrawingTool,
     penColorArgb: Int,
     penWidthPx: Float,
+    calligraphyColorArgb: Int,
+    calligraphyWidthPx: Float,
+    activeCalligraphyFontId: String,
+    autoCalligraphyEnabled: Boolean,
+    useCalligraphyFontForMath: Boolean,
+    customFonts: List<CustomHandwritingFont>,
     highlighterColorArgb: Int,
     highlighterWidthPx: Float,
     eraserMode: EraserMode,
     eraserSizeDp: Float,
     canUndo: Boolean,
     canRedo: Boolean,
+    dismissPopoversSignal: Int,
     onBackClick: () -> Unit,
     onTitleClick: () -> Unit,
     onUndo: () -> Unit,
@@ -103,6 +125,12 @@ fun CanvasTopToolbar(
     onSelectTool: (DrawingTool) -> Unit,
     onSelectPenColor: (Int) -> Unit,
     onPenWidthChange: (Float) -> Unit,
+    onSelectCalligraphyColor: (Int) -> Unit,
+    onCalligraphyWidthChange: (Float) -> Unit,
+    onSelectCalligraphyFont: (String) -> Unit,
+    onToggleAutoCalligraphy: (Boolean) -> Unit,
+    onToggleCalligraphyForMath: (Boolean) -> Unit,
+    onOpenFontStudio: () -> Unit,
     onSelectHighlighterColor: (Int) -> Unit,
     onHighlighterWidthChange: (Float) -> Unit,
     onSelectEraserMode: (EraserMode) -> Unit,
@@ -114,25 +142,34 @@ fun CanvasTopToolbar(
     modifier: Modifier = Modifier,
 ) {
     var showPenPopover by remember { mutableStateOf(false) }
+    var showCalligraphyPopover by remember { mutableStateOf(false) }
     var showHighlighterPopover by remember { mutableStateOf(false) }
     var showEraserPopover by remember { mutableStateOf(false) }
     var showPaperMenu by remember { mutableStateOf(false) }
 
     fun closeAllPopovers() {
         showPenPopover = false
+        showCalligraphyPopover = false
         showHighlighterPopover = false
         showEraserPopover = false
+    }
+
+    // Smooth auto-dismiss popovers the instant the stylus/finger touches paper
+    LaunchedEffect(dismissPopoversSignal) {
+        if (dismissPopoversSignal > 0) {
+            closeAllPopovers()
+        }
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Tier 1: Top Header Pill (Back, Editable Note Title + Date, Undo/Redo, Export PDF, Settings)
+        // Tier 1: Top Header Pill
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = StudioSurface.copy(alpha = 0.96f),
@@ -254,7 +291,7 @@ fun CanvasTopToolbar(
             }
         }
 
-        // Tier 2: Always-Visible Studio Ink & Eraser Floating Pill Dock
+        // Tier 2: Always-Visible Studio Dock (Pen, Calligraphy, Highlighter, Eraser, Lasso, Paper, Clear)
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = StudioSurface.copy(alpha = 0.96f),
@@ -264,8 +301,10 @@ fun CanvasTopToolbar(
             modifier = Modifier.testTag("canvas_tool_dock"),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ToolVectorButton(
@@ -281,6 +320,26 @@ fun CanvasTopToolbar(
                             onSelectTool(DrawingTool.PEN)
                             showPenPopover = false
                         }
+                        showCalligraphyPopover = false
+                        showHighlighterPopover = false
+                        showEraserPopover = false
+                    },
+                )
+
+                ToolPainterButton(
+                    painter = painterResource(id = R.drawable.ic_calligraphy),
+                    contentDescription = stringResource(R.string.cd_tool_calligraphy),
+                    selected = activeTool == DrawingTool.CALLIGRAPHY,
+                    swatchColor = Color(calligraphyColorArgb),
+                    testTag = "tool_calligraphy_button",
+                    onClick = {
+                        if (activeTool == DrawingTool.CALLIGRAPHY) {
+                            showCalligraphyPopover = !showCalligraphyPopover
+                        } else {
+                            onSelectTool(DrawingTool.CALLIGRAPHY)
+                            showCalligraphyPopover = true
+                        }
+                        showPenPopover = false
                         showHighlighterPopover = false
                         showEraserPopover = false
                     },
@@ -300,6 +359,7 @@ fun CanvasTopToolbar(
                             showHighlighterPopover = false
                         }
                         showPenPopover = false
+                        showCalligraphyPopover = false
                         showEraserPopover = false
                     },
                 )
@@ -308,6 +368,7 @@ fun CanvasTopToolbar(
                     painter = painterResource(id = R.drawable.ic_eraser),
                     contentDescription = stringResource(R.string.cd_tool_eraser),
                     selected = activeTool == DrawingTool.ERASER,
+                    swatchColor = null,
                     testTag = "tool_eraser_button",
                     onClick = {
                         if (activeTool == DrawingTool.ERASER) {
@@ -317,6 +378,7 @@ fun CanvasTopToolbar(
                             showEraserPopover = false
                         }
                         showPenPopover = false
+                        showCalligraphyPopover = false
                         showHighlighterPopover = false
                     },
                 )
@@ -335,8 +397,9 @@ fun CanvasTopToolbar(
 
                 Box(
                     modifier = Modifier
+                        .padding(horizontal = 2.dp)
                         .width(1.dp)
-                        .height(24.dp)
+                        .height(22.dp)
                         .background(StudioBorder),
                 )
 
@@ -347,7 +410,7 @@ fun CanvasTopToolbar(
                             showPaperMenu = true
                         },
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .testTag("paper_style_button"),
                     ) {
                         Icon(
@@ -383,7 +446,7 @@ fun CanvasTopToolbar(
                         onClearPageClick()
                     },
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .testTag("clear_page_button"),
                 ) {
                     Icon(
@@ -395,10 +458,10 @@ fun CanvasTopToolbar(
             }
         }
 
-        // Floating Pen Palette & Stroke Thickness Popover
+        // Pen Options Popover
         AnimatedVisibility(
             visible = showPenPopover,
-            enter = fadeIn(spring()) + expandVertically(spring()),
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandVertically(spring()),
             exit = fadeOut() + shrinkVertically(),
         ) {
             InkOptionsPopover(
@@ -412,10 +475,35 @@ fun CanvasTopToolbar(
             )
         }
 
-        // Floating Highlighter Palette & Width Popover
+        // Real-Time Calligraphy & Personal Handwriting Studio Popover
+        AnimatedVisibility(
+            visible = showCalligraphyPopover,
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandVertically(spring()),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            CalligraphyOptionsPopover(
+                activeFontId = activeCalligraphyFontId,
+                autoConvertEnabled = autoCalligraphyEnabled,
+                useForMath = useCalligraphyFontForMath,
+                customFonts = customFonts,
+                selectedColorArgb = calligraphyColorArgb,
+                strokeWidth = calligraphyWidthPx,
+                onSelectFont = onSelectCalligraphyFont,
+                onToggleAutoConvert = onToggleAutoCalligraphy,
+                onToggleUseForMath = onToggleCalligraphyForMath,
+                onSelectColor = onSelectCalligraphyColor,
+                onWidthChange = onCalligraphyWidthChange,
+                onOpenFontStudio = {
+                    showCalligraphyPopover = false
+                    onOpenFontStudio()
+                },
+            )
+        }
+
+        // Highlighter Popover
         AnimatedVisibility(
             visible = showHighlighterPopover,
-            enter = fadeIn(spring()) + expandVertically(spring()),
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandVertically(spring()),
             exit = fadeOut() + shrinkVertically(),
         ) {
             InkOptionsPopover(
@@ -429,10 +517,10 @@ fun CanvasTopToolbar(
             )
         }
 
-        // Floating Eraser Options Popover (Whole Stroke vs Precision + Size Slider + Clear Page)
+        // Eraser Popover
         AnimatedVisibility(
             visible = showEraserPopover,
-            enter = fadeIn(spring()) + expandVertically(spring()),
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandVertically(spring()),
             exit = fadeOut() + shrinkVertically(),
         ) {
             EraserOptionsPopover(
@@ -450,6 +538,255 @@ fun CanvasTopToolbar(
 }
 
 @Composable
+private fun CalligraphyOptionsPopover(
+    activeFontId: String,
+    autoConvertEnabled: Boolean,
+    useForMath: Boolean,
+    customFonts: List<CustomHandwritingFont>,
+    selectedColorArgb: Int,
+    strokeWidth: Float,
+    onSelectFont: (String) -> Unit,
+    onToggleAutoConvert: (Boolean) -> Unit,
+    onToggleUseForMath: (Boolean) -> Unit,
+    onSelectColor: (Int) -> Unit,
+    onWidthChange: (Float) -> Unit,
+    onOpenFontStudio: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = StudioSurface.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, StudioBorder),
+        shadowElevation = 9.dp,
+        modifier = modifier
+            .fillMaxWidth(0.95f)
+            .widthIn(max = 390.dp)
+            .testTag("calligraphy_options_popover"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Header + Add My Handwriting Font button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_calligraphy),
+                        contentDescription = null,
+                        tint = CobaltPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.calligraphy_studio_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = SlateInk,
+                    )
+                }
+
+                Surface(
+                    onClick = onOpenFontStudio,
+                    shape = RoundedCornerShape(14.dp),
+                    color = CobaltContainer,
+                    modifier = Modifier.testTag("open_my_handwriting_studio_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.action_my_handwriting),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CobaltOnContainer,
+                        )
+                    }
+                }
+            }
+
+            // Horizontal Scrollable Gallery: User's Custom Fonts first, then 7 Built-in Calligraphy Fonts
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                customFonts.forEach { custom ->
+                    val isSelected = activeFontId == custom.fontId
+                    Surface(
+                        onClick = { onSelectFont(custom.fontId) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) CobaltContainer else StudioSurfaceVariant,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) CobaltPrimary else StudioBorder,
+                        ),
+                        modifier = Modifier.testTag("font_chip_custom_${custom.id}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = custom.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelected) CobaltOnContainer else SlateInk,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = if (custom.isImportedTtf) "Imported Font" else "My Hand (${custom.glyphs.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CobaltPrimary,
+                            )
+                        }
+                    }
+                }
+
+                BuiltinCalligraphyFont.entries.forEach { font ->
+                    val isSelected = activeFontId == font.id
+                    val fontFamily = remember(font) {
+                        FontFamily(Font(CalligraphyFontRenderer.fontResFor(font)))
+                    }
+                    Surface(
+                        onClick = { onSelectFont(font.id) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) CobaltContainer else StudioSurfaceVariant,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) CobaltPrimary else StudioBorder,
+                        ),
+                        modifier = Modifier.testTag("font_chip_${font.name.lowercase()}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = font.displayName,
+                                fontFamily = fontFamily,
+                                fontSize = 20.sp,
+                                color = if (isSelected) CobaltOnContainer else SlateInk,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = font.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateInkMuted,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Ink Color Swatches
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PenColorSwatches.forEach { swatch ->
+                    val isSelected = swatch.toArgb() == selectedColorArgb
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = if (isSelected) 2.5.dp else 1.dp,
+                                color = if (isSelected) CobaltPrimary else StudioBorder,
+                                shape = CircleShape,
+                            )
+                            .padding(4.dp)
+                            .clip(CircleShape)
+                            .background(swatch)
+                            .clickable { onSelectColor(swatch.toArgb()) },
+                    )
+                }
+            }
+
+            // Nib Width Slider
+            Slider(
+                value = strokeWidth,
+                onValueChange = onWidthChange,
+                valueRange = 3f..20f,
+                colors = SliderDefaults.colors(
+                    thumbColor = CobaltPrimary,
+                    activeTrackColor = CobaltPrimary,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp),
+            )
+
+            HorizontalDivider(color = StudioBorder)
+
+            // Real-Time Doodle Conversion Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.calligraphy_autoconvert_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SlateInk,
+                    )
+                    Text(
+                        text = stringResource(R.string.calligraphy_autoconvert_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateInkMuted,
+                    )
+                }
+                Switch(
+                    checked = autoConvertEnabled,
+                    onCheckedChange = onToggleAutoConvert,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = CobaltPrimary,
+                    ),
+                    modifier = Modifier.testTag("calligraphy_autoconvert_switch"),
+                )
+            }
+
+            // Use Selected Font for Math Answers Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.calligraphy_use_for_math),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = SlateInk,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = useForMath,
+                    onCheckedChange = onToggleUseForMath,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = CobaltPrimary,
+                    ),
+                    modifier = Modifier.testTag("calligraphy_for_math_switch"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ToolVectorButton(
     icon: ImageVector,
     contentDescription: String,
@@ -458,11 +795,22 @@ private fun ToolVectorButton(
     testTag: String,
     onClick: () -> Unit,
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) CobaltContainer else Color.Transparent,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "tool_bg",
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (selected) CobaltPrimary else SlateInk,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "tool_tint",
+    )
+
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(46.dp)
             .clip(CircleShape)
-            .background(if (selected) CobaltContainer else Color.Transparent)
+            .background(bgColor)
             .clickable(onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center,
@@ -470,14 +818,14 @@ private fun ToolVectorButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (selected) CobaltPrimary else SlateInk,
-            modifier = Modifier.size(22.dp),
+            tint = tintColor,
+            modifier = Modifier.size(21.dp),
         )
         if (swatchColor != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 7.dp)
+                    .padding(bottom = 6.dp)
                     .size(width = 16.dp, height = 3.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(swatchColor),
@@ -491,14 +839,26 @@ private fun ToolPainterButton(
     painter: Painter,
     contentDescription: String,
     selected: Boolean,
+    swatchColor: Color?,
     testTag: String,
     onClick: () -> Unit,
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) CobaltContainer else Color.Transparent,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "painter_tool_bg",
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (selected) CobaltPrimary else SlateInk,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "painter_tool_tint",
+    )
+
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(46.dp)
             .clip(CircleShape)
-            .background(if (selected) CobaltContainer else Color.Transparent)
+            .background(bgColor)
             .clickable(onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center,
@@ -506,14 +866,23 @@ private fun ToolPainterButton(
         Icon(
             painter = painter,
             contentDescription = contentDescription,
-            tint = if (selected) CobaltPrimary else SlateInk,
-            modifier = Modifier.size(22.dp),
+            tint = tintColor,
+            modifier = Modifier.size(21.dp),
         )
-        if (selected) {
+        if (swatchColor != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 7.dp)
+                    .padding(bottom = 6.dp)
+                    .size(width = 16.dp, height = 3.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(swatchColor),
+            )
+        } else if (selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
                     .size(width = 14.dp, height = 3.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(CobaltPrimary),
@@ -572,7 +941,6 @@ private fun EraserOptionsPopover(
                 )
             }
 
-            // Whole Stroke vs Precision Eraser Mode Chips
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -593,7 +961,6 @@ private fun EraserOptionsPopover(
                 }
             }
 
-            // Size Slider + Live Size Preview Dot
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

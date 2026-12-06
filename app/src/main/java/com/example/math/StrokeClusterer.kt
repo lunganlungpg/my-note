@@ -336,6 +336,18 @@ object StrokeClusterer {
         }.map { it.id }.toSet()
     }
 
+    fun selectCalligraphyInPolygon(
+        polygon: List<PointF>,
+        items: List<com.example.model.CalligraphyItem>,
+    ): Set<String> {
+        if (polygon.size < 3) return emptySet()
+        return items.filter { item ->
+            val box = item.estimatedBounds()
+            isPointInPolygon(box.centerX(), box.centerY(), polygon) ||
+                isPointInPolygon(item.anchorPoint.x, item.anchorPoint.y, polygon)
+        }.map { it.id }.toSet()
+    }
+
     fun isPointInPolygon(x: Float, y: Float, polygon: List<PointF>): Boolean {
         var inside = false
         var j = polygon.size - 1

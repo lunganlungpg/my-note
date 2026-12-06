@@ -32,4 +32,5 @@ data class PageEntity(
     val pageIndex: Int,
     val strokesJson: String,
     val mathRegionsJson: String,
+    val calligraphyJson: String = "[]",
 )
