@@ -1,7 +1,5 @@
 package com.example.ui.settings
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,14 +14,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +34,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -51,8 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -61,8 +62,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.R
+import com.example.ai.AiProviderDetector
+import com.example.model.AiProviderType
 import com.example.model.AppSettings
-import com.example.model.ConnectionMode
+import com.example.model.BUILTIN_GEMINI_PROVIDER_ID
 import com.example.model.GeminiModelOption
 import com.example.model.PaperStyle
 import com.example.ui.theme.CobaltContainer
@@ -90,17 +93,24 @@ fun SettingsDialog(
     onDismiss: () -> Unit,
     onSaveSettings: (AppSettings) -> Unit,
     onSelectPaperStyle: (PaperStyle) -> Unit,
-    onTestConnection: (String, GeminiModelOption) -> Unit,
+    onAutoPairKey: (String, AiProviderType?) -> Unit,
+    onSelectActiveProvider: (String) -> Unit,
+    onRemovePairedProvider: (String) -> Unit,
     onResetConnectionTest: () -> Unit,
+    onOpenFontStudio: () -> Unit,
 ) {
-    val context = LocalContext.current
-    var mode by remember(settings) { mutableStateOf(settings.connectionMode) }
-    var apiKey by remember(settings) { mutableStateOf(settings.customApiKey) }
+    var apiKeyDraft by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
     var selectedModel by remember(settings) { mutableStateOf(settings.defaultModel) }
     var autoSolve by remember(settings) { mutableStateOf(settings.autoSolveEnabled) }
+    var turboMode by remember(settings) { mutableStateOf(settings.turboLatencyMode) }
+    var autoFailover by remember(settings) { mutableStateOf(settings.autoFailoverEnabled) }
     var debounceMs by remember(settings) { mutableLongStateOf(settings.debounceMs) }
     var paperStyle by remember(currentPaperStyle) { mutableStateOf(currentPaperStyle) }
+
+    val detectedProvider = remember(apiKeyDraft) {
+        AiProviderDetector.detectFromPrefix(apiKeyDraft)
+    }
 
     Dialog(
         onDismissRequest = {
@@ -115,8 +125,8 @@ fun SettingsDialog(
             border = BorderStroke(1.dp, StudioBorder),
             shadowElevation = 12.dp,
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .padding(vertical = 24.dp)
+                .fillMaxWidth(0.93f)
+                .padding(vertical = 20.dp)
                 .testTag("settings_dialog"),
         ) {
             Column(
@@ -140,7 +150,7 @@ fun SettingsDialog(
                             onResetConnectionTest()
                             onDismiss()
                         },
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -158,354 +168,473 @@ fun SettingsDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    // 1. Gemini Connection Mode
+                    // 1. Multi-AI Auto-Pair Hub
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = stringResource(R.string.settings_connection_section),
+                            text = stringResource(R.string.settings_multiai_section),
                             style = MaterialTheme.typography.titleSmall,
                             color = SlateInk,
                         )
-                        Row(
+                        Text(
+                            text = stringResource(R.string.settings_multiai_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateInkMuted,
+                        )
+
+                        // Unified Auto-Detect Key Input Card
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = StudioSurfaceVariant,
+                            border = BorderStroke(1.dp, StudioBorder),
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            FilterChip(
-                                selected = mode == ConnectionMode.BUILTIN_GEMINI,
-                                onClick = {
-                                    mode = ConnectionMode.BUILTIN_GEMINI
-                                    onResetConnectionTest()
-                                },
-                                label = { Text(stringResource(R.string.settings_mode_builtin)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AutoAwesome,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CobaltContainer,
-                                    selectedLabelColor = CobaltOnContainer,
-                                    selectedLeadingIconColor = CobaltPrimary,
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("mode_builtin_chip"),
-                            )
-                            FilterChip(
-                                selected = mode == ConnectionMode.CUSTOM_API_KEY,
-                                onClick = {
-                                    mode = ConnectionMode.CUSTOM_API_KEY
-                                    onResetConnectionTest()
-                                },
-                                label = { Text(stringResource(R.string.settings_mode_custom)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Key,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CobaltContainer,
-                                    selectedLabelColor = CobaltOnContainer,
-                                    selectedLeadingIconColor = CobaltPrimary,
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("mode_custom_key_chip"),
-                            )
-                        }
-
-                        if (mode == ConnectionMode.BUILTIN_GEMINI) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = StudioSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth(),
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = stringResource(R.string.settings_builtin_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SlateInkMuted,
-                                    modifier = Modifier.padding(12.dp),
+                                OutlinedTextField(
+                                    value = apiKeyDraft,
+                                    onValueChange = {
+                                        apiKeyDraft = it
+                                        onResetConnectionTest()
+                                    },
+                                    label = { Text(stringResource(R.string.settings_pair_key_label)) },
+                                    placeholder = { Text(stringResource(R.string.settings_pair_key_placeholder)) },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                                    visualTransformation = if (showKey) {
+                                        VisualTransformation.None
+                                    } else {
+                                        PasswordVisualTransformation()
+                                    },
+                                    trailingIcon = {
+                                        IconButton(onClick = { showKey = !showKey }) {
+                                            Icon(
+                                                imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                contentDescription = "Toggle key visibility",
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("api_key_input"),
                                 )
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = StudioSurfaceVariant,
-                                border = BorderStroke(1.dp, StudioBorder),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+
+                                // Instant Live Provider Detection Badge + Test & Auto-Pair Button
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_custom_desc),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SlateInkMuted,
-                                    )
-
-                                    OutlinedTextField(
-                                        value = apiKey,
-                                        onValueChange = {
-                                            apiKey = it
-                                            onResetConnectionTest()
-                                        },
-                                        label = { Text(stringResource(R.string.settings_api_key_label)) },
-                                        placeholder = { Text(stringResource(R.string.settings_api_key_placeholder)) },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                            fontFamily = JetBrainsMono,
-                                        ),
-                                        visualTransformation = if (showKey) {
-                                            VisualTransformation.None
-                                        } else {
-                                            PasswordVisualTransformation()
-                                        },
-                                        trailingIcon = {
-                                            IconButton(onClick = { showKey = !showKey }) {
-                                                Icon(
-                                                    imageVector = if (showKey) {
-                                                        Icons.Filled.VisibilityOff
-                                                    } else {
-                                                        Icons.Filled.Visibility
-                                                    },
-                                                    contentDescription = "Toggle key visibility",
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("api_key_input"),
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (detectedProvider != null) CobaltContainer else StudioSurface,
                                     ) {
-                                        TextButton(
-                                            onClick = {
-                                                runCatching {
-                                                    val intent = Intent(
-                                                        Intent.ACTION_VIEW,
-                                                        Uri.parse("https://aistudio.google.com/apikey"),
-                                                    )
-                                                    context.startActivity(intent)
-                                                }
-                                            },
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.OpenInNew,
+                                                imageVector = Icons.Filled.Key,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(16.dp),
+                                                tint = if (detectedProvider != null) CobaltPrimary else SlateInkMuted,
+                                                modifier = Modifier.size(14.dp),
                                             )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Get API Key")
+                                            Text(
+                                                text = detectedProvider?.let { "${it.displayName} detected" }
+                                                    ?: "Auto-detects AI provider",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (detectedProvider != null) CobaltOnContainer else SlateInkMuted,
+                                            )
                                         }
+                                    }
 
-                                        OutlinedButton(
-                                            onClick = { onTestConnection(apiKey, selectedModel) },
-                                            enabled = connectionTestState !is ConnectionTestUiState.Testing,
-                                            modifier = Modifier.testTag("test_connection_button"),
+                                    Button(
+                                        onClick = { onAutoPairKey(apiKeyDraft, detectedProvider) },
+                                        enabled = apiKeyDraft.trim().length >= 8 &&
+                                            connectionTestState !is ConnectionTestUiState.Testing,
+                                        colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+                                        modifier = Modifier.testTag("test_connection_button"),
+                                    ) {
+                                        if (connectionTestState is ConnectionTestUiState.Testing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(15.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White,
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(stringResource(R.string.action_pairing))
+                                        } else {
+                                            Text(stringResource(R.string.action_test_and_pair))
+                                        }
+                                    }
+                                }
+
+                                when (connectionTestState) {
+                                    is ConnectionTestUiState.Success -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = EmeraldContainer,
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            if (connectionTestState is ConnectionTestUiState.Testing) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(15.dp),
-                                                    strokeWidth = 2.dp,
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = EmeraldSuccess,
+                                                    modifier = Modifier.size(18.dp),
                                                 )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(stringResource(R.string.action_testing_connection))
-                                            } else {
-                                                Text(stringResource(R.string.action_test_connection))
+                                                Text(
+                                                    text = connectionTestState.message,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SlateInk,
+                                                )
                                             }
                                         }
                                     }
-
-                                    when (connectionTestState) {
-                                        is ConnectionTestUiState.Success -> {
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = EmeraldContainer,
-                                                modifier = Modifier.fillMaxWidth(),
+                                    is ConnectionTestUiState.Error -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = ErrorContainerLight,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.padding(10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.CheckCircle,
-                                                        contentDescription = null,
-                                                        tint = EmeraldSuccess,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                    Text(
-                                                        text = connectionTestState.message,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = SlateInk,
-                                                    )
-                                                }
+                                                Icon(
+                                                    imageVector = Icons.Filled.ErrorOutline,
+                                                    contentDescription = null,
+                                                    tint = TargetRed,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Text(
+                                                    text = connectionTestState.message,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = ErrorOnContainer,
+                                                )
                                             }
                                         }
-                                        is ConnectionTestUiState.Error -> {
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = ErrorContainerLight,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.ErrorOutline,
-                                                        contentDescription = null,
-                                                        tint = TargetRed,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                    Text(
-                                                        text = connectionTestState.message,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = ErrorOnContainer,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        else -> Unit
                                     }
+                                    else -> Unit
                                 }
                             }
                         }
-                    }
 
-                    // 2. Solver Model Selector
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_model_section),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = SlateInk,
-                        )
-                        GeminiModelOption.entries.forEach { option ->
-                            val isSelected = selectedModel == option
+                        // Paired Providers Radio List (Built-in Gemini always first)
+                        val isBuiltinActive = settings.activeProviderId == BUILTIN_GEMINI_PROVIDER_ID
+                        Surface(
+                            onClick = { onSelectActiveProvider(BUILTIN_GEMINI_PROVIDER_ID) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isBuiltinActive) CobaltContainer.copy(alpha = 0.55f) else StudioSurfaceVariant,
+                            border = BorderStroke(
+                                width = if (isBuiltinActive) 1.5.dp else 1.dp,
+                                color = if (isBuiltinActive) CobaltPrimary else StudioBorder,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("provider_card_builtin"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = isBuiltinActive,
+                                    onClick = { onSelectActiveProvider(BUILTIN_GEMINI_PROVIDER_ID) },
+                                    colors = RadioButtonDefaults.colors(selectedColor = CobaltPrimary),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = CobaltPrimary,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_mode_builtin),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SlateInk,
+                                        )
+                                    }
+                                    Text(
+                                        text = "Zero setup · ${selectedModel.modelId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateInkMuted,
+                                    )
+                                }
+                            }
+                        }
+
+                        settings.pairedProviders.forEach { paired ->
+                            val isActive = settings.activeProviderId == paired.id
                             Surface(
-                                onClick = { selectedModel = option },
+                                onClick = { onSelectActiveProvider(paired.id) },
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) CobaltContainer.copy(alpha = 0.65f) else StudioSurfaceVariant,
+                                color = if (isActive) CobaltContainer.copy(alpha = 0.55f) else StudioSurfaceVariant,
                                 border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) CobaltPrimary else StudioBorder,
+                                    width = if (isActive) 1.5.dp else 1.dp,
+                                    color = if (isActive) CobaltPrimary else StudioBorder,
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("model_option_${option.name.lowercase()}"),
+                                    .testTag("provider_card_${paired.provider.name.lowercase()}"),
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(
+                                        selected = isActive,
+                                        onClick = { onSelectActiveProvider(paired.id) },
+                                        colors = RadioButtonDefaults.colors(selectedColor = CobaltPrimary),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = paired.provider.displayName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = SlateInk,
+                                            )
+                                            if (paired.lastLatencyMs > 0L) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = EmeraldContainer,
+                                                ) {
+                                                    Text(
+                                                        text = "${paired.lastLatencyMs}ms",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                        color = EmeraldSuccess,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
-                                            text = option.displayName,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (isSelected) CobaltOnContainer else SlateInk,
-                                        )
-                                        Text(
-                                            text = option.modelId,
+                                            text = "${paired.fastModelId} · ${paired.maskedKey()}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = SlateInkMuted,
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = if (option == GeminiModelOption.FLASH_LITE) {
-                                            stringResource(R.string.settings_model_fast_desc)
-                                        } else {
-                                            stringResource(R.string.settings_model_pro_desc)
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SlateInkMuted,
-                                    )
+                                    IconButton(
+                                        onClick = { onRemovePairedProvider(paired.id) },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Remove paired AI",
+                                            tint = TargetRed,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    // 3. Auto-Solve Toggle
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_autosolve_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = SlateInk,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_autosolve_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateInkMuted,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
-                            checked = autoSolve,
-                            onCheckedChange = { autoSolve = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = CobaltPrimary,
-                            ),
-                            modifier = Modifier.testTag("auto_solve_switch"),
-                        )
-                    }
-
-                    // 4. Debounce Slider (300ms - 2000ms)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // Multi-AI Auto-Failover Switch
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_failover_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SlateInk,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_failover_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateInkMuted,
+                                )
+                            }
+                            Switch(
+                                checked = autoFailover,
+                                onCheckedChange = { autoFailover = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = CobaltPrimary,
+                                ),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = StudioBorder)
+
+                    // 2. Speed & Real-Time Solving Performance
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Filled.Bolt, contentDescription = null, tint = CobaltPrimary, modifier = Modifier.size(18.dp))
                             Text(
-                                text = stringResource(R.string.settings_debounce_title),
+                                text = stringResource(R.string.settings_speed_section),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = SlateInk,
                             )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = StudioSurfaceVariant,
+                        }
+
+                        // Turbo Latency Mode Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_turbo_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SlateInk,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_turbo_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateInkMuted,
+                                )
+                            }
+                            Switch(
+                                checked = turboMode,
+                                onCheckedChange = { turboMode = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = CobaltPrimary,
+                                ),
+                                modifier = Modifier.testTag("turbo_mode_switch"),
+                            )
+                        }
+
+                        // Auto-Solve on = Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_autosolve_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SlateInk,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_autosolve_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateInkMuted,
+                                )
+                            }
+                            Switch(
+                                checked = autoSolve,
+                                onCheckedChange = { autoSolve = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = CobaltPrimary,
+                                ),
+                                modifier = Modifier.testTag("auto_solve_switch"),
+                            )
+                        }
+
+                        // Debounce Slider (200ms - 1800ms)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "$debounceMs ms",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CobaltPrimary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    text = stringResource(R.string.settings_debounce_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SlateInk,
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = StudioSurfaceVariant,
+                                ) {
+                                    Text(
+                                        text = "$debounceMs ms",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                        color = CobaltPrimary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            Slider(
+                                value = debounceMs.toFloat(),
+                                onValueChange = { raw ->
+                                    debounceMs = ((raw / 50f).roundToLong() * 50L).coerceIn(200L, 1800L)
+                                },
+                                valueRange = 200f..1800f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = CobaltPrimary,
+                                    activeTrackColor = CobaltPrimary,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("debounce_slider"),
+                            )
+                        }
+
+                        // Built-in Gemini Model Choice
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GeminiModelOption.entries.forEach { option ->
+                                FilterChip(
+                                    selected = selectedModel == option,
+                                    onClick = { selectedModel = option },
+                                    label = {
+                                        Text(
+                                            if (option == GeminiModelOption.FLASH_LITE) "Flash-Lite (Fastest)" else "Hydrogen (Pro)",
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CobaltContainer,
+                                        selectedLabelColor = CobaltOnContainer,
+                                    ),
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }
-                        Slider(
-                            value = debounceMs.toFloat(),
-                            onValueChange = { raw ->
-                                debounceMs = ((raw / 50f).roundToLong() * 50L).coerceIn(300L, 2000L)
-                            },
-                            valueRange = 300f..2000f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = CobaltPrimary,
-                                activeTrackColor = CobaltPrimary,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("debounce_slider"),
+                    }
+
+                    HorizontalDivider(color = StudioBorder)
+
+                    // 3. Calligraphy & Personal Handwriting Shortcut + Paper Style
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenFontStudio()
+                        },
+                        border = BorderStroke(1.dp, CobaltPrimary),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_calligraphy),
+                            contentDescription = null,
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_open_font_studio),
+                            color = CobaltPrimary,
                         )
                     }
 
-                    // 5. Paper Background Selector
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = stringResource(R.string.settings_paper_section),
@@ -532,9 +661,9 @@ fun SettingsDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Footer Actions
+                // Footer Actions + Version 4.0
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -559,11 +688,11 @@ fun SettingsDialog(
                         Button(
                             onClick = {
                                 onSaveSettings(
-                                    AppSettings(
-                                        connectionMode = mode,
-                                        customApiKey = apiKey.trim(),
+                                    settings.copy(
                                         defaultModel = selectedModel,
                                         autoSolveEnabled = autoSolve,
+                                        turboLatencyMode = turboMode,
+                                        autoFailoverEnabled = autoFailover,
                                         debounceMs = debounceMs,
                                         defaultPaperStyle = paperStyle,
                                     ),

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,15 +17,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -38,16 +40,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.DrawingTool
 import com.example.ui.theme.CobaltContainer
 import com.example.ui.theme.CobaltOnContainer
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.DarkPillAccent
 import com.example.ui.theme.DarkPillSurface
 import com.example.ui.theme.DarkPillText
+import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SlateInk
 import com.example.ui.theme.SlateInkMuted
@@ -62,15 +67,20 @@ fun CanvasBottomBar(
     currentPageIndex: Int,
     totalPages: Int,
     zoom: Float,
+    activeTool: DrawingTool,
     isSolving: Boolean,
     isRetryingHighAccuracy: Boolean,
+    isConvertingCalligraphy: Boolean,
     autoSolveEnabled: Boolean,
+    activeProviderLabel: String,
+    lastSolveLatencyMs: Long?,
     hasLassoSelection: Boolean,
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
     onAddPage: () -> Unit,
     onResetZoom: () -> Unit,
     onReSolveLasso: () -> Unit,
+    onConvertLassoToCalligraphy: () -> Unit,
     onDeleteLasso: () -> Unit,
     onClearLasso: () -> Unit,
     modifier: Modifier = Modifier,
@@ -83,7 +93,7 @@ fun CanvasBottomBar(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Floating Lasso Action Bar when strokes/answers are selected
+        // Floating Lasso Action Bar (Move, Re-solve, Calligraphy, Delete)
         AnimatedVisibility(
             visible = hasLassoSelection,
             enter = fadeIn(spring()) + slideInVertically(spring()) { it / 2 },
@@ -97,22 +107,28 @@ fun CanvasBottomBar(
                 modifier = Modifier.testTag("lasso_action_bar"),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.OpenWith,
-                        contentDescription = null,
-                        tint = CobaltPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.action_move),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SlateInkMuted,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
+                    TextButton(
+                        onClick = onConvertLassoToCalligraphy,
+                        modifier = Modifier.testTag("lasso_calligraphy_button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_calligraphy),
+                            contentDescription = null,
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_to_calligraphy),
+                            color = CobaltPrimary,
+                        )
+                    }
                     TextButton(
                         onClick = onReSolveLasso,
                         modifier = Modifier.testTag("lasso_resolve_button"),
@@ -160,7 +176,7 @@ fun CanvasBottomBar(
             }
         }
 
-        // Zoom Reset Pill when zoomed away from 100%
+        // Zoom Reset Pill
         AnimatedVisibility(
             visible = abs(zoom - 1f) > 0.04f,
             enter = fadeIn(),
@@ -181,27 +197,26 @@ fun CanvasBottomBar(
             }
         }
 
-        // Bottom Row: Dark Status Pill + Bottom-Right Page Switcher (1/1 & +)
+        // Bottom Row: Dark Live Status Pill (with real-time latency badge) + Page Switcher
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Dark Pill Banner
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = DarkPillSurface.copy(alpha = 0.94f),
+                color = DarkPillSurface.copy(alpha = 0.95f),
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("live_maths_status_banner"),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (isSolving) {
+                    if (isSolving || isConvertingCalligraphy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(15.dp),
                             strokeWidth = 2.dp,
@@ -209,16 +224,18 @@ fun CanvasBottomBar(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
+                            imageVector = if (lastSolveLatencyMs != null) Icons.Filled.Bolt else Icons.Filled.AutoAwesome,
                             contentDescription = null,
-                            tint = DarkPillAccent,
+                            tint = if (lastSolveLatencyMs != null) EmeraldSuccess else DarkPillAccent,
                             modifier = Modifier.size(16.dp),
                         )
                     }
 
                     val bannerText = when {
+                        isConvertingCalligraphy -> stringResource(R.string.calligraphy_converting_banner)
                         isSolving && isRetryingHighAccuracy -> stringResource(R.string.live_maths_banner_retrying)
-                        isSolving -> stringResource(R.string.live_maths_banner_solving)
+                        isSolving -> "$activeProviderLabel solving…"
+                        activeTool == DrawingTool.CALLIGRAPHY -> stringResource(R.string.calligraphy_live_banner)
                         !autoSolveEnabled -> stringResource(R.string.live_maths_banner_paused)
                         else -> stringResource(R.string.live_maths_banner)
                     }
@@ -229,11 +246,27 @@ fun CanvasBottomBar(
                         color = DarkPillText,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+
+                    // Compact live latency & AI badge
+                    if (!isSolving && !isConvertingCalligraphy && lastSolveLatencyMs != null && lastSolveLatencyMs > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.12f),
+                        ) {
+                            Text(
+                                text = "${lastSolveLatencyMs}ms",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                color = EmeraldSuccess,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
 
-            // Bottom-Right Page Switcher Pill: < 1/1 > +
+            // Bottom-Right Page Switcher Pill
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = StudioSurface.copy(alpha = 0.96f),
@@ -250,7 +283,7 @@ fun CanvasBottomBar(
                             onClick = onPreviousPage,
                             enabled = currentPageIndex > 0,
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .testTag("prev_page_button"),
                         ) {
                             Icon(
@@ -275,7 +308,7 @@ fun CanvasBottomBar(
                             onClick = onNextPage,
                             enabled = currentPageIndex < totalPages - 1,
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .testTag("next_page_button"),
                         ) {
                             Icon(
@@ -292,14 +325,14 @@ fun CanvasBottomBar(
                         color = CobaltPrimary,
                         modifier = Modifier
                             .padding(end = 2.dp)
-                            .size(40.dp)
+                            .size(38.dp)
                             .testTag("add_page_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Add,
                             contentDescription = stringResource(R.string.cd_add_page),
                             tint = Color.White,
-                            modifier = Modifier.padding(8.dp),
+                            modifier = Modifier.padding(7.dp),
                         )
                     }
                 }

@@ -2,7 +2,6 @@ package com.example.ui.library
 
 import android.content.Intent
 import android.graphics.RectF
-import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,18 +65,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.calligraphy.CalligraphyFontRenderer
 import com.example.data.local.NoteRepository
 import com.example.export.ExportPdfDialog
 import com.example.export.NotePdfExporter
 import com.example.export.PdfExportOptions
+import com.example.model.BuiltinCalligraphyFont
+import com.example.model.CustomHandwritingFont
 import com.example.model.NoteLibraryCardData
 import com.example.model.PaperStyle
 import kotlinx.coroutines.launch
@@ -103,6 +105,7 @@ import kotlin.math.min
 fun NotesLibraryScreen(
     viewModel: NotesLibraryViewModel,
     activeNoteId: String,
+    customFonts: List<CustomHandwritingFont> = emptyList(),
     onSelectNote: (String) -> Unit,
     onCreateNote: () -> Unit,
     onBackToCanvas: () -> Unit,
@@ -126,7 +129,13 @@ fun NotesLibraryScreen(
             isExportingPdf = true
             val doc = viewModel.loadNoteForExport(card.id)
             if (doc != null) {
-                val result = NotePdfExporter.exportToUri(context, destUri, doc, pendingExportOptions)
+                val result = NotePdfExporter.exportToUri(
+                    context = context,
+                    uri = destUri,
+                    document = doc,
+                    options = pendingExportOptions,
+                    customFonts = customFonts,
+                )
                 isExportingPdf = false
                 notePendingExport = null
                 result.onSuccess { count ->
@@ -283,6 +292,7 @@ fun NotesLibraryScreen(
                         NoteLibraryCard(
                             card = card,
                             isActive = card.id == activeNoteId,
+                            customFonts = customFonts,
                             onClick = { onSelectNote(card.id) },
                             onExportPdfClick = { notePendingExport = card },
                             onDeleteClick = { notePendingDelete = card },
@@ -310,7 +320,12 @@ fun NotesLibraryScreen(
                     isExportingPdf = true
                     val doc = viewModel.loadNoteForExport(exporting.id)
                     if (doc != null) {
-                        val result = NotePdfExporter.exportToShareUri(context, doc, options)
+                        val result = NotePdfExporter.exportToShareUri(
+                            context = context,
+                            document = doc,
+                            options = options,
+                            customFonts = customFonts,
+                        )
                         isExportingPdf = false
                         notePendingExport = null
                         result.onSuccess { (shareUri, _) ->
@@ -367,14 +382,12 @@ fun NotesLibraryScreen(
 private fun NoteLibraryCard(
     card: NoteLibraryCardData,
     isActive: Boolean,
+    customFonts: List<CustomHandwritingFont>,
     onClick: () -> Unit,
     onExportPdfClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    val handwrittenTypeface = remember(context) {
-        runCatching { ResourcesCompat.getFont(context, R.font.caveat) }.getOrNull() ?: Typeface.SERIF
-    }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -391,7 +404,7 @@ private fun NoteLibraryCard(
             .testTag("note_card_${card.id}"),
     ) {
         Column {
-            // Miniature Handwritten Preview Canvas
+            // Miniature Handwritten & Calligraphy Preview Canvas
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -421,11 +434,39 @@ private fun NoteLibraryCard(
                         }
                     }
 
-                    // Render actual handwritten strokes scaled to fit thumbnail
-                    if (card.previewStrokes.isNotEmpty()) {
-                        val bounds = RectF(card.previewStrokes.first().bounds)
-                        card.previewStrokes.forEach { bounds.union(it.bounds) }
-                        card.previewRegions.forEach { bounds.union(it.estimatedAnswerBounds()) }
+                    // Render actual handwritten strokes, calligraphy & math scaled to fit thumbnail
+                    val hasContent = card.previewStrokes.isNotEmpty() ||
+                        card.previewCalligraphy.isNotEmpty() ||
+                        card.previewRegions.isNotEmpty()
+                    if (hasContent) {
+                        val bounds = RectF()
+                        var initialized = false
+                        card.previewStrokes.forEach { stroke ->
+                            if (!initialized) {
+                                bounds.set(stroke.bounds)
+                                initialized = true
+                            } else {
+                                bounds.union(stroke.bounds)
+                            }
+                        }
+                        card.previewCalligraphy.forEach { item ->
+                            val b = item.estimatedBounds()
+                            if (!initialized) {
+                                bounds.set(b)
+                                initialized = true
+                            } else {
+                                bounds.union(b)
+                            }
+                        }
+                        card.previewRegions.forEach { region ->
+                            val b = region.estimatedAnswerBounds()
+                            if (!initialized) {
+                                bounds.set(b)
+                                initialized = true
+                            } else {
+                                bounds.union(b)
+                            }
+                        }
 
                         val pad = 16.dp.toPx()
                         val contentW = max(bounds.width(), 120f)
@@ -445,10 +486,26 @@ private fun NoteLibraryCard(
                             card.previewStrokes.forEach { stroke ->
                                 drawBezierStrokeCompose(stroke = stroke)
                             }
+                            val nativeCanvas = drawContext.canvas.nativeCanvas
+                            card.previewCalligraphy.forEach { item ->
+                                CalligraphyFontRenderer.drawStyledText(
+                                    canvas = nativeCanvas,
+                                    context = context,
+                                    text = item.text,
+                                    anchorX = item.anchorPoint.x,
+                                    anchorY = item.anchorPoint.y,
+                                    fontSizePx = item.fontSizePx,
+                                    colorArgb = item.colorArgb,
+                                    fontId = item.fontId,
+                                    customFonts = customFonts,
+                                )
+                            }
                             card.previewRegions.forEach { region ->
                                 drawMathRegionInline(
+                                    context = context,
                                     region = region,
-                                    handwrittenTypeface = handwrittenTypeface,
+                                    mathFontId = BuiltinCalligraphyFont.CAVEAT.id,
+                                    customFonts = customFonts,
                                     pulseAlpha = 0.8f,
                                     density = density,
                                 )

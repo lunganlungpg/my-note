@@ -12,7 +12,11 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.calligraphy.CalligraphyFontRenderer
 import com.example.data.local.NoteRepository
+import com.example.model.BuiltinCalligraphyFont
+import com.example.model.CalligraphyItem
+import com.example.model.CustomHandwritingFont
 import com.example.model.MathRegion
 import com.example.model.NoteDocument
 import com.example.model.NotePageData
@@ -36,7 +40,7 @@ data class PdfExportOptions(
 
 object NotePdfExporter {
 
-    // Crisp A4 portrait canvas at 144 DPI (2x standard 72pt) for sharp handwriting & math
+    // Crisp A4 portrait canvas at 144 DPI (2x standard 72pt) for sharp handwriting, calligraphy & math
     private const val PAGE_WIDTH = 1190
     private const val PAGE_HEIGHT = 1684
     private const val MARGIN_X = 64f
@@ -57,11 +61,22 @@ object NotePdfExporter {
         uri: Uri,
         document: NoteDocument,
         options: PdfExportOptions,
+        customFonts: List<CustomHandwritingFont> = emptyList(),
+        useCalligraphyFontForMath: Boolean = false,
+        activeCalligraphyFontId: String = BuiltinCalligraphyFont.CAVEAT.id,
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val pagesToExport = selectPages(document, options)
             context.contentResolver.openOutputStream(uri)?.use { out ->
-                renderPdfDocument(context, document, pagesToExport, options, out)
+                renderPdfDocument(
+                    context = context,
+                    document = document,
+                    pages = pagesToExport,
+                    options = options,
+                    customFonts = customFonts,
+                    mathFontId = if (useCalligraphyFontForMath) activeCalligraphyFontId else BuiltinCalligraphyFont.CAVEAT.id,
+                    outputStream = out,
+                )
             } ?: error("Unable to open destination file for writing")
             pagesToExport.size
         }
@@ -71,13 +86,24 @@ object NotePdfExporter {
         context: Context,
         document: NoteDocument,
         options: PdfExportOptions,
+        customFonts: List<CustomHandwritingFont> = emptyList(),
+        useCalligraphyFontForMath: Boolean = false,
+        activeCalligraphyFontId: String = BuiltinCalligraphyFont.CAVEAT.id,
     ): Result<Pair<Uri, Int>> = withContext(Dispatchers.IO) {
         runCatching {
             val pagesToExport = selectPages(document, options)
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val pdfFile = File(exportDir, buildSuggestedFileName(document.title))
             FileOutputStream(pdfFile).use { out ->
-                renderPdfDocument(context, document, pagesToExport, options, out)
+                renderPdfDocument(
+                    context = context,
+                    document = document,
+                    pages = pagesToExport,
+                    options = options,
+                    customFonts = customFonts,
+                    mathFontId = if (useCalligraphyFontForMath) activeCalligraphyFontId else BuiltinCalligraphyFont.CAVEAT.id,
+                    outputStream = out,
+                )
             }
             val contentUri = FileProvider.getUriForFile(
                 context,
@@ -102,12 +128,11 @@ object NotePdfExporter {
         document: NoteDocument,
         pages: List<NotePageData>,
         options: PdfExportOptions,
+        customFonts: List<CustomHandwritingFont>,
+        mathFontId: String,
         outputStream: OutputStream,
     ) {
         val pdfDocument = PdfDocument()
-        val handwrittenTypeface = runCatching {
-            ResourcesCompat.getFont(context, R.font.caveat)
-        }.getOrNull() ?: Typeface.SERIF
         val uiTypeface = runCatching {
             ResourcesCompat.getFont(context, R.font.plus_jakarta_sans)
         }.getOrNull() ?: Typeface.SANS_SERIF
@@ -118,6 +143,7 @@ object NotePdfExporter {
                 val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, idx + 1).create()
                 val pdfPage = pdfDocument.startPage(pageInfo)
                 drawPdfPage(
+                    context = context,
                     canvas = pdfPage.canvas,
                     document = document,
                     pageData = pageData,
@@ -125,7 +151,8 @@ object NotePdfExporter {
                     totalPages = totalPages,
                     options = options,
                     uiTypeface = uiTypeface,
-                    handwrittenTypeface = handwrittenTypeface,
+                    mathFontId = mathFontId,
+                    customFonts = customFonts,
                 )
                 pdfDocument.finishPage(pdfPage)
             }
@@ -137,6 +164,7 @@ object NotePdfExporter {
     }
 
     private fun drawPdfPage(
+        context: Context,
         canvas: Canvas,
         document: NoteDocument,
         pageData: NotePageData,
@@ -144,7 +172,8 @@ object NotePdfExporter {
         totalPages: Int,
         options: PdfExportOptions,
         uiTypeface: Typeface,
-        handwrittenTypeface: Typeface,
+        mathFontId: String,
+        customFonts: List<CustomHandwritingFont>,
     ) {
         // 1. Crisp Studio White background
         canvas.drawColor(Color.WHITE)
@@ -195,9 +224,13 @@ object NotePdfExporter {
                 (options.includePendingPreviews && region.state == SolveState.PREVIEW)
         }
 
-        // 5. Fit strokes + math answers cleanly onto the PDF page preserving aspect ratio
-        if (pageData.strokes.isNotEmpty() || regionsToDraw.isNotEmpty()) {
-            val bounds = computePageContentBounds(pageData.strokes, regionsToDraw)
+        // 5. Fit strokes + calligraphy + math answers cleanly onto the PDF page preserving aspect ratio
+        if (pageData.strokes.isNotEmpty() || regionsToDraw.isNotEmpty() || pageData.calligraphyItems.isNotEmpty()) {
+            val bounds = computePageContentBounds(
+                strokes = pageData.strokes,
+                regions = regionsToDraw,
+                calligraphyItems = pageData.calligraphyItems,
+            )
             val pad = 36f
             val srcW = max(bounds.width(), 320f)
             val srcH = max(bounds.height(), 320f)
@@ -233,15 +266,30 @@ object NotePdfExporter {
                 drawBezierStroke(canvas, stroke, strokePaint)
             }
 
+            // Draw converted Calligraphy & Custom Handwriting text items
+            for (item in pageData.calligraphyItems) {
+                CalligraphyFontRenderer.drawStyledText(
+                    canvas = canvas,
+                    context = context,
+                    text = item.text,
+                    anchorX = item.anchorPoint.x,
+                    anchorY = item.anchorPoint.y,
+                    fontSizePx = item.fontSizePx,
+                    colorArgb = item.colorArgb,
+                    fontId = item.fontId,
+                    customFonts = customFonts,
+                )
+            }
+
             // Draw inline handwritten math answers & matrices
             for (region in regionsToDraw) {
-                drawMathRegionPdf(canvas, region, handwrittenTypeface)
+                drawMathRegionPdf(context, canvas, region, mathFontId, customFonts)
             }
 
             canvas.restore()
         }
 
-        // 6. Subtle Footer (LiveMaths Note · Page X of Y)
+        // 6. Subtle Footer (LiveMaths Note · Page X / Y)
         canvas.drawLine(MARGIN_X, contentBottom + 10f, PAGE_WIDTH - MARGIN_X, contentBottom + 10f, dividerPaint)
         canvas.drawText("LiveMaths Note", MARGIN_X, PAGE_HEIGHT - 20f, metaPaint)
         val pageLabel = "Page $pageNumber / $totalPages"
@@ -308,6 +356,7 @@ object NotePdfExporter {
     private fun computePageContentBounds(
         strokes: List<Stroke>,
         regions: List<MathRegion>,
+        calligraphyItems: List<CalligraphyItem>,
     ): RectF {
         val rect = RectF()
         var initialized = false
@@ -321,6 +370,15 @@ object NotePdfExporter {
         }
         for (r in regions) {
             val b = r.estimatedAnswerBounds()
+            if (!initialized) {
+                rect.set(b)
+                initialized = true
+            } else {
+                rect.union(b)
+            }
+        }
+        for (c in calligraphyItems) {
+            val b = c.estimatedBounds()
             if (!initialized) {
                 rect.set(b)
                 initialized = true
@@ -353,22 +411,24 @@ object NotePdfExporter {
     }
 
     private fun drawMathRegionPdf(
+        context: Context,
         canvas: Canvas,
         region: MathRegion,
-        handwrittenTypeface: Typeface,
+        mathFontId: String,
+        customFonts: List<CustomHandwritingFont>,
     ) {
         val safeLine = region.lineHeight.coerceIn(32f, 115f)
         val inkColor = if (region.state == SolveState.ACCEPTED) 0xFF1A1A1A.toInt() else 0xFF888888.toInt()
 
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = inkColor
-            typeface = handwrittenTypeface
-            style = Paint.Style.FILL
-        }
-
         if (region.isMatrix && region.matrixRows.isNotEmpty()) {
-            textPaint.textSize = safeLine * 0.65f
-            textPaint.textAlign = Paint.Align.CENTER
+            val tf = CalligraphyFontRenderer.resolveTypeface(context, mathFontId, customFonts)
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = inkColor
+                typeface = tf
+                style = Paint.Style.FILL
+                textSize = safeLine * 0.65f
+                textAlign = Paint.Align.CENTER
+            }
 
             val rows = region.matrixRows.size
             val cols = region.matrixRows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
@@ -412,11 +472,17 @@ object NotePdfExporter {
         } else {
             val display = region.formattedAnswerText()
             if (display.isNotBlank()) {
-                textPaint.textSize = safeLine * 0.88f
-                textPaint.textAlign = Paint.Align.LEFT
-                val fm = textPaint.fontMetrics
-                val baseline = region.anchorPoint.y - (fm.ascent + fm.descent) / 2f
-                canvas.drawText(display, region.anchorPoint.x, baseline, textPaint)
+                CalligraphyFontRenderer.drawStyledText(
+                    canvas = canvas,
+                    context = context,
+                    text = display,
+                    anchorX = region.anchorPoint.x,
+                    anchorY = region.anchorPoint.y,
+                    fontSizePx = safeLine * 0.88f,
+                    colorArgb = inkColor,
+                    fontId = mathFontId,
+                    customFonts = customFonts,
+                )
             }
         }
     }

@@ -17,6 +17,7 @@ data class Stroke(
     val bounds: RectF,
     val isSolvedInk: Boolean = false,
     val isHighlighter: Boolean = false,
+    val isCalligraphy: Boolean = false,
 ) {
     fun translated(dx: Float, dy: Float): Stroke {
         val movedPoints = points.map { Point(it.x + dx, it.y + dy, it.timestamp) }
@@ -53,6 +54,8 @@ data class MathRegion(
     val clusteredStrokeIds: Set<String> = emptySet(),
     val errorMessage: String? = null,
     val hasRightHandSide: Boolean = false,
+    val solveLatencyMs: Long? = null,
+    val solvedByProvider: String? = null,
 ) {
     fun translated(dx: Float, dy: Float): MathRegion = copy(
         anchorPoint = PointF(anchorPoint.x + dx, anchorPoint.y + dy),
@@ -108,6 +111,75 @@ data class MathRegion(
     }
 }
 
+/**
+ * A handwritten doodle converted in real time into stylized Calligraphy or Custom Handwriting.
+ */
+data class CalligraphyItem(
+    val id: String,
+    val text: String,
+    val anchorPoint: PointF, // Left-center anchor
+    val fontSizePx: Float,
+    val colorArgb: Int,
+    val fontId: String, // "builtin:<style>", "drawn:<fontId>", or "ttf:<fontId>"
+    val bounds: RectF,
+) {
+    fun translated(dx: Float, dy: Float): CalligraphyItem = copy(
+        anchorPoint = PointF(anchorPoint.x + dx, anchorPoint.y + dy),
+        bounds = RectF(bounds.left + dx, bounds.top + dy, bounds.right + dx, bounds.bottom + dy),
+    )
+
+    fun estimatedBounds(): RectF {
+        if (bounds.width() > 8f && bounds.height() > 8f) return bounds
+        val safeSize = fontSizePx.coerceIn(28f, 160f)
+        val estW = (text.length.coerceAtLeast(1) * safeSize * 0.54f).coerceAtLeast(safeSize)
+        val halfH = safeSize * 0.62f
+        return RectF(
+            anchorPoint.x,
+            anchorPoint.y - halfH,
+            anchorPoint.x + estW,
+            anchorPoint.y + halfH,
+        )
+    }
+}
+
+enum class BuiltinCalligraphyFont(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+    val sample: String,
+) {
+    GREAT_VIBES("builtin:great_vibes", "Great Vibes", "Copperplate", "Elegant Script"),
+    DANCING_SCRIPT("builtin:dancing_script", "Dancing Script", "Modern Brush", "Flowing Ink"),
+    ALEX_BRUSH("builtin:alex_brush", "Alex Brush", "Swash Flourish", "Classic Quill"),
+    SACRAMENTO("builtin:sacramento", "Sacramento", "Monoline", "Clean Cursive"),
+    UNIFRAKTUR("builtin:unifraktur", "Blackletter", "Gothic Nib", "Old Calligraphy"),
+    KALAM("builtin:kalam", "Kalam", "Fountain Pen", "Neat Journal"),
+    CAVEAT("builtin:caveat", "Caveat", "Natural Hand", "Quick Notes"),
+    ;
+
+    companion object {
+        fun fromId(id: String): BuiltinCalligraphyFont? = entries.firstOrNull { it.id == id }
+    }
+}
+
+/**
+ * User-created personal handwriting font (either drawn stroke-by-stroke in Font Studio
+ * or imported from a .ttf/.otf font file).
+ */
+data class CustomHandwritingFont(
+    val id: String,
+    val name: String,
+    val isImportedTtf: Boolean = false,
+    val ttfFilePath: String? = null,
+    // Map of single-character string (e.g. "A", "a", "5") to normalized [0..1] vector strokes
+    val glyphs: Map<String, List<List<PointF>>> = emptyMap(),
+    val strokeWeightScale: Float = 1.0f,
+    val createdAt: Long = System.currentTimeMillis(),
+) {
+    val fontId: String
+        get() = if (isImportedTtf) "ttf:$id" else "drawn:$id"
+}
+
 enum class PaperStyle(val label: String) {
     GRID("Grid"),
     RULED("Ruled"),
@@ -116,6 +188,7 @@ enum class PaperStyle(val label: String) {
 
 enum class DrawingTool {
     PEN,
+    CALLIGRAPHY,
     HIGHLIGHTER,
     ERASER,
     LASSO,
@@ -136,14 +209,116 @@ enum class GeminiModelOption(val modelId: String, val displayName: String) {
     HYDROGEN("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
 }
 
+enum class AiProviderType(
+    val displayName: String,
+    val badgeShort: String,
+    val keyHint: String,
+    val defaultFastModel: String,
+    val defaultAccuracyModel: String,
+    val apiKeyPortalUrl: String,
+) {
+    BUILTIN_GEMINI(
+        displayName = "Built-in Gemini",
+        badgeShort = "Gemini",
+        keyHint = "Zero setup · Firebase AI Logic",
+        defaultFastModel = "gemini-3.5-flash-lite",
+        defaultAccuracyModel = "gemini-4-hydrogen",
+        apiKeyPortalUrl = "https://aistudio.google.com/apikey",
+    ),
+    GOOGLE_GEMINI(
+        displayName = "Google Gemini API",
+        badgeShort = "Gemini API",
+        keyHint = "AIza...",
+        defaultFastModel = "gemini-3.5-flash-lite",
+        defaultAccuracyModel = "gemini-4-hydrogen",
+        apiKeyPortalUrl = "https://aistudio.google.com/apikey",
+    ),
+    OPENAI(
+        displayName = "OpenAI",
+        badgeShort = "OpenAI",
+        keyHint = "sk-... / sk-proj-...",
+        defaultFastModel = "gpt-4o-mini",
+        defaultAccuracyModel = "gpt-4o",
+        apiKeyPortalUrl = "https://platform.openai.com/api-keys",
+    ),
+    ANTHROPIC(
+        displayName = "Anthropic Claude",
+        badgeShort = "Claude",
+        keyHint = "sk-ant-...",
+        defaultFastModel = "claude-3-5-haiku-latest",
+        defaultAccuracyModel = "claude-3-5-sonnet-latest",
+        apiKeyPortalUrl = "https://console.anthropic.com/settings/keys",
+    ),
+    GROQ(
+        displayName = "Groq Ultra-Fast",
+        badgeShort = "Groq",
+        keyHint = "gsk_...",
+        defaultFastModel = "meta-llama/llama-4-scout-17b-16e-instruct",
+        defaultAccuracyModel = "meta-llama/llama-4-maverick-17b-128e-instruct",
+        apiKeyPortalUrl = "https://console.groq.com/keys",
+    ),
+    OPENROUTER(
+        displayName = "OpenRouter",
+        badgeShort = "OpenRouter",
+        keyHint = "sk-or-...",
+        defaultFastModel = "google/gemini-2.5-flash",
+        defaultAccuracyModel = "openai/gpt-4o",
+        apiKeyPortalUrl = "https://openrouter.ai/keys",
+    ),
+    XAI(
+        displayName = "xAI Grok",
+        badgeShort = "Grok",
+        keyHint = "xai-...",
+        defaultFastModel = "grok-2-vision-latest",
+        defaultAccuracyModel = "grok-2-vision-latest",
+        apiKeyPortalUrl = "https://console.x.ai/",
+    ),
+}
+
+data class PairedAiProvider(
+    val id: String,
+    val provider: AiProviderType,
+    val apiKey: String,
+    val fastModelId: String = provider.defaultFastModel,
+    val accuracyModelId: String = provider.defaultAccuracyModel,
+    val lastLatencyMs: Long = 0L,
+    val isVerified: Boolean = true,
+    val pairedAt: Long = System.currentTimeMillis(),
+) {
+    fun maskedKey(): String {
+        val clean = apiKey.trim()
+        if (clean.length <= 10) return "••••••"
+        return "${clean.take(6)}••••${clean.takeLast(4)}"
+    }
+}
+
+const val BUILTIN_GEMINI_PROVIDER_ID = "builtin_gemini"
+
 data class AppSettings(
     val connectionMode: ConnectionMode = ConnectionMode.BUILTIN_GEMINI,
     val customApiKey: String = "",
+    val activeProviderId: String = BUILTIN_GEMINI_PROVIDER_ID,
+    val pairedProviders: List<PairedAiProvider> = emptyList(),
+    val autoFailoverEnabled: Boolean = true,
+    val turboLatencyMode: Boolean = true,
     val defaultModel: GeminiModelOption = GeminiModelOption.FLASH_LITE,
     val autoSolveEnabled: Boolean = true,
-    val debounceMs: Long = 750L,
+    val debounceMs: Long = 450L,
     val defaultPaperStyle: PaperStyle = PaperStyle.GRID,
-)
+    val activeCalligraphyFontId: String = BuiltinCalligraphyFont.GREAT_VIBES.id,
+    val autoCalligraphyEnabled: Boolean = true,
+    val useCalligraphyFontForMath: Boolean = false,
+) {
+    fun activePairedProvider(): PairedAiProvider? {
+        if (activeProviderId == BUILTIN_GEMINI_PROVIDER_ID) return null
+        return pairedProviders.firstOrNull { it.id == activeProviderId }
+    }
+
+    fun activeProviderDisplayLabel(): String {
+        val paired = activePairedProvider()
+        return paired?.provider?.badgeShort ?: AiProviderType.BUILTIN_GEMINI.badgeShort
+    }
+}
 
 data class NotePageData(
     val id: String,
@@ -151,6 +326,7 @@ data class NotePageData(
     val pageIndex: Int,
     val strokes: List<Stroke> = emptyList(),
     val mathRegions: List<MathRegion> = emptyList(),
+    val calligraphyItems: List<CalligraphyItem> = emptyList(),
 )
 
 data class NoteDocument(
@@ -171,6 +347,7 @@ data class NoteLibraryCardData(
     val pageCount: Int,
     val previewStrokes: List<Stroke>,
     val previewRegions: List<MathRegion>,
+    val previewCalligraphy: List<CalligraphyItem> = emptyList(),
 )
 
 fun computeBounds(points: List<Point>): RectF {

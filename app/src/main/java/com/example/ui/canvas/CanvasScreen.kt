@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,7 +38,10 @@ import com.example.R
 import com.example.export.ExportPdfDialog
 import com.example.export.NotePdfExporter
 import com.example.export.PdfExportOptions
+import com.example.model.BUILTIN_GEMINI_PROVIDER_ID
 import com.example.model.NoteDocument
+import com.example.ui.calligraphy.CalligraphyItemEditorDialog
+import com.example.ui.calligraphy.HandwritingFontStudioDialog
 import com.example.ui.settings.SettingsDialog
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.TargetRed
@@ -54,20 +58,35 @@ fun CanvasScreen(
     val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val customFonts by viewModel.customFonts.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
 
     var zoom by remember(uiState.noteId, uiState.currentPageIndex) { mutableFloatStateOf(1f) }
     var panOffset by remember(uiState.noteId, uiState.currentPageIndex) { mutableStateOf(Offset.Zero) }
+    var dismissPopoversSignal by remember { mutableIntStateOf(0) }
 
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameDraft by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showFontStudioDialog by remember { mutableStateOf(false) }
     var showExportPdfDialog by remember { mutableStateOf(false) }
     var isExportingPdf by remember { mutableStateOf(false) }
     var pendingPdfOptions by remember { mutableStateOf(PdfExportOptions()) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val activeProviderLabel = remember(settings.activeProviderId, settings.pairedProviders) {
+        if (settings.activeProviderId == BUILTIN_GEMINI_PROVIDER_ID) {
+            "Gemini"
+        } else {
+            settings.pairedProviders
+                .firstOrNull { it.id == settings.activeProviderId }
+                ?.provider
+                ?.badgeShort
+                ?: "Gemini"
+        }
+    }
 
     fun buildCurrentNoteDocument(): NoteDocument = NoteDocument(
         id = uiState.noteId,
@@ -86,7 +105,15 @@ fun CanvasScreen(
         val opts = pendingPdfOptions
         scope.launch {
             isExportingPdf = true
-            val result = NotePdfExporter.exportToUri(context, destUri, doc, opts)
+            val result = NotePdfExporter.exportToUri(
+                context = context,
+                uri = destUri,
+                document = doc,
+                options = opts,
+                customFonts = customFonts,
+                useCalligraphyFontForMath = settings.useCalligraphyFontForMath,
+                activeCalligraphyFontId = settings.activeCalligraphyFontId,
+            )
             isExportingPdf = false
             showExportPdfDialog = false
             result.onSuccess { pageCount ->
@@ -95,6 +122,15 @@ fun CanvasScreen(
             }.onFailure { err ->
                 viewModel.showToast(err.localizedMessage ?: "Failed to save PDF")
             }
+        }
+    }
+
+    // Zero-permission SAF font file picker (.ttf / .otf)
+    val importFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importHandwritingFontFile(uri)
         }
     }
 
@@ -112,21 +148,29 @@ fun CanvasScreen(
         MathCanvasView(
             strokes = currentPage?.strokes.orEmpty(),
             mathRegions = currentPage?.mathRegions.orEmpty(),
+            calligraphyItems = currentPage?.calligraphyItems.orEmpty(),
+            customFonts = customFonts,
+            activeCalligraphyFontId = settings.activeCalligraphyFontId,
+            useCalligraphyFontForMath = settings.useCalligraphyFontForMath,
             paperStyle = uiState.paperStyle,
             activeTool = uiState.activeTool,
             penColorArgb = uiState.penColorArgb,
             penWidthPx = uiState.penWidthPx,
+            calligraphyColorArgb = uiState.calligraphyColorArgb,
+            calligraphyWidthPx = uiState.calligraphyWidthPx,
             highlighterColorArgb = uiState.highlighterColorArgb,
             highlighterWidthPx = uiState.highlighterWidthPx,
             eraserSizeDp = uiState.eraserSizeDp,
             selectedStrokeIds = uiState.selectedStrokeIds,
             selectedRegionIds = uiState.selectedRegionIds,
+            selectedCalligraphyIds = uiState.selectedCalligraphyIds,
             zoom = zoom,
             panOffset = panOffset,
             onViewportChange = { newZoom, newPan ->
                 zoom = newZoom
                 panOffset = newPan
             },
+            onCanvasTouchDown = { dismissPopoversSignal++ },
             onStrokeStarted = viewModel::onStrokeStarted,
             onStrokeCompleted = viewModel::onStrokeCompleted,
             onEraserStarted = viewModel::onEraserStarted,
@@ -134,6 +178,7 @@ fun CanvasScreen(
             onEraserEnded = viewModel::onEraserEnded,
             onAcceptRegion = viewModel::acceptMathRegion,
             onRetryRegion = viewModel::retryMathRegion,
+            onEditCalligraphyItem = viewModel::openCalligraphyEditor,
             onCompleteLasso = viewModel::completeLassoPolygon,
             onClearLasso = viewModel::clearLassoSelection,
             onStartLassoDrag = viewModel::startLassoDrag,
@@ -150,12 +195,19 @@ fun CanvasScreen(
             activeTool = uiState.activeTool,
             penColorArgb = uiState.penColorArgb,
             penWidthPx = uiState.penWidthPx,
+            calligraphyColorArgb = uiState.calligraphyColorArgb,
+            calligraphyWidthPx = uiState.calligraphyWidthPx,
+            activeCalligraphyFontId = settings.activeCalligraphyFontId,
+            autoCalligraphyEnabled = settings.autoCalligraphyEnabled,
+            useCalligraphyFontForMath = settings.useCalligraphyFontForMath,
+            customFonts = customFonts,
             highlighterColorArgb = uiState.highlighterColorArgb,
             highlighterWidthPx = uiState.highlighterWidthPx,
             eraserMode = uiState.eraserMode,
             eraserSizeDp = uiState.eraserSizeDp,
             canUndo = uiState.canUndo,
             canRedo = uiState.canRedo,
+            dismissPopoversSignal = dismissPopoversSignal,
             onBackClick = onOpenLibrary,
             onTitleClick = {
                 renameDraft = uiState.title
@@ -166,6 +218,12 @@ fun CanvasScreen(
             onSelectTool = viewModel::selectTool,
             onSelectPenColor = viewModel::setPenColor,
             onPenWidthChange = viewModel::setPenWidth,
+            onSelectCalligraphyColor = viewModel::setCalligraphyColor,
+            onCalligraphyWidthChange = viewModel::setCalligraphyWidth,
+            onSelectCalligraphyFont = viewModel::selectCalligraphyFont,
+            onToggleAutoCalligraphy = viewModel::setAutoCalligraphyEnabled,
+            onToggleCalligraphyForMath = viewModel::setUseCalligraphyFontForMath,
+            onOpenFontStudio = { showFontStudioDialog = true },
             onSelectHighlighterColor = viewModel::setHighlighterColor,
             onHighlighterWidthChange = viewModel::setHighlighterWidth,
             onSelectEraserMode = viewModel::setEraserMode,
@@ -182,9 +240,13 @@ fun CanvasScreen(
             currentPageIndex = uiState.currentPageIndex,
             totalPages = uiState.pages.size.coerceAtLeast(1),
             zoom = zoom,
+            activeTool = uiState.activeTool,
             isSolving = uiState.isAnySolving,
             isRetryingHighAccuracy = uiState.isRetryingHighAccuracy,
+            isConvertingCalligraphy = uiState.isConvertingCalligraphy,
             autoSolveEnabled = settings.autoSolveEnabled,
+            activeProviderLabel = uiState.lastSolveProvider ?: activeProviderLabel,
+            lastSolveLatencyMs = uiState.lastSolveLatencyMs,
             hasLassoSelection = uiState.hasLassoSelection,
             onPreviousPage = viewModel::goToPreviousPage,
             onNextPage = viewModel::goToNextPage,
@@ -194,6 +256,7 @@ fun CanvasScreen(
                 panOffset = Offset.Zero
             },
             onReSolveLasso = { viewModel.reSolveLassoSelection(density) },
+            onConvertLassoToCalligraphy = viewModel::convertLassoToCalligraphy,
             onDeleteLasso = viewModel::deleteLassoSelection,
             onClearLasso = viewModel::clearLassoSelection,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -284,7 +347,14 @@ fun CanvasScreen(
                 val doc = buildCurrentNoteDocument()
                 scope.launch {
                     isExportingPdf = true
-                    val result = NotePdfExporter.exportToShareUri(context, doc, options)
+                    val result = NotePdfExporter.exportToShareUri(
+                        context = context,
+                        document = doc,
+                        options = options,
+                        customFonts = customFonts,
+                        useCalligraphyFontForMath = settings.useCalligraphyFontForMath,
+                        activeCalligraphyFontId = settings.activeCalligraphyFontId,
+                    )
                     isExportingPdf = false
                     showExportPdfDialog = false
                     result.onSuccess { (shareUri, _) ->
@@ -315,9 +385,61 @@ fun CanvasScreen(
             onDismiss = { showSettingsDialog = false },
             onSaveSettings = { updated -> viewModel.updateSettings { updated } },
             onSelectPaperStyle = viewModel::setPaperStyle,
-            onTestConnection = viewModel::testCustomApiKeyConnection,
+            onAutoPairKey = viewModel::autoPairApiKey,
+            onSelectActiveProvider = viewModel::selectActiveProvider,
+            onRemovePairedProvider = viewModel::removePairedProvider,
             onResetConnectionTest = viewModel::resetConnectionTestState,
+            onOpenFontStudio = {
+                showSettingsDialog = false
+                showFontStudioDialog = true
+            },
+        )
+    }
+
+    if (showFontStudioDialog) {
+        HandwritingFontStudioDialog(
+            customFonts = customFonts,
+            activeFontId = settings.activeCalligraphyFontId,
+            onDismiss = { showFontStudioDialog = false },
+            onSaveDrawnFont = { existingId, name, glyphs, weightScale ->
+                viewModel.saveDrawnHandwritingFont(existingId, name, glyphs, weightScale)
+                showFontStudioDialog = false
+            },
+            onRequestImportFontFile = {
+                importFontLauncher.launch(
+                    arrayOf(
+                        "font/ttf",
+                        "font/otf",
+                        "application/x-font-ttf",
+                        "application/x-font-otf",
+                        "application/octet-stream",
+                        "*/*",
+                    ),
+                )
+            },
+            onSelectFont = { fontId ->
+                viewModel.selectCalligraphyFont(fontId)
+                showFontStudioDialog = false
+            },
+            onDeleteFont = viewModel::deleteCustomHandwritingFont,
+        )
+    }
+
+    uiState.editingCalligraphyItem?.let { editingItem ->
+        CalligraphyItemEditorDialog(
+            item = editingItem,
+            customFonts = customFonts,
+            onDismiss = viewModel::closeCalligraphyEditor,
+            onSave = { newText, newFontId, newColorArgb, newFontSizePx ->
+                viewModel.updateCalligraphyItem(
+                    itemId = editingItem.id,
+                    newText = newText,
+                    newFontId = newFontId,
+                    newColorArgb = newColorArgb,
+                    newFontSizePx = newFontSizePx,
+                )
+            },
+            onDelete = { viewModel.deleteCalligraphyItem(editingItem.id) },
         )
     }
 }
-

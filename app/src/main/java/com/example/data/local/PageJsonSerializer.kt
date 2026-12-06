@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.graphics.PointF
 import android.graphics.RectF
+import com.example.model.CalligraphyItem
 import com.example.model.MathRegion
 import com.example.model.Point
 import com.example.model.SolveState
@@ -30,6 +31,7 @@ data class StrokeDto(
     val maxY: Float,
     val isSolvedInk: Boolean = false,
     val isHighlighter: Boolean = false,
+    val isCalligraphy: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -48,6 +50,23 @@ data class MathRegionDto(
     val clusteredStrokeIds: List<String> = emptyList(),
     val errorMessage: String? = null,
     val hasRightHandSide: Boolean = false,
+    val solveLatencyMs: Long? = null,
+    val solvedByProvider: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class CalligraphyItemDto(
+    val id: String,
+    val text: String,
+    val anchorX: Float,
+    val anchorY: Float,
+    val fontSizePx: Float,
+    val colorArgb: Int,
+    val fontId: String,
+    val minX: Float,
+    val minY: Float,
+    val maxX: Float,
+    val maxY: Float,
 )
 
 class PageJsonSerializer {
@@ -63,6 +82,10 @@ class PageJsonSerializer {
         Types.newParameterizedType(List::class.java, MathRegionDto::class.java),
     )
 
+    private val calligraphyListAdapter = moshi.adapter<List<CalligraphyItemDto>>(
+        Types.newParameterizedType(List::class.java, CalligraphyItemDto::class.java),
+    )
+
     fun encodeStrokes(strokes: List<Stroke>): String {
         val dtos = strokes.map { s ->
             StrokeDto(
@@ -76,6 +99,7 @@ class PageJsonSerializer {
                 maxY = s.bounds.bottom,
                 isSolvedInk = s.isSolvedInk,
                 isHighlighter = s.isHighlighter,
+                isCalligraphy = s.isCalligraphy,
             )
         }
         return strokeListAdapter.toJson(dtos)
@@ -93,6 +117,7 @@ class PageJsonSerializer {
                     bounds = RectF(dto.minX, dto.minY, dto.maxX, dto.maxY),
                     isSolvedInk = dto.isSolvedInk,
                     isHighlighter = dto.isHighlighter,
+                    isCalligraphy = dto.isCalligraphy,
                 )
             }
         }.getOrDefault(emptyList())
@@ -115,6 +140,8 @@ class PageJsonSerializer {
                 clusteredStrokeIds = r.clusteredStrokeIds.toList(),
                 errorMessage = r.errorMessage,
                 hasRightHandSide = r.hasRightHandSide,
+                solveLatencyMs = r.solveLatencyMs,
+                solvedByProvider = r.solvedByProvider,
             )
         }
         return regionListAdapter.toJson(dtos)
@@ -144,6 +171,44 @@ class PageJsonSerializer {
                     clusteredStrokeIds = dto.clusteredStrokeIds.toSet(),
                     errorMessage = dto.errorMessage,
                     hasRightHandSide = dto.hasRightHandSide,
+                    solveLatencyMs = dto.solveLatencyMs,
+                    solvedByProvider = dto.solvedByProvider,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun encodeCalligraphy(items: List<CalligraphyItem>): String {
+        val dtos = items.map { c ->
+            CalligraphyItemDto(
+                id = c.id,
+                text = c.text,
+                anchorX = c.anchorPoint.x,
+                anchorY = c.anchorPoint.y,
+                fontSizePx = c.fontSizePx,
+                colorArgb = c.colorArgb,
+                fontId = c.fontId,
+                minX = c.bounds.left,
+                minY = c.bounds.top,
+                maxX = c.bounds.right,
+                maxY = c.bounds.bottom,
+            )
+        }
+        return calligraphyListAdapter.toJson(dtos)
+    }
+
+    fun decodeCalligraphy(json: String): List<CalligraphyItem> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            calligraphyListAdapter.fromJson(json).orEmpty().map { dto ->
+                CalligraphyItem(
+                    id = dto.id,
+                    text = dto.text,
+                    anchorPoint = PointF(dto.anchorX, dto.anchorY),
+                    fontSizePx = dto.fontSizePx,
+                    colorArgb = dto.colorArgb,
+                    fontId = dto.fontId,
+                    bounds = RectF(dto.minX, dto.minY, dto.maxX, dto.maxY),
                 )
             }
         }.getOrDefault(emptyList())

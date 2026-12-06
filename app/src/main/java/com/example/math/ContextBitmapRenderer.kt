@@ -18,16 +18,19 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Algorithm C (Part 2): Global Context Mode Offscreen Bitmap Renderer.
- * Renders the entire page above and including the target equation onto a white Bitmap
- * (maxWidth = 800px, 24px white padding), with normal strokes in pure black (#000000)
- * and the target '=' sign in bright red (#E53935).
+ * Algorithm C (Part 2): Global Context Mode Offscreen Bitmap Renderer + Fast Doodle OCR Cropper.
+ * Supports fast low-latency resolution (576x760) for live solves and higher resolution (800x1100)
+ * for high-accuracy '?' retries, plus JPEG encoding to slash network upload latency.
  */
 object ContextBitmapRenderer {
 
-    private const val MAX_WIDTH_PX = 800
-    private const val MAX_HEIGHT_PX = 1200
-    private const val PADDING_PX = 24f
+    private const val FAST_MAX_WIDTH_PX = 576
+    private const val FAST_MAX_HEIGHT_PX = 760
+    private const val FULL_MAX_WIDTH_PX = 800
+    private const val FULL_MAX_HEIGHT_PX = 1100
+    private const val OCR_MAX_WIDTH_PX = 560
+    private const val OCR_MAX_HEIGHT_PX = 360
+    private const val PADDING_PX = 20f
     private const val TARGET_RED_COLOR = 0xFFE53935.toInt()
 
     fun renderContextBitmap(
@@ -38,6 +41,7 @@ object ContextBitmapRenderer {
         clusterBounds: RectF,
         lineHeight: Float,
         fullPageContext: Boolean = false,
+        fastMode: Boolean = true,
     ): Bitmap? {
         val inkStrokes = allStrokes.filter { !it.isHighlighter }
         if (inkStrokes.isEmpty()) return null
@@ -61,7 +65,6 @@ object ContextBitmapRenderer {
                 reg.anchorPoint.y <= cutBottom
         }
 
-        // Compute overall content bounding box
         val contentBounds = RectF(relevantStrokes.first().bounds)
         for (stroke in relevantStrokes) {
             contentBounds.union(stroke.bounds)
@@ -70,17 +73,20 @@ object ContextBitmapRenderer {
             contentBounds.union(region.estimatedAnswerBounds())
         }
 
+        val maxW = if (fastMode && !fullPageContext) FAST_MAX_WIDTH_PX else FULL_MAX_WIDTH_PX
+        val maxH = if (fastMode && !fullPageContext) FAST_MAX_HEIGHT_PX else FULL_MAX_HEIGHT_PX
+
         val contentW = max(contentBounds.width(), 40f)
         val contentH = max(contentBounds.height(), 40f)
 
-        val availableW = MAX_WIDTH_PX - 2f * PADDING_PX
-        val availableH = MAX_HEIGHT_PX - 2f * PADDING_PX
+        val availableW = maxW - 2f * PADDING_PX
+        val availableH = maxH - 2f * PADDING_PX
         val scale = min(1f, min(availableW / contentW, availableH / contentH))
 
-        val bmpW = (contentW * scale + 2f * PADDING_PX).toInt().coerceIn(96, MAX_WIDTH_PX)
-        val bmpH = (contentH * scale + 2f * PADDING_PX).toInt().coerceIn(96, MAX_HEIGHT_PX)
+        val bmpW = (contentW * scale + 2f * PADDING_PX).toInt().coerceIn(96, maxW)
+        val bmpH = (contentH * scale + 2f * PADDING_PX).toInt().coerceIn(96, maxH)
 
-        val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
 
@@ -102,7 +108,6 @@ object ContextBitmapRenderer {
             strokeJoin = Paint.Join.ROUND
         }
 
-        // Draw normal strokes in pure black first, then target '=' in bright red on top
         val minNormalStroke = (3.2f / scale).coerceIn(3.5f, 10f)
         val minRedStroke = (4.5f / scale).coerceIn(5.0f, 12f)
         val targetSet = setOf(equalsStrokeIds.first, equalsStrokeIds.second)
@@ -118,7 +123,6 @@ object ContextBitmapRenderer {
             drawBezierStroke(canvas, stroke, redEqualsPaint)
         }
 
-        // Render previously accepted inline math answers in pure black so subsequent lines can reference them
         if (relevantAccepted.isNotEmpty()) {
             val typeface = runCatching {
                 ResourcesCompat.getFont(context, R.font.caveat)
@@ -145,9 +149,57 @@ object ContextBitmapRenderer {
         return bitmap
     }
 
+    /**
+     * Compact high-contrast crop of handwritten doodle strokes for real-time Calligraphy OCR.
+     */
+    fun renderStrokesForHandwriting(strokes: List<Stroke>): Bitmap? {
+        if (strokes.isEmpty()) return null
+        val contentBounds = RectF(strokes.first().bounds)
+        for (stroke in strokes) {
+            contentBounds.union(stroke.bounds)
+        }
+        val contentW = max(contentBounds.width(), 32f)
+        val contentH = max(contentBounds.height(), 32f)
+
+        val availableW = OCR_MAX_WIDTH_PX - 2f * PADDING_PX
+        val availableH = OCR_MAX_HEIGHT_PX - 2f * PADDING_PX
+        val scale = min(1f, min(availableW / contentW, availableH / contentH))
+
+        val bmpW = (contentW * scale + 2f * PADDING_PX).toInt().coerceIn(80, OCR_MAX_WIDTH_PX)
+        val bmpH = (contentH * scale + 2f * PADDING_PX).toInt().coerceIn(64, OCR_MAX_HEIGHT_PX)
+
+        val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+
+        canvas.save()
+        canvas.translate(PADDING_PX - contentBounds.left * scale, PADDING_PX - contentBounds.top * scale)
+        canvas.scale(scale, scale)
+
+        val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val minWidth = (3.4f / scale).coerceIn(3.5f, 9f)
+        for (stroke in strokes) {
+            inkPaint.strokeWidth = max(stroke.width, minWidth)
+            drawBezierStroke(canvas, stroke, inkPaint)
+        }
+        canvas.restore()
+        return bitmap
+    }
+
+    fun bitmapToBase64Jpeg(bitmap: Bitmap, quality: Int = 82): String {
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(50, 95), out)
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+
     fun bitmapToBase64Png(bitmap: Bitmap): String {
         val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
@@ -195,11 +247,9 @@ object ContextBitmapRenderer {
             val bottom = top + totalH
             val hook = safeLine * 0.2f
 
-            // Left bracket '['
             canvas.drawLine(left + hook, top, left, top, bracketPaint)
             canvas.drawLine(left, top, left, bottom, bracketPaint)
             canvas.drawLine(left, bottom, left + hook, bottom, bracketPaint)
-            // Right bracket ']'
             canvas.drawLine(right - hook, top, right, top, bracketPaint)
             canvas.drawLine(right, top, right, bottom, bracketPaint)
             canvas.drawLine(right, bottom, right - hook, bottom, bracketPaint)

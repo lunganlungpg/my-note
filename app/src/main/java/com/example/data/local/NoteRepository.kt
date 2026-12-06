@@ -30,6 +30,7 @@ class NoteRepository(
                     pageCount = notePages.size.coerceAtLeast(1),
                     previewStrokes = firstPage?.let { serializer.decodeStrokes(it.strokesJson) }.orEmpty(),
                     previewRegions = firstPage?.let { serializer.decodeRegions(it.mathRegionsJson) }.orEmpty(),
+                    previewCalligraphy = firstPage?.let { serializer.decodeCalligraphy(it.calligraphyJson) }.orEmpty(),
                 )
             }
         }
@@ -63,6 +64,7 @@ class NoteRepository(
                     pageIndex = entity.pageIndex,
                     strokes = serializer.decodeStrokes(entity.strokesJson),
                     mathRegions = serializer.decodeRegions(entity.mathRegionsJson),
+                    calligraphyItems = serializer.decodeCalligraphy(entity.calligraphyJson),
                 )
             }
         }
@@ -125,6 +127,7 @@ class NoteRepository(
                 pageIndex = page.pageIndex,
                 strokesJson = serializer.encodeStrokes(page.strokes),
                 mathRegionsJson = serializer.encodeRegions(page.mathRegions),
+                calligraphyJson = serializer.encodeCalligraphy(page.calligraphyItems),
             ),
         )
         noteDao.touchNote(page.noteId, System.currentTimeMillis())
