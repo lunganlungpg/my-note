@@ -5,17 +5,41 @@ import android.util.Log
 import com.example.model.AiProviderType
 import com.example.model.AppSettings
 import com.example.model.GeminiModelOption
+import com.example.model.PairedAiProvider
 
 private const val TAG = "HybridMathSolver"
 
 /**
- * Standalone Firebase-free Multi-AI Router with Smart Auto-Failover.
- * Routes directly over HTTP/2 to the user's paired AI provider(s):
- * Google Gemini API, OpenAI, Anthropic Claude, Groq, OpenRouter, or xAI Grok.
+ * Standalone Firebase-free Multi-Key & Multi-Model AI Router with Smart 2D Auto-Failover:
+ * 1. Within the active API key, tries the user's chosen model (or fastest responsive model),
+ *    automatically rotating across all healthy responsive models on that key if one runs out.
+ * 2. If all models on a key hit quota/errors, automatically fails over to the next healthy
+ *    paired API key (supporting multiple keys of the same provider OR different providers!).
  */
 class HybridMathSolver(
     private val multiRestSolver: MultiAiRestSolver = MultiAiRestSolver(),
 ) : MathSolverEngine {
+
+    private fun buildOrderedKeyChain(settings: AppSettings): List<PairedAiProvider> {
+        val active = settings.activePairedProvider() ?: return emptyList()
+        if (!settings.autoFailoverEnabled || settings.pairedProviders.size <= 1) {
+            return listOf(active)
+        }
+        val others = settings.pairedProviders
+            .filter { it.id != active.id }
+            .sortedWith(
+                compareBy<PairedAiProvider>(
+                    { multiRestSolver.isKeyInCooldown(it.id) },
+                    { if (it.lastLatencyMs > 0L) it.lastLatencyMs else Long.MAX_VALUE },
+                ),
+            )
+        // If active key itself is in full key cooldown (e.g. 401/402/billing), try healthy backups first
+        return if (multiRestSolver.isKeyInCooldown(active.id)) {
+            others + active
+        } else {
+            listOf(active) + others
+        }
+    }
 
     override suspend fun solve(
         bitmap: Bitmap,
@@ -23,52 +47,48 @@ class HybridMathSolver(
         settings: AppSettings,
         highAccuracy: Boolean,
     ): MathSolveResult {
-        val activePaired = settings.activePairedProvider()
-            ?: return MathSolveResult.Error(
+        val keyChain = buildOrderedKeyChain(settings)
+        if (keyChain.isEmpty()) {
+            return MathSolveResult.Error(
                 "Pair an AI API key in Settings (Gemini, OpenAI, Claude, Groq…)",
             )
-
-        val primaryResult = multiRestSolver.solveWithProvider(bitmap, activePaired, highAccuracy)
-        if (primaryResult !is MathSolveResult.Error || !settings.autoFailoverEnabled) {
-            return primaryResult
         }
 
-        // Auto-failover chain across all other paired providers ordered by lowest latency
-        val otherPaired = settings.pairedProviders
-            .filter { it.id != activePaired.id }
-            .sortedBy { if (it.lastLatencyMs > 0L) it.lastLatencyMs else Long.MAX_VALUE }
-
-        for (backup in otherPaired) {
-            Log.w(TAG, "${activePaired.provider.badgeShort} failed; failing over to ${backup.provider.badgeShort}")
-            val res = multiRestSolver.solveWithProvider(bitmap, backup, highAccuracy)
+        var firstError: MathSolveResult.Error? = null
+        for ((idx, keyEntry) in keyChain.withIndex()) {
+            val badge = keyEntry.shortBadge(settings.pairedProviders)
+            val res = multiRestSolver.solveWithProvider(bitmap, keyEntry, highAccuracy, badge)
             if (res !is MathSolveResult.Error) return res
+            if (firstError == null) firstError = res
+            if (idx < keyChain.lastIndex) {
+                Log.w(TAG, "$badge exhausted/failed (${res.message}); failing over to next paired key")
+            }
         }
-
-        return primaryResult
+        return firstError ?: MathSolveResult.Error("All paired AI keys failed")
     }
 
     override suspend fun transcribeHandwriting(
         bitmap: Bitmap,
         settings: AppSettings,
     ): HandwritingOcrResult {
-        val activePaired = settings.activePairedProvider()
-            ?: return HandwritingOcrResult.Error(
+        val keyChain = buildOrderedKeyChain(settings)
+        if (keyChain.isEmpty()) {
+            return HandwritingOcrResult.Error(
                 "Pair an AI API key in Settings to convert doodles to calligraphy",
             )
-
-        val primary = multiRestSolver.transcribeWithProvider(bitmap, activePaired)
-        if (primary !is HandwritingOcrResult.Error || !settings.autoFailoverEnabled) return primary
-
-        val otherPaired = settings.pairedProviders
-            .filter { it.id != activePaired.id }
-            .sortedBy { if (it.lastLatencyMs > 0L) it.lastLatencyMs else Long.MAX_VALUE }
-
-        for (backup in otherPaired) {
-            val res = multiRestSolver.transcribeWithProvider(bitmap, backup)
-            if (res !is HandwritingOcrResult.Error) return res
         }
 
-        return primary
+        var firstError: HandwritingOcrResult.Error? = null
+        for ((idx, keyEntry) in keyChain.withIndex()) {
+            val badge = keyEntry.shortBadge(settings.pairedProviders)
+            val res = multiRestSolver.transcribeWithProvider(bitmap, keyEntry, badge)
+            if (res !is HandwritingOcrResult.Error) return res
+            if (firstError == null) firstError = res
+            if (idx < keyChain.lastIndex) {
+                Log.w(TAG, "$badge OCR failed; failing over to next paired key")
+            }
+        }
+        return firstError ?: HandwritingOcrResult.Error("All paired AI keys failed")
     }
 
     override suspend fun autoDetectAndPairKey(
@@ -76,6 +96,13 @@ class HybridMathSolver(
         preferredProvider: AiProviderType?,
     ): AutoPairResult {
         return multiRestSolver.autoDetectAndPairKey(apiKey, preferredProvider)
+    }
+
+    override suspend fun discoverResponsiveModels(
+        provider: AiProviderType,
+        apiKey: String,
+    ): ModelScanResult {
+        return multiRestSolver.discoverResponsiveModels(provider, apiKey)
     }
 
     override fun resetNetworkConnections() {
