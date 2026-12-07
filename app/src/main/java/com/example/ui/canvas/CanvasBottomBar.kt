@@ -27,7 +27,10 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,13 +75,19 @@ fun CanvasBottomBar(
     isRetryingHighAccuracy: Boolean,
     isConvertingCalligraphy: Boolean,
     autoSolveEnabled: Boolean,
+    hasPairedAi: Boolean,
     activeProviderLabel: String,
     lastSolveLatencyMs: Long?,
     hasLassoSelection: Boolean,
+    previewCount: Int = 0,
+    stylusOnlyMode: Boolean = false,
+    onOpenSettings: () -> Unit,
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
     onAddPage: () -> Unit,
     onResetZoom: () -> Unit,
+    onStepZoom: (Float) -> Unit = {},
+    onAcceptAllPreviews: () -> Unit = {},
     onReSolveLasso: () -> Unit,
     onConvertLassoToCalligraphy: () -> Unit,
     onDeleteLasso: () -> Unit,
@@ -176,26 +185,44 @@ fun CanvasBottomBar(
             }
         }
 
-        // Zoom Reset Pill
+        // 1-Tap Batch Accept-All Chip when unaccepted math previews exist (Apple Math Notes / Nebo UX)
         AnimatedVisibility(
-            visible = abs(zoom - 1f) > 0.04f,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            visible = previewCount > 0 && !hasLassoSelection && !isSolving,
+            enter = fadeIn(spring()) + slideInVertically(spring()) { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
         ) {
             Surface(
-                onClick = onResetZoom,
-                shape = RoundedCornerShape(20.dp),
-                color = CobaltContainer,
-                modifier = Modifier.testTag("zoom_reset_pill"),
+                onClick = onAcceptAllPreviews,
+                shape = RoundedCornerShape(22.dp),
+                color = EmeraldSuccess,
+                shadowElevation = 5.dp,
+                modifier = Modifier.testTag("accept_all_previews_chip"),
             ) {
-                Text(
-                    text = "${(zoom * 100).roundToInt()}% · Reset zoom",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CobaltOnContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DoneAll,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (previewCount == 1) {
+                            "Accept 1 answer"
+                        } else {
+                            "${stringResource(R.string.action_accept_all)} ($previewCount)"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                    )
+                }
             }
         }
+
+        // Page size is fixed cleanly at 100% zoom so Gemini results stay inside the viewport
 
         // Bottom Row: Dark Live Status Pill (with real-time latency badge) + Page Switcher
         Row(
@@ -204,6 +231,7 @@ fun CanvasBottomBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
+                onClick = { if (!hasPairedAi) onOpenSettings() },
                 shape = RoundedCornerShape(24.dp),
                 color = DarkPillSurface.copy(alpha = 0.95f),
                 shadowElevation = 6.dp,
@@ -222,6 +250,13 @@ fun CanvasBottomBar(
                             strokeWidth = 2.dp,
                             color = DarkPillAccent,
                         )
+                    } else if (!hasPairedAi) {
+                        Icon(
+                            imageVector = Icons.Filled.Key,
+                            contentDescription = null,
+                            tint = DarkPillAccent,
+                            modifier = Modifier.size(16.dp),
+                        )
                     } else {
                         Icon(
                             imageVector = if (lastSolveLatencyMs != null) Icons.Filled.Bolt else Icons.Filled.AutoAwesome,
@@ -232,12 +267,14 @@ fun CanvasBottomBar(
                     }
 
                     val bannerText = when {
+                        !hasPairedAi -> "Tap to pair an AI key (Gemini, OpenAI, Claude, Groq…)"
                         isConvertingCalligraphy -> stringResource(R.string.calligraphy_converting_banner)
                         isSolving && isRetryingHighAccuracy -> stringResource(R.string.live_maths_banner_retrying)
                         isSolving -> "$activeProviderLabel solving…"
                         activeTool == DrawingTool.CALLIGRAPHY -> stringResource(R.string.calligraphy_live_banner)
                         !autoSolveEnabled -> stringResource(R.string.live_maths_banner_paused)
-                        else -> stringResource(R.string.live_maths_banner)
+                        stylusOnlyMode -> "$activeProviderLabel ready · Stylus-only palm lock · 100% page"
+                        else -> "$activeProviderLabel ready · write = to solve · 100% page"
                     }
 
                     Text(

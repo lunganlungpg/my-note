@@ -23,11 +23,16 @@ import com.example.model.NotePageData
 import com.example.model.PaperStyle
 import com.example.model.SolveState
 import com.example.model.Stroke
+import com.example.ui.canvas.MathRegionRenderLayout
+import com.example.ui.canvas.MatrixRenderMetrics
+import com.example.ui.canvas.PageViewportLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
@@ -36,24 +41,37 @@ data class PdfExportOptions(
     val currentPageIndex: Int = 0,
     val includePaperPattern: Boolean = true,
     val includePendingPreviews: Boolean = true,
+    val viewportWidthPx: Float = 0f,
+    val viewportHeightPx: Float = 0f,
+    val viewportDensity: Float = 2f,
 )
 
 object NotePdfExporter {
 
-    // Crisp A4 portrait canvas at 144 DPI (2x standard 72pt) for sharp handwriting, calligraphy & math
+    // Crisp A4 portrait canvas at 144 DPI (2x standard 72pt) for sharp handwriting, calligraphy & matrices
     private const val PAGE_WIDTH = 1190
     private const val PAGE_HEIGHT = 1684
     private const val MARGIN_X = 64f
     private const val HEADER_HEIGHT = 86f
     private const val FOOTER_HEIGHT = 56f
 
-    fun buildSuggestedFileName(title: String): String {
+    fun buildSuggestedFileName(
+        title: String,
+        currentPageOnly: Boolean = false,
+        currentPageIndex: Int = 0,
+        totalPages: Int = 1,
+    ): String {
         val sanitized = title
             .trim()
             .replace(Regex("[^a-zA-Z0-9._-]+"), "_")
             .trim('_')
             .ifEmpty { "LiveMaths_Note" }
-        return "$sanitized.pdf"
+        val pageSuffix = if (currentPageOnly && totalPages > 1) {
+            "_Page${currentPageIndex + 1}"
+        } else {
+            ""
+        }
+        return "$sanitized$pageSuffix.pdf"
     }
 
     suspend fun exportToUri(
@@ -93,7 +111,15 @@ object NotePdfExporter {
         runCatching {
             val pagesToExport = selectPages(document, options)
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val pdfFile = File(exportDir, buildSuggestedFileName(document.title))
+            val pdfFile = File(
+                exportDir,
+                buildSuggestedFileName(
+                    title = document.title,
+                    currentPageOnly = options.currentPageOnly,
+                    currentPageIndex = options.currentPageIndex,
+                    totalPages = document.pages.size.coerceAtLeast(1),
+                ),
+            )
             FileOutputStream(pdfFile).use { out ->
                 renderPdfDocument(
                     context = context,
@@ -138,17 +164,25 @@ object NotePdfExporter {
         }.getOrNull() ?: Typeface.SANS_SERIF
 
         try {
-            val totalPages = pages.size.coerceAtLeast(1)
+            val totalNotePages = document.pages.size.coerceAtLeast(1)
+            val totalExported = pages.size.coerceAtLeast(1)
             pages.forEachIndexed { idx, pageData ->
                 val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, idx + 1).create()
                 val pdfPage = pdfDocument.startPage(pageInfo)
+                val displayPageNumber = if (options.currentPageOnly) {
+                    (pageData.pageIndex + 1).coerceIn(1, totalNotePages)
+                } else {
+                    idx + 1
+                }
+                val displayTotalPages = if (options.currentPageOnly) totalNotePages else totalExported
+
                 drawPdfPage(
                     context = context,
                     canvas = pdfPage.canvas,
                     document = document,
                     pageData = pageData,
-                    pageNumber = idx + 1,
-                    totalPages = totalPages,
+                    pageNumber = displayPageNumber,
+                    totalPages = displayTotalPages,
                     options = options,
                     uiTypeface = uiTypeface,
                     mathFontId = mathFontId,
@@ -185,19 +219,10 @@ object NotePdfExporter {
         val contentW = contentRight - contentLeft
         val contentH = contentBottom - contentTop
 
-        // 2. Optional Paper Pattern inside printable sheet
-        if (options.includePaperPattern) {
-            drawPaperPattern(
-                canvas = canvas,
-                style = document.paperStyle,
-                left = contentLeft,
-                top = contentTop,
-                right = contentRight,
-                bottom = contentBottom,
-            )
-        }
+        val hasViewportFrame = options.viewportWidthPx > 64f && options.viewportHeightPx > 64f
+        val density = options.viewportDensity.coerceIn(1f, 5f)
 
-        // 3. Subtle Studio Header (Note Title + Date)
+        // 2. Subtle Studio Header (Note Title + Date)
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFF1A1D23.toInt()
             textSize = 26f
@@ -218,83 +243,303 @@ object NotePdfExporter {
         canvas.drawText(dateText, PAGE_WIDTH - MARGIN_X - dateW, 48f, metaPaint)
         canvas.drawLine(MARGIN_X, HEADER_HEIGHT - 16f, PAGE_WIDTH - MARGIN_X, HEADER_HEIGHT - 16f, dividerPaint)
 
-        // 4. Filter eligible math regions
+        // 3. Filter eligible math regions and compute exact PageViewportLayout matching the live canvas
         val regionsToDraw = pageData.mathRegions.filter { region ->
             region.state == SolveState.ACCEPTED ||
                 (options.includePendingPreviews && region.state == SolveState.PREVIEW)
         }
 
-        // 5. Fit strokes + calligraphy + math answers cleanly onto the PDF page preserving aspect ratio
-        if (pageData.strokes.isNotEmpty() || regionsToDraw.isNotEmpty() || pageData.calligraphyItems.isNotEmpty()) {
-            val bounds = computePageContentBounds(
-                strokes = pageData.strokes,
-                regions = regionsToDraw,
-                calligraphyItems = pageData.calligraphyItems,
+        val regionLayouts = regionsToDraw.associate { region ->
+            region.id to PageViewportLayout.computeMathRegionLayout(
+                context = context,
+                region = region,
+                mathFontId = mathFontId,
+                customFonts = customFonts,
+                pageWidthPx = options.viewportWidthPx,
+                pageHeightPx = options.viewportHeightPx,
+                density = density,
             )
-            val pad = 36f
-            val srcW = max(bounds.width(), 320f)
-            val srcH = max(bounds.height(), 320f)
-            val availW = contentW - pad * 2f
-            val availH = contentH - pad * 2f
-            val scale = min(availW / srcW, availH / srcH).coerceAtMost(1.35f)
+        }
+        val calligraphyLayouts = pageData.calligraphyItems.associate { item ->
+            item.id to PageViewportLayout.computeCalligraphyLayout(
+                context = context,
+                item = item,
+                customFonts = customFonts,
+                pageWidthPx = options.viewportWidthPx,
+                pageHeightPx = options.viewportHeightPx,
+                density = density,
+            )
+        }
 
-            val tx = contentLeft + pad - bounds.left * scale
-            val ty = contentTop + pad - bounds.top * scale
+        // 4. Determine source coordinate frame:
+        //    When exported from the live 100% canvas, map the EXACT page viewport frame (0..W, 0..H)
+        //    so handwritten strokes, equations, and rendered matrix results keep their exact on-screen
+        //    positions, proportions, and grid alignment.
+        val hasContent = pageData.strokes.isNotEmpty() || regionsToDraw.isNotEmpty() || pageData.calligraphyItems.isNotEmpty()
+        if (hasViewportFrame) {
+            val sourceFrame = RectF(0f, 0f, options.viewportWidthPx, options.viewportHeightPx)
+            if (hasContent) {
+                val contentBounds = computeRenderedContentBounds(
+                    strokes = pageData.strokes,
+                    regionLayouts = regionLayouts.values,
+                    calligraphyLayouts = calligraphyLayouts.values,
+                )
+                // Expand gently only if legacy content sits outside the 100% frame so nothing is clipped
+                if (!contentBounds.isEmpty) {
+                    val margin = 12f * density
+                    sourceFrame.union(
+                        RectF(
+                            contentBounds.left - margin,
+                            contentBounds.top - margin,
+                            contentBounds.right + margin,
+                            contentBounds.bottom + margin,
+                        ),
+                    )
+                }
+            }
+
+            val scale = min(contentW / sourceFrame.width(), contentH / sourceFrame.height())
+            val drawnW = sourceFrame.width() * scale
+            val drawnH = sourceFrame.height() * scale
+            val sheetLeft = contentLeft + (contentW - drawnW) / 2f
+            val sheetTop = contentTop + (contentH - drawnH) / 2f
+            val sheetRight = sheetLeft + drawnW
+            val sheetBottom = sheetTop + drawnH
+
+            val tx = sheetLeft - sourceFrame.left * scale
+            val ty = sheetTop - sourceFrame.top * scale
 
             canvas.save()
-            canvas.clipRect(contentLeft, contentTop, contentRight, contentBottom)
+            canvas.clipRect(sheetLeft, sheetTop, sheetRight, sheetBottom)
             canvas.translate(tx, ty)
             canvas.scale(scale, scale)
 
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-            }
-
-            // Draw highlighters beneath dark ink
-            for (stroke in pageData.strokes) {
-                if (!stroke.isHighlighter) continue
-                strokePaint.color = stroke.color
-                strokePaint.strokeWidth = stroke.width
-                drawBezierStroke(canvas, stroke, strokePaint)
-            }
-            for (stroke in pageData.strokes) {
-                if (stroke.isHighlighter) continue
-                strokePaint.color = stroke.color
-                strokePaint.strokeWidth = stroke.width
-                drawBezierStroke(canvas, stroke, strokePaint)
-            }
-
-            // Draw converted Calligraphy & Custom Handwriting text items
-            for (item in pageData.calligraphyItems) {
-                CalligraphyFontRenderer.drawStyledText(
+            // Draw paper pattern in exact canvas coordinate space so ink & matrices align to the same grid lines
+            if (options.includePaperPattern) {
+                drawViewportAlignedPaperPattern(
                     canvas = canvas,
-                    context = context,
-                    text = item.text,
-                    anchorX = item.anchorPoint.x,
-                    anchorY = item.anchorPoint.y,
-                    fontSizePx = item.fontSizePx,
-                    colorArgb = item.colorArgb,
-                    fontId = item.fontId,
-                    customFonts = customFonts,
+                    style = document.paperStyle,
+                    frame = sourceFrame,
+                    density = density,
                 )
             }
 
-            // Draw inline handwritten math answers & matrices
-            for (region in regionsToDraw) {
-                drawMathRegionPdf(context, canvas, region, mathFontId, customFonts)
-            }
+            drawPageInkAndResults(
+                context = context,
+                canvas = canvas,
+                strokes = pageData.strokes,
+                calligraphyItems = pageData.calligraphyItems,
+                calligraphyLayouts = calligraphyLayouts,
+                regionsToDraw = regionsToDraw,
+                regionLayouts = regionLayouts,
+                mathFontId = mathFontId,
+                customFonts = customFonts,
+            )
 
             canvas.restore()
+
+            // Crisp hairline border around the preserved page sheet
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFE2E8F0.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 1.2f
+            }
+            canvas.drawRect(sheetLeft, sheetTop, sheetRight, sheetBottom, borderPaint)
+        } else {
+            // Library / headless fallback when no active canvas viewport dimensions are available
+            if (options.includePaperPattern) {
+                drawPaperPattern(
+                    canvas = canvas,
+                    style = document.paperStyle,
+                    left = contentLeft,
+                    top = contentTop,
+                    right = contentRight,
+                    bottom = contentBottom,
+                )
+            }
+
+            if (hasContent) {
+                val bounds = computeRenderedContentBounds(
+                    strokes = pageData.strokes,
+                    regionLayouts = regionLayouts.values,
+                    calligraphyLayouts = calligraphyLayouts.values,
+                )
+                val pad = 36f
+                val srcW = max(bounds.width(), 320f)
+                val srcH = max(bounds.height(), 320f)
+                val availW = contentW - pad * 2f
+                val availH = contentH - pad * 2f
+                val scale = min(availW / srcW, availH / srcH).coerceAtMost(1.35f)
+
+                val tx = contentLeft + pad - bounds.left * scale
+                val ty = contentTop + pad - bounds.top * scale
+
+                canvas.save()
+                canvas.clipRect(contentLeft, contentTop, contentRight, contentBottom)
+                canvas.translate(tx, ty)
+                canvas.scale(scale, scale)
+
+                drawPageInkAndResults(
+                    context = context,
+                    canvas = canvas,
+                    strokes = pageData.strokes,
+                    calligraphyItems = pageData.calligraphyItems,
+                    calligraphyLayouts = calligraphyLayouts,
+                    regionsToDraw = regionsToDraw,
+                    regionLayouts = regionLayouts,
+                    mathFontId = mathFontId,
+                    customFonts = customFonts,
+                )
+
+                canvas.restore()
+            }
         }
 
-        // 6. Subtle Footer (LiveMaths Note · Page X / Y)
+        // 5. Subtle Footer (LiveMaths Note · Page X / Y)
         canvas.drawLine(MARGIN_X, contentBottom + 10f, PAGE_WIDTH - MARGIN_X, contentBottom + 10f, dividerPaint)
         canvas.drawText("LiveMaths Note", MARGIN_X, PAGE_HEIGHT - 20f, metaPaint)
         val pageLabel = "Page $pageNumber / $totalPages"
         val labelW = metaPaint.measureText(pageLabel)
         canvas.drawText(pageLabel, PAGE_WIDTH - MARGIN_X - labelW, PAGE_HEIGHT - 20f, metaPaint)
+    }
+
+    private fun drawPageInkAndResults(
+        context: Context,
+        canvas: Canvas,
+        strokes: List<Stroke>,
+        calligraphyItems: List<CalligraphyItem>,
+        calligraphyLayouts: Map<String, com.example.ui.canvas.CalligraphyRenderLayout>,
+        regionsToDraw: List<MathRegion>,
+        regionLayouts: Map<String, MathRegionRenderLayout>,
+        mathFontId: String,
+        customFonts: List<CustomHandwritingFont>,
+    ) {
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        // Draw highlighters beneath crisp dark ink
+        for (stroke in strokes) {
+            if (!stroke.isHighlighter) continue
+            strokePaint.color = stroke.color
+            strokePaint.strokeWidth = stroke.width
+            drawBezierStroke(canvas, stroke, strokePaint)
+        }
+        for (stroke in strokes) {
+            if (stroke.isHighlighter) continue
+            strokePaint.color = stroke.color
+            strokePaint.strokeWidth = stroke.width
+            drawBezierStroke(canvas, stroke, strokePaint)
+        }
+
+        // Draw converted Calligraphy & Custom Handwriting text items using exact wrapped layout
+        for (item in calligraphyItems) {
+            val layout = calligraphyLayouts[item.id]
+            CalligraphyFontRenderer.drawStyledText(
+                canvas = canvas,
+                context = context,
+                text = item.text,
+                anchorX = layout?.anchorX ?: item.anchorPoint.x,
+                anchorY = layout?.anchorY ?: item.anchorPoint.y,
+                fontSizePx = item.fontSizePx,
+                colorArgb = item.colorArgb,
+                fontId = item.fontId,
+                customFonts = customFonts,
+                maxWidthPx = layout?.maxWidthPx,
+                autoShrinkMinScale = layout?.autoShrinkMinScale ?: 1.0f,
+            )
+        }
+
+        // Draw inline handwritten math answers & rendered matrices in exact layout
+        for (region in regionsToDraw) {
+            val layout = regionLayouts[region.id] ?: continue
+            drawMathRegionPdf(
+                context = context,
+                canvas = canvas,
+                region = region,
+                layout = layout,
+                mathFontId = mathFontId,
+                customFonts = customFonts,
+            )
+        }
+    }
+
+    private fun drawViewportAlignedPaperPattern(
+        canvas: Canvas,
+        style: PaperStyle,
+        frame: RectF,
+        density: Float,
+    ) {
+        if (style == PaperStyle.BLANK) return
+
+        val minorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFE8EDF5.toInt()
+            strokeWidth = 1.0f
+        }
+        val majorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFD9E1EC.toInt()
+            strokeWidth = 1.4f
+        }
+
+        when (style) {
+            PaperStyle.GRID -> {
+                val spacing = 24f * density
+                val startCol = floor(frame.left / spacing).toInt()
+                val endCol = ceil(frame.right / spacing).toInt()
+                for (c in startCol..endCol) {
+                    val x = c * spacing
+                    canvas.drawLine(x, frame.top, x, frame.bottom, if (c % 5 == 0) majorPaint else minorPaint)
+                }
+                val startRow = floor(frame.top / spacing).toInt()
+                val endRow = ceil(frame.bottom / spacing).toInt()
+                for (r in startRow..endRow) {
+                    val y = r * spacing
+                    canvas.drawLine(frame.left, y, frame.right, y, if (r % 5 == 0) majorPaint else minorPaint)
+                }
+            }
+
+            PaperStyle.DOTTED -> {
+                val spacing = 24f * density
+                val dotRadius = (1.35f * density).coerceIn(1.2f, 3.2f)
+                val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFFCBD5E1.toInt()
+                    this.style = Paint.Style.FILL
+                }
+                val startCol = floor(frame.left / spacing).toInt()
+                val endCol = ceil(frame.right / spacing).toInt()
+                val startRow = floor(frame.top / spacing).toInt()
+                val endRow = ceil(frame.bottom / spacing).toInt()
+                for (r in startRow..endRow) {
+                    val y = r * spacing
+                    for (c in startCol..endCol) {
+                        val x = c * spacing
+                        canvas.drawCircle(x, y, dotRadius, dotPaint)
+                    }
+                }
+            }
+
+            PaperStyle.RULED -> {
+                val spacing = 32f * density
+                val startRow = floor(frame.top / spacing).toInt()
+                val endRow = ceil(frame.bottom / spacing).toInt()
+                for (r in startRow..endRow) {
+                    val y = r * spacing
+                    canvas.drawLine(frame.left, y, frame.right, y, minorPaint)
+                }
+                val marginX = 56f * density
+                if (marginX in frame.left..frame.right) {
+                    val marginPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0x66FCA5A5
+                        strokeWidth = 1.6f
+                    }
+                    canvas.drawLine(marginX, frame.top, marginX, frame.bottom, marginPaint)
+                }
+            }
+
+            PaperStyle.BLANK -> Unit
+        }
     }
 
     private fun drawPaperPattern(
@@ -335,6 +580,23 @@ object NotePdfExporter {
                 }
             }
 
+            PaperStyle.DOTTED -> {
+                val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFFCBD5E1.toInt()
+                    this.style = Paint.Style.FILL
+                }
+                val step = 34f
+                var y = top + step * 0.5f
+                while (y <= bottom) {
+                    var x = left + step * 0.5f
+                    while (x <= right) {
+                        canvas.drawCircle(x, y, 1.5f, dotPaint)
+                        x += step
+                    }
+                    y += step
+                }
+            }
+
             PaperStyle.RULED -> {
                 val step = 46f
                 var y = top + step
@@ -353,38 +615,29 @@ object NotePdfExporter {
         }
     }
 
-    private fun computePageContentBounds(
+    private fun computeRenderedContentBounds(
         strokes: List<Stroke>,
-        regions: List<MathRegion>,
-        calligraphyItems: List<CalligraphyItem>,
+        regionLayouts: Collection<MathRegionRenderLayout>,
+        calligraphyLayouts: Collection<com.example.ui.canvas.CalligraphyRenderLayout>,
     ): RectF {
         val rect = RectF()
         var initialized = false
+        fun include(box: RectF) {
+            if (!initialized) {
+                rect.set(box)
+                initialized = true
+            } else {
+                rect.union(box)
+            }
+        }
         for (s in strokes) {
-            if (!initialized) {
-                rect.set(s.bounds)
-                initialized = true
-            } else {
-                rect.union(s.bounds)
-            }
+            include(s.bounds)
         }
-        for (r in regions) {
-            val b = r.estimatedAnswerBounds()
-            if (!initialized) {
-                rect.set(b)
-                initialized = true
-            } else {
-                rect.union(b)
-            }
+        for (r in regionLayouts) {
+            include(r.answerBounds)
         }
-        for (c in calligraphyItems) {
-            val b = c.estimatedBounds()
-            if (!initialized) {
-                rect.set(b)
-                initialized = true
-            } else {
-                rect.union(b)
-            }
+        for (c in calligraphyLayouts) {
+            include(c.bounds)
         }
         return rect
     }
@@ -414,61 +667,22 @@ object NotePdfExporter {
         context: Context,
         canvas: Canvas,
         region: MathRegion,
+        layout: MathRegionRenderLayout,
         mathFontId: String,
         customFonts: List<CustomHandwritingFont>,
     ) {
-        val safeLine = region.lineHeight.coerceIn(32f, 115f)
         val inkColor = if (region.state == SolveState.ACCEPTED) 0xFF1A1A1A.toInt() else 0xFF888888.toInt()
 
-        if (region.isMatrix && region.matrixRows.isNotEmpty()) {
-            val tf = CalligraphyFontRenderer.resolveTypeface(context, mathFontId, customFonts)
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = inkColor
-                typeface = tf
-                style = Paint.Style.FILL
-                textSize = safeLine * 0.65f
-                textAlign = Paint.Align.CENTER
-            }
-
-            val rows = region.matrixRows.size
-            val cols = region.matrixRows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
-            val maxCellW = region.matrixRows.flatten().maxOfOrNull { textPaint.measureText(it) } ?: safeLine
-            val cellW = max(maxCellW + safeLine * 0.38f, safeLine * 0.72f)
-            val cellH = safeLine * 0.72f
-            val innerPadX = safeLine * 0.26f
-            val innerPadY = safeLine * 0.14f
-            val totalW = cols * cellW + innerPadX * 2f
-            val totalH = rows * cellH + innerPadY * 2f
-
-            val left = region.anchorPoint.x
-            val top = region.anchorPoint.y - totalH / 2f
-            val right = left + totalW
-            val bottom = top + totalH
-            val hook = safeLine * 0.22f
-
-            val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = inkColor
-                style = Paint.Style.STROKE
-                strokeWidth = (safeLine * 0.055f).coerceIn(2.2f, 4.5f)
-                strokeCap = Paint.Cap.ROUND
-            }
-            canvas.drawLine(left + hook, top, left, top, bracketPaint)
-            canvas.drawLine(left, top, left, bottom, bracketPaint)
-            canvas.drawLine(left, bottom, left + hook, bottom, bracketPaint)
-            canvas.drawLine(right - hook, top, right, top, bracketPaint)
-            canvas.drawLine(right, top, right, bottom, bracketPaint)
-            canvas.drawLine(right, bottom, right - hook, bottom, bracketPaint)
-
-            val fm = textPaint.fontMetrics
-            val adjust = -(fm.ascent + fm.descent) / 2f
-            for (r in 0 until rows) {
-                val row = region.matrixRows[r]
-                val cy = top + innerPadY + (r + 0.5f) * cellH
-                for (c in row.indices) {
-                    val cx = left + innerPadX + (c + 0.5f) * cellW
-                    canvas.drawText(row[c], cx, cy + adjust, textPaint)
-                }
-            }
+        if (region.isMatrix && region.matrixRows.isNotEmpty() && layout.matrixMetrics != null) {
+            drawMatrixPdf(
+                context = context,
+                canvas = canvas,
+                region = region,
+                metrics = layout.matrixMetrics,
+                inkColor = inkColor,
+                mathFontId = mathFontId,
+                customFonts = customFonts,
+            )
         } else {
             val display = region.formattedAnswerText()
             if (display.isNotBlank()) {
@@ -476,13 +690,65 @@ object NotePdfExporter {
                     canvas = canvas,
                     context = context,
                     text = display,
-                    anchorX = region.anchorPoint.x,
-                    anchorY = region.anchorPoint.y,
-                    fontSizePx = safeLine * 0.88f,
+                    anchorX = layout.anchorX,
+                    anchorY = layout.anchorY,
+                    fontSizePx = layout.fontSizePx,
                     colorArgb = inkColor,
                     fontId = mathFontId,
                     customFonts = customFonts,
+                    maxWidthPx = layout.maxWidthPx,
+                    autoShrinkMinScale = layout.autoShrinkMinScale,
                 )
+            }
+        }
+    }
+
+    private fun drawMatrixPdf(
+        context: Context,
+        canvas: Canvas,
+        region: MathRegion,
+        metrics: MatrixRenderMetrics,
+        inkColor: Int,
+        mathFontId: String,
+        customFonts: List<CustomHandwritingFont>,
+    ) {
+        val tf = CalligraphyFontRenderer.resolveTypeface(context, mathFontId, customFonts)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            typeface = tf
+            style = Paint.Style.FILL
+            textSize = metrics.textSizePx
+            textAlign = Paint.Align.CENTER
+        }
+
+        val left = metrics.left
+        val top = metrics.top
+        val right = metrics.right
+        val bottom = metrics.bottom
+        val hook = metrics.hook
+
+        val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = metrics.strokeWidthPx
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawLine(left + hook, top, left, top, bracketPaint)
+        canvas.drawLine(left, top, left, bottom, bracketPaint)
+        canvas.drawLine(left, bottom, left + hook, bottom, bracketPaint)
+        canvas.drawLine(right - hook, top, right, top, bracketPaint)
+        canvas.drawLine(right, top, right, bottom, bracketPaint)
+        canvas.drawLine(right, bottom, right - hook, bottom, bracketPaint)
+
+        val fm = textPaint.fontMetrics
+        val adjust = -(fm.ascent + fm.descent) / 2f
+        for (r in region.matrixRows.indices) {
+            val row = region.matrixRows[r]
+            val cy = top + metrics.innerPadY + (r + 0.5f) * metrics.cellH
+            for (c in row.indices) {
+                val cx = left + metrics.innerPadX + (c + 0.5f) * metrics.cellW
+                canvas.drawText(row[c], cx, cy + adjust, textPaint)
             }
         }
     }

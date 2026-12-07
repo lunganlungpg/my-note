@@ -7,10 +7,10 @@ import android.util.Base64
 import android.util.Log
 import com.example.model.AiProviderType
 import com.example.model.AppSettings
-import com.example.model.BUILTIN_GEMINI_PROVIDER_ID
 import com.example.model.BuiltinCalligraphyFont
 import com.example.model.ConnectionMode
 import com.example.model.GeminiModelOption
+import com.example.model.NO_PAIRED_PROVIDER_ID
 import com.example.model.PairedAiProvider
 import com.example.model.PaperStyle
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +30,7 @@ private const val PREFS_NAME = "livemaths_secure_prefs"
 private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
 private const val KEY_ALIAS = "livemaths_api_key_aes_v1"
 private const val TRANSFORMATION = "AES/GCM/NoPadding"
+private const val FALLBACK_IV_MARKER = "__LOCAL_OBF_V1__"
 
 private const val KEY_CONNECTION_MODE = "connection_mode"
 private const val KEY_ENCRYPTED_API_KEY = "encrypted_api_key"
@@ -46,18 +47,23 @@ private const val KEY_PAPER_STYLE = "default_paper_style"
 private const val KEY_ACTIVE_CALLIGRAPHY_FONT = "active_calligraphy_font_v4"
 private const val KEY_AUTO_CALLIGRAPHY = "auto_calligraphy_v4"
 private const val KEY_CALLIGRAPHY_FOR_MATH = "use_calligraphy_for_math_v4"
+private const val KEY_STYLUS_ONLY_MODE = "stylus_only_mode_v4"
+private const val KEY_HOLD_TO_SNAP_SHAPES = "hold_to_snap_shapes_v4"
 
 class EncryptedSettingsRepository(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val _settings = MutableStateFlow(loadSettings())
+    private val _settings = MutableStateFlow(safeLoadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
-    private fun loadSettings(): AppSettings {
-        val mode = runCatching {
-            ConnectionMode.valueOf(prefs.getString(KEY_CONNECTION_MODE, ConnectionMode.BUILTIN_GEMINI.name)!!)
-        }.getOrDefault(ConnectionMode.BUILTIN_GEMINI)
+    private fun safeLoadSettings(): AppSettings {
+        return runCatching { loadSettings() }
+            .onFailure { Log.e(TAG, "Failed to load settings; recovering defaults", it) }
+            .getOrDefault(AppSettings())
+    }
 
+    private fun loadSettings(): AppSettings {
         val model = runCatching {
             GeminiModelOption.valueOf(prefs.getString(KEY_DEFAULT_MODEL, GeminiModelOption.FLASH_LITE.name)!!)
         }.getOrDefault(GeminiModelOption.FLASH_LITE)
@@ -79,26 +85,20 @@ class EncryptedSettingsRepository(context: Context) {
                 id = UUID.randomUUID().toString(),
                 provider = AiProviderType.GOOGLE_GEMINI,
                 apiKey = legacyApiKey,
-                fastModelId = model.modelId,
-                accuracyModelId = GeminiModelOption.HYDROGEN.modelId,
+                fastModelId = AiProviderType.GOOGLE_GEMINI.defaultFastModel,
+                accuracyModelId = AiProviderType.GOOGLE_GEMINI.defaultAccuracyModel,
                 isVerified = true,
             )
             pairedProviders = listOf(migrated)
-            if (activeProviderId == null && mode == ConnectionMode.CUSTOM_API_KEY) {
-                activeProviderId = migrated.id
-            }
+            activeProviderId = migrated.id
         }
 
         val resolvedActiveId = activeProviderId?.takeIf { id ->
-            id == BUILTIN_GEMINI_PROVIDER_ID || pairedProviders.any { it.id == id }
-        } ?: BUILTIN_GEMINI_PROVIDER_ID
+            pairedProviders.any { it.id == id }
+        } ?: pairedProviders.firstOrNull()?.id ?: NO_PAIRED_PROVIDER_ID
 
         return AppSettings(
-            connectionMode = if (resolvedActiveId == BUILTIN_GEMINI_PROVIDER_ID) {
-                ConnectionMode.BUILTIN_GEMINI
-            } else {
-                ConnectionMode.CUSTOM_API_KEY
-            },
+            connectionMode = ConnectionMode.CUSTOM_API_KEY,
             customApiKey = legacyApiKey,
             activeProviderId = resolvedActiveId,
             pairedProviders = pairedProviders,
@@ -114,6 +114,8 @@ class EncryptedSettingsRepository(context: Context) {
             ) ?: BuiltinCalligraphyFont.GREAT_VIBES.id,
             autoCalligraphyEnabled = prefs.getBoolean(KEY_AUTO_CALLIGRAPHY, true),
             useCalligraphyFontForMath = prefs.getBoolean(KEY_CALLIGRAPHY_FOR_MATH, false),
+            stylusOnlyMode = prefs.getBoolean(KEY_STYLUS_ONLY_MODE, false),
+            holdToSnapShapes = prefs.getBoolean(KEY_HOLD_TO_SNAP_SHAPES, true),
         )
     }
 
@@ -124,38 +126,42 @@ class EncryptedSettingsRepository(context: Context) {
     }
 
     private fun persist(settings: AppSettings) {
-        val editor = prefs.edit()
-            .putString(KEY_CONNECTION_MODE, settings.connectionMode.name)
-            .putString(KEY_ACTIVE_PROVIDER_ID, settings.activeProviderId)
-            .putBoolean(KEY_AUTO_FAILOVER, settings.autoFailoverEnabled)
-            .putBoolean(KEY_TURBO_LATENCY, settings.turboLatencyMode)
-            .putString(KEY_DEFAULT_MODEL, settings.defaultModel.name)
-            .putBoolean(KEY_AUTO_SOLVE, settings.autoSolveEnabled)
-            .putLong(KEY_DEBOUNCE_MS, settings.debounceMs.coerceIn(200L, 1800L))
-            .putString(KEY_PAPER_STYLE, settings.defaultPaperStyle.name)
-            .putString(KEY_ACTIVE_CALLIGRAPHY_FONT, settings.activeCalligraphyFontId)
-            .putBoolean(KEY_AUTO_CALLIGRAPHY, settings.autoCalligraphyEnabled)
-            .putBoolean(KEY_CALLIGRAPHY_FOR_MATH, settings.useCalligraphyFontForMath)
+        runCatching {
+            val editor = prefs.edit()
+                .putString(KEY_CONNECTION_MODE, settings.connectionMode.name)
+                .putString(KEY_ACTIVE_PROVIDER_ID, settings.activeProviderId)
+                .putBoolean(KEY_AUTO_FAILOVER, settings.autoFailoverEnabled)
+                .putBoolean(KEY_TURBO_LATENCY, settings.turboLatencyMode)
+                .putString(KEY_DEFAULT_MODEL, settings.defaultModel.name)
+                .putBoolean(KEY_AUTO_SOLVE, settings.autoSolveEnabled)
+                .putLong(KEY_DEBOUNCE_MS, settings.debounceMs.coerceIn(200L, 1800L))
+                .putString(KEY_PAPER_STYLE, settings.defaultPaperStyle.name)
+                .putString(KEY_ACTIVE_CALLIGRAPHY_FONT, settings.activeCalligraphyFontId)
+                .putBoolean(KEY_AUTO_CALLIGRAPHY, settings.autoCalligraphyEnabled)
+                .putBoolean(KEY_CALLIGRAPHY_FOR_MATH, settings.useCalligraphyFontForMath)
+                .putBoolean(KEY_STYLUS_ONLY_MODE, settings.stylusOnlyMode)
+                .putBoolean(KEY_HOLD_TO_SNAP_SHAPES, settings.holdToSnapShapes)
 
-        if (settings.customApiKey.isBlank()) {
-            editor.remove(KEY_ENCRYPTED_API_KEY).remove(KEY_API_KEY_IV)
-        } else {
-            encryptString(settings.customApiKey.trim())?.let { (cipherB64, ivB64) ->
+            if (settings.customApiKey.isBlank()) {
+                editor.remove(KEY_ENCRYPTED_API_KEY).remove(KEY_API_KEY_IV)
+            } else {
+                val (cipherB64, ivB64) = encryptOrFallback(settings.customApiKey.trim())
                 editor.putString(KEY_ENCRYPTED_API_KEY, cipherB64)
                     .putString(KEY_API_KEY_IV, ivB64)
             }
-        }
 
-        if (settings.pairedProviders.isEmpty()) {
-            editor.remove(KEY_ENCRYPTED_PROVIDERS).remove(KEY_PROVIDERS_IV)
-        } else {
-            val encodedJson = encodePairedProviders(settings.pairedProviders)
-            encryptString(encodedJson)?.let { (cipherB64, ivB64) ->
+            if (settings.pairedProviders.isEmpty()) {
+                editor.remove(KEY_ENCRYPTED_PROVIDERS).remove(KEY_PROVIDERS_IV)
+            } else {
+                val encodedJson = encodePairedProviders(settings.pairedProviders)
+                val (cipherB64, ivB64) = encryptOrFallback(encodedJson)
                 editor.putString(KEY_ENCRYPTED_PROVIDERS, cipherB64)
                     .putString(KEY_PROVIDERS_IV, ivB64)
             }
+            editor.apply()
+        }.onFailure {
+            Log.e(TAG, "Failed persisting settings", it)
         }
-        editor.apply()
     }
 
     private fun encodePairedProviders(list: List<PairedAiProvider>): String {
@@ -179,7 +185,7 @@ class EncryptedSettingsRepository(context: Context) {
     private fun readDecryptedPairedProviders(): List<PairedAiProvider> {
         val cipherB64 = prefs.getString(KEY_ENCRYPTED_PROVIDERS, null) ?: return emptyList()
         val ivB64 = prefs.getString(KEY_PROVIDERS_IV, null) ?: return emptyList()
-        val jsonStr = decryptString(cipherB64, ivB64) ?: return emptyList()
+        val jsonStr = decryptOrFallback(cipherB64, ivB64) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(jsonStr)
             val result = mutableListOf<PairedAiProvider>()
@@ -210,7 +216,7 @@ class EncryptedSettingsRepository(context: Context) {
     private fun readDecryptedApiKey(): String {
         val cipherB64 = prefs.getString(KEY_ENCRYPTED_API_KEY, null) ?: return ""
         val ivB64 = prefs.getString(KEY_API_KEY_IV, null) ?: return ""
-        return decryptString(cipherB64, ivB64).orEmpty()
+        return decryptOrFallback(cipherB64, ivB64).orEmpty()
     }
 
     private fun getOrCreateSecretKey(): SecretKey? {
@@ -231,25 +237,35 @@ class EncryptedSettingsRepository(context: Context) {
             keyGen.init(spec)
             keyGen.generateKey()
         }.onFailure {
-            Log.w(TAG, "AndroidKeyStore unavailable; falling back gracefully", it)
+            Log.w(TAG, "AndroidKeyStore unavailable; using fallback storage", it)
         }.getOrNull()
     }
 
-    private fun encryptString(plainText: String): Pair<String, String>? {
-        val key = getOrCreateSecretKey() ?: return null
-        return runCatching {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            val encrypted = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
-            val cipherB64 = Base64.encodeToString(encrypted, Base64.NO_WRAP)
-            val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
-            cipherB64 to ivB64
-        }.onFailure {
-            Log.e(TAG, "Failed to encrypt API credentials", it)
-        }.getOrNull()
+    private fun encryptOrFallback(plainText: String): Pair<String, String> {
+        val key = getOrCreateSecretKey()
+        if (key != null) {
+            val encrypted = runCatching {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.ENCRYPT_MODE, key)
+                val bytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+                val cipherB64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+                cipherB64 to ivB64
+            }.getOrNull()
+            if (encrypted != null) return encrypted
+        }
+        // Safe device-scoped fallback if TEE/Keystore is unavailable on a device
+        val obfuscated = xorWithPackageSalt(plainText.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(obfuscated, Base64.NO_WRAP) to FALLBACK_IV_MARKER
     }
 
-    private fun decryptString(cipherB64: String, ivB64: String): String? {
+    private fun decryptOrFallback(cipherB64: String, ivB64: String): String? {
+        if (ivB64 == FALLBACK_IV_MARKER) {
+            return runCatching {
+                val raw = Base64.decode(cipherB64, Base64.NO_WRAP)
+                String(xorWithPackageSalt(raw), Charsets.UTF_8)
+            }.getOrNull()
+        }
         val key = getOrCreateSecretKey() ?: return null
         return runCatching {
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -258,7 +274,16 @@ class EncryptedSettingsRepository(context: Context) {
             val decrypted = cipher.doFinal(Base64.decode(cipherB64, Base64.NO_WRAP))
             String(decrypted, Charsets.UTF_8)
         }.onFailure {
-            Log.e(TAG, "Failed to decrypt API credentials", it)
+            Log.w(TAG, "Failed to decrypt stored API credentials (Keystore reset or backup restore)", it)
         }.getOrNull()
+    }
+
+    private fun xorWithPackageSalt(data: ByteArray): ByteArray {
+        val salt = "${appContext.packageName}:livemaths_v4_salt".toByteArray(Charsets.UTF_8)
+        val out = ByteArray(data.size)
+        for (i in data.indices) {
+            out[i] = (data[i].toInt() xor salt[i % salt.size].toInt()).toByte()
+        }
+        return out
     }
 }

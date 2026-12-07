@@ -3,17 +3,36 @@ package com.example.ui.canvas
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,12 +57,15 @@ import com.example.R
 import com.example.export.ExportPdfDialog
 import com.example.export.NotePdfExporter
 import com.example.export.PdfExportOptions
-import com.example.model.BUILTIN_GEMINI_PROVIDER_ID
 import com.example.model.NoteDocument
 import com.example.ui.calligraphy.CalligraphyItemEditorDialog
 import com.example.ui.calligraphy.HandwritingFontStudioDialog
 import com.example.ui.settings.SettingsDialog
 import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.SlateInk
+import com.example.ui.theme.SlateInkMuted
+import com.example.ui.theme.StudioBorder
+import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.TargetRed
 import com.example.ui.viewmodel.CanvasViewModel
 import kotlinx.coroutines.launch
@@ -52,6 +74,7 @@ import kotlinx.coroutines.launch
 fun CanvasScreen(
     viewModel: CanvasViewModel,
     onOpenLibrary: () -> Unit,
+    onOpenAiStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -61,8 +84,11 @@ fun CanvasScreen(
     val customFonts by viewModel.customFonts.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
 
-    var zoom by remember(uiState.noteId, uiState.currentPageIndex) { mutableFloatStateOf(1f) }
-    var panOffset by remember(uiState.noteId, uiState.currentPageIndex) { mutableStateOf(Offset.Zero) }
+    // Page size is fixed cleanly at 100% zoom so Gemini results and calligraphy stay in view
+    val zoom = 1f
+    val panOffset = Offset.Zero
+    var canvasWidthPx by remember { mutableFloatStateOf(0f) }
+    var canvasHeightPx by remember { mutableFloatStateOf(0f) }
     var dismissPopoversSignal by remember { mutableIntStateOf(0) }
 
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -73,19 +99,13 @@ fun CanvasScreen(
     var showExportPdfDialog by remember { mutableStateOf(false) }
     var isExportingPdf by remember { mutableStateOf(false) }
     var pendingPdfOptions by remember { mutableStateOf(PdfExportOptions()) }
+    var isFocusMode by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val hasPairedAi = settings.pairedProviders.isNotEmpty()
     val activeProviderLabel = remember(settings.activeProviderId, settings.pairedProviders) {
-        if (settings.activeProviderId == BUILTIN_GEMINI_PROVIDER_ID) {
-            "Gemini"
-        } else {
-            settings.pairedProviders
-                .firstOrNull { it.id == settings.activeProviderId }
-                ?.provider
-                ?.badgeShort
-                ?: "Gemini"
-        }
+        settings.activeProviderDisplayLabel()
     }
 
     fun buildCurrentNoteDocument(): NoteDocument = NoteDocument(
@@ -166,10 +186,7 @@ fun CanvasScreen(
             selectedCalligraphyIds = uiState.selectedCalligraphyIds,
             zoom = zoom,
             panOffset = panOffset,
-            onViewportChange = { newZoom, newPan ->
-                zoom = newZoom
-                panOffset = newPan
-            },
+            onViewportChange = { _, _ -> },
             onCanvasTouchDown = { dismissPopoversSignal++ },
             onStrokeStarted = viewModel::onStrokeStarted,
             onStrokeCompleted = viewModel::onStrokeCompleted,
@@ -184,83 +201,164 @@ fun CanvasScreen(
             onStartLassoDrag = viewModel::startLassoDrag,
             onDragLasso = viewModel::dragLassoSelection,
             onEndLassoDrag = viewModel::endLassoDrag,
+            stylusOnlyMode = settings.stylusOnlyMode,
+            holdToSnapShapes = settings.holdToSnapShapes,
+            onTwoFingerUndo = viewModel::undo,
+            onThreeFingerRedo = viewModel::redo,
+            onViewportSizeChanged = { w, h ->
+                canvasWidthPx = w
+                canvasHeightPx = h
+                viewModel.updateCanvasViewportSize(w, h, density)
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Top Floating Pill Toolbar
-        CanvasTopToolbar(
-            title = uiState.title,
-            createdAt = uiState.createdAt,
-            paperStyle = uiState.paperStyle,
-            activeTool = uiState.activeTool,
-            penColorArgb = uiState.penColorArgb,
-            penWidthPx = uiState.penWidthPx,
-            calligraphyColorArgb = uiState.calligraphyColorArgb,
-            calligraphyWidthPx = uiState.calligraphyWidthPx,
-            activeCalligraphyFontId = settings.activeCalligraphyFontId,
-            autoCalligraphyEnabled = settings.autoCalligraphyEnabled,
-            useCalligraphyFontForMath = settings.useCalligraphyFontForMath,
-            customFonts = customFonts,
-            highlighterColorArgb = uiState.highlighterColorArgb,
-            highlighterWidthPx = uiState.highlighterWidthPx,
-            eraserMode = uiState.eraserMode,
-            eraserSizeDp = uiState.eraserSizeDp,
-            canUndo = uiState.canUndo,
-            canRedo = uiState.canRedo,
-            dismissPopoversSignal = dismissPopoversSignal,
-            onBackClick = onOpenLibrary,
-            onTitleClick = {
-                renameDraft = uiState.title
-                showRenameDialog = true
-            },
-            onUndo = viewModel::undo,
-            onRedo = viewModel::redo,
-            onSelectTool = viewModel::selectTool,
-            onSelectPenColor = viewModel::setPenColor,
-            onPenWidthChange = viewModel::setPenWidth,
-            onSelectCalligraphyColor = viewModel::setCalligraphyColor,
-            onCalligraphyWidthChange = viewModel::setCalligraphyWidth,
-            onSelectCalligraphyFont = viewModel::selectCalligraphyFont,
-            onToggleAutoCalligraphy = viewModel::setAutoCalligraphyEnabled,
-            onToggleCalligraphyForMath = viewModel::setUseCalligraphyFontForMath,
-            onOpenFontStudio = { showFontStudioDialog = true },
-            onSelectHighlighterColor = viewModel::setHighlighterColor,
-            onHighlighterWidthChange = viewModel::setHighlighterWidth,
-            onSelectEraserMode = viewModel::setEraserMode,
-            onEraserSizeChange = viewModel::setEraserSize,
-            onClearPageClick = { showClearConfirm = true },
-            onSelectPaperStyle = viewModel::setPaperStyle,
-            onExportPdf = { showExportPdfDialog = true },
-            onOpenSettings = { showSettingsDialog = true },
+        // Top Floating Pill Toolbar (collapses cleanly in Focus Mode)
+        AnimatedVisibility(
+            visible = !isFocusMode,
+            enter = fadeIn(spring()) + slideInVertically(spring()) { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 },
             modifier = Modifier.align(Alignment.TopCenter),
-        )
+        ) {
+            CanvasTopToolbar(
+                title = uiState.title,
+                createdAt = uiState.createdAt,
+                paperStyle = uiState.paperStyle,
+                activeTool = uiState.activeTool,
+                penColorArgb = uiState.penColorArgb,
+                penWidthPx = uiState.penWidthPx,
+                calligraphyColorArgb = uiState.calligraphyColorArgb,
+                calligraphyWidthPx = uiState.calligraphyWidthPx,
+                activeCalligraphyFontId = settings.activeCalligraphyFontId,
+                autoCalligraphyEnabled = settings.autoCalligraphyEnabled,
+                useCalligraphyFontForMath = settings.useCalligraphyFontForMath,
+                customFonts = customFonts,
+                highlighterColorArgb = uiState.highlighterColorArgb,
+                highlighterWidthPx = uiState.highlighterWidthPx,
+                eraserMode = uiState.eraserMode,
+                eraserSizeDp = uiState.eraserSizeDp,
+                canUndo = uiState.canUndo,
+                canRedo = uiState.canRedo,
+                stylusOnlyMode = settings.stylusOnlyMode,
+                dismissPopoversSignal = dismissPopoversSignal,
+                onBackClick = onOpenLibrary,
+                onTitleClick = {
+                    renameDraft = uiState.title
+                    showRenameDialog = true
+                },
+                onUndo = viewModel::undo,
+                onRedo = viewModel::redo,
+                onToggleStylusOnly = { viewModel.setStylusOnlyMode(!settings.stylusOnlyMode) },
+                onEnterFocusMode = { isFocusMode = true },
+                onSelectTool = viewModel::selectTool,
+                onSelectPenColor = viewModel::setPenColor,
+                onPenWidthChange = viewModel::setPenWidth,
+                onSelectCalligraphyColor = viewModel::setCalligraphyColor,
+                onCalligraphyWidthChange = viewModel::setCalligraphyWidth,
+                onSelectCalligraphyFont = viewModel::selectCalligraphyFont,
+                onToggleAutoCalligraphy = viewModel::setAutoCalligraphyEnabled,
+                onToggleCalligraphyForMath = viewModel::setUseCalligraphyFontForMath,
+                onOpenFontStudio = { showFontStudioDialog = true },
+                onSelectHighlighterColor = viewModel::setHighlighterColor,
+                onHighlighterWidthChange = viewModel::setHighlighterWidth,
+                onSelectEraserMode = viewModel::setEraserMode,
+                onEraserSizeChange = viewModel::setEraserSize,
+                onClearPageClick = { showClearConfirm = true },
+                onSelectPaperStyle = viewModel::setPaperStyle,
+                onOpenAiStudio = onOpenAiStudio,
+                onExportPdf = { showExportPdfDialog = true },
+                onOpenSettings = { showSettingsDialog = true },
+            )
+        }
 
-        // Bottom Status Pill, Lasso Controls & Page Switcher
-        CanvasBottomBar(
-            currentPageIndex = uiState.currentPageIndex,
-            totalPages = uiState.pages.size.coerceAtLeast(1),
-            zoom = zoom,
-            activeTool = uiState.activeTool,
-            isSolving = uiState.isAnySolving,
-            isRetryingHighAccuracy = uiState.isRetryingHighAccuracy,
-            isConvertingCalligraphy = uiState.isConvertingCalligraphy,
-            autoSolveEnabled = settings.autoSolveEnabled,
-            activeProviderLabel = uiState.lastSolveProvider ?: activeProviderLabel,
-            lastSolveLatencyMs = uiState.lastSolveLatencyMs,
-            hasLassoSelection = uiState.hasLassoSelection,
-            onPreviousPage = viewModel::goToPreviousPage,
-            onNextPage = viewModel::goToNextPage,
-            onAddPage = viewModel::addNewPage,
-            onResetZoom = {
-                zoom = 1f
-                panOffset = Offset.Zero
-            },
-            onReSolveLasso = { viewModel.reSolveLassoSelection(density) },
-            onConvertLassoToCalligraphy = viewModel::convertLassoToCalligraphy,
-            onDeleteLasso = viewModel::deleteLassoSelection,
-            onClearLasso = viewModel::clearLassoSelection,
+        // Distraction-Free Focus Mode Minimal Corner Pill
+        AnimatedVisibility(
+            visible = isFocusMode,
+            enter = fadeIn(spring()),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 10.dp, end = 12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = StudioSurface.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, StudioBorder),
+                shadowElevation = 4.dp,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    IconButton(
+                        onClick = viewModel::undo,
+                        enabled = uiState.canUndo,
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Undo,
+                            contentDescription = stringResource(R.string.cd_undo),
+                            tint = if (uiState.canUndo) SlateInk else SlateInkMuted.copy(alpha = 0.35f),
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    TextButton(
+                        onClick = { isFocusMode = false },
+                        modifier = Modifier.testTag("exit_focus_mode_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FullscreenExit,
+                            contentDescription = stringResource(R.string.cd_focus_mode),
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = " ${stringResource(R.string.action_exit_focus)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CobaltPrimary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Status Pill, Batch Accept Chip, Lasso Controls & Page Switcher
+        AnimatedVisibility(
+            visible = !isFocusMode,
+            enter = fadeIn(spring()) + slideInVertically(spring()) { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        ) {
+            CanvasBottomBar(
+                currentPageIndex = uiState.currentPageIndex,
+                totalPages = uiState.pages.size.coerceAtLeast(1),
+                zoom = zoom,
+                activeTool = uiState.activeTool,
+                isSolving = uiState.isAnySolving,
+                isRetryingHighAccuracy = uiState.isRetryingHighAccuracy,
+                isConvertingCalligraphy = uiState.isConvertingCalligraphy,
+                autoSolveEnabled = settings.autoSolveEnabled,
+                hasPairedAi = hasPairedAi,
+                activeProviderLabel = uiState.lastSolveProvider ?: activeProviderLabel,
+                lastSolveLatencyMs = uiState.lastSolveLatencyMs,
+                hasLassoSelection = uiState.hasLassoSelection,
+                previewCount = uiState.previewCount,
+                stylusOnlyMode = settings.stylusOnlyMode,
+                onOpenSettings = { showSettingsDialog = true },
+                onPreviousPage = viewModel::goToPreviousPage,
+                onNextPage = viewModel::goToNextPage,
+                onAddPage = viewModel::addNewPage,
+                onResetZoom = {},
+                onStepZoom = {},
+                onAcceptAllPreviews = viewModel::acceptAllPreviewRegions,
+                onReSolveLasso = { viewModel.reSolveLassoSelection(density, 1f) },
+                onConvertLassoToCalligraphy = viewModel::convertLassoToCalligraphy,
+                onDeleteLasso = viewModel::deleteLassoSelection,
+                onClearLasso = viewModel::clearLassoSelection,
+            )
+        }
 
         SnackbarHost(
             hostState = snackbarHostState,
@@ -337,10 +435,18 @@ fun CanvasScreen(
             currentPageIndex = uiState.currentPageIndex,
             allowCurrentPageChoice = true,
             isExporting = isExportingPdf,
+            viewportWidthPx = canvasWidthPx,
+            viewportHeightPx = canvasHeightPx,
+            viewportDensity = density,
             onDismiss = { showExportPdfDialog = false },
             onSaveAsPdf = { options ->
                 pendingPdfOptions = options
-                val fileName = NotePdfExporter.buildSuggestedFileName(uiState.title)
+                val fileName = NotePdfExporter.buildSuggestedFileName(
+                    title = uiState.title,
+                    currentPageOnly = options.currentPageOnly,
+                    currentPageIndex = options.currentPageIndex,
+                    totalPages = uiState.pages.size.coerceAtLeast(1),
+                )
                 savePdfLauncher.launch(fileName)
             },
             onSharePdf = { options ->

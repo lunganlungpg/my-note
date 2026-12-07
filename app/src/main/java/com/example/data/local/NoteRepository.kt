@@ -4,8 +4,11 @@ import com.example.model.NoteDocument
 import com.example.model.NoteLibraryCardData
 import com.example.model.NotePageData
 import com.example.model.PaperStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,7 +36,7 @@ class NoteRepository(
                     previewCalligraphy = firstPage?.let { serializer.decodeCalligraphy(it.calligraphyJson) }.orEmpty(),
                 )
             }
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     suspend fun getOrCreateLatestNote(defaultPaperStyle: PaperStyle): NoteDocument {
@@ -57,15 +60,17 @@ class NoteRepository(
             savePage(firstPage)
             listOf(firstPage)
         } else {
-            pageEntities.map { entity ->
-                NotePageData(
-                    id = entity.id,
-                    noteId = entity.noteId,
-                    pageIndex = entity.pageIndex,
-                    strokes = serializer.decodeStrokes(entity.strokesJson),
-                    mathRegions = serializer.decodeRegions(entity.mathRegionsJson),
-                    calligraphyItems = serializer.decodeCalligraphy(entity.calligraphyJson),
-                )
+            withContext(Dispatchers.Default) {
+                pageEntities.map { entity ->
+                    NotePageData(
+                        id = entity.id,
+                        noteId = entity.noteId,
+                        pageIndex = entity.pageIndex,
+                        strokes = serializer.decodeStrokes(entity.strokesJson),
+                        mathRegions = serializer.decodeRegions(entity.mathRegionsJson),
+                        calligraphyItems = serializer.decodeCalligraphy(entity.calligraphyJson),
+                    )
+                }
             }
         }
         return NoteDocument(
@@ -120,7 +125,7 @@ class NoteRepository(
     }
 
     suspend fun savePage(page: NotePageData) {
-        noteDao.upsertPage(
+        val entity = withContext(Dispatchers.Default) {
             PageEntity(
                 id = page.id,
                 noteId = page.noteId,
@@ -128,8 +133,9 @@ class NoteRepository(
                 strokesJson = serializer.encodeStrokes(page.strokes),
                 mathRegionsJson = serializer.encodeRegions(page.mathRegions),
                 calligraphyJson = serializer.encodeCalligraphy(page.calligraphyItems),
-            ),
-        )
+            )
+        }
+        noteDao.upsertPage(entity)
         noteDao.touchNote(page.noteId, System.currentTimeMillis())
     }
 

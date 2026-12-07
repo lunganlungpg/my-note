@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [NoteEntity::class, PageEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -19,11 +19,39 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(db: SupportSQLiteDatabase) {
+        private fun ensureCalligraphyColumn(db: SupportSQLiteDatabase) {
+            var hasColumn = false
+            db.query("PRAGMA table_info(note_pages)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0 && cursor.getString(nameIdx) == "calligraphyJson") {
+                        hasColumn = true
+                        break
+                    }
+                }
+            }
+            if (!hasColumn) {
                 db.execSQL(
                     "ALTER TABLE note_pages ADD COLUMN calligraphyJson TEXT NOT NULL DEFAULT '[]'",
                 )
+            }
+        }
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureCalligraphyColumn(db)
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureCalligraphyColumn(db)
+            }
+        }
+
+        private val MIGRATION_1_3 = object : Migration(1, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureCalligraphyColumn(db)
             }
         }
 
@@ -34,7 +62,8 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "livemaths_notes.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3)
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

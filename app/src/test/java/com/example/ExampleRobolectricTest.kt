@@ -98,6 +98,68 @@ class ExampleRobolectricTest {
         assertEquals(listOf("-2", "1"), m.matrixRows[0])
     }
 
+    @Test
+    fun `equals sign detector handles natural slant, stray dot, and zoomed-in writing`() {
+        val density = 2f
+        val exprStroke = makeStroke("expr", listOf(40f to 100f, 120f to 150f))
+        // Slightly slanted parallel bars with a stray dot drawn between them
+        val topBar = makeStroke("eq1", listOf(200f to 122f, 224f to 117f, 248f to 112f))
+        val strayDot = makeStroke("dot", listOf(125f to 96f, 126f to 97f))
+        val bottomBar = makeStroke("eq2", listOf(206f to 140f, 228f to 135f, 250f to 130f))
+
+        val detected = EqualsSignDetector.detect(
+            allStrokes = listOf(exprStroke, topBar, strayDot, bottomBar),
+            density = density,
+            zoom = 1f,
+        )
+        assertNotNull(detected)
+        assertEquals("eq1" to "eq2", detected!!.equalsStrokeIds)
+
+        // Small compact '=' drawn while zoomed in at 2.5x
+        val smallTop = makeStroke("z1", listOf(300f to 200f, 316f to 201f))
+        val smallBottom = makeStroke("z2", listOf(301f to 210f, 317f to 211f))
+        val zoomedDetected = EqualsSignDetector.detect(
+            allStrokes = listOf(exprStroke, smallTop, smallBottom),
+            density = density,
+            zoom = 2.5f,
+        )
+        assertNotNull(zoomedDetected)
+        assertEquals("z1" to "z2", zoomedDetected!!.equalsStrokeIds)
+
+        // Crossing strokes ('X') must still be rejected
+        val cross1 = makeStroke("x1", listOf(400f to 100f, 445f to 120f))
+        val cross2 = makeStroke("x2", listOf(400f to 120f, 445f to 100f))
+        assertNull(EqualsSignDetector.detect(listOf(exprStroke, cross1, cross2), density))
+    }
+
+    @Test
+    fun `context bitmap renderer preserves legibility on huge multi-day pages`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        // Ancient strokes from days ago far up the page at y = 50
+        val oldStroke = makeStroke("old", listOf(50f to 50f, 180f to 110f))
+        // Fresh equation written way down the page at y = 9000
+        val expr = makeStroke("new_expr", listOf(100f to 9000f, 160f to 9060f))
+        val eq1 = makeStroke("new_eq1", listOf(200f to 9020f, 250f to 9021f))
+        val eq2 = makeStroke("new_eq2", listOf(200f to 9042f, 250f to 9043f))
+        val allStrokes = listOf(oldStroke, expr, eq1, eq2)
+
+        val cluster = StrokeClusterer.clusterEquation("new_eq1" to "new_eq2", 64f, allStrokes)
+        val bmp = com.example.math.ContextBitmapRenderer.renderContextBitmap(
+            context = context,
+            allStrokes = allStrokes,
+            acceptedRegions = emptyList(),
+            equalsStrokeIds = "new_eq1" to "new_eq2",
+            clusterBounds = cluster.clusterBounds,
+            lineHeight = 64f,
+            fullPageContext = false,
+            fastMode = true,
+        )
+        assertNotNull(bmp)
+        // Must crop tightly around the fresh equation instead of shrinking 9000px into 960px
+        assertTrue(bmp!!.height < 300)
+        bmp.recycle()
+    }
+
     private fun makeStroke(id: String, coords: List<Pair<Float, Float>>): Stroke {
         val pts = coords.mapIndexed { idx, (x, y) -> Point(x, y, idx * 16L) }
         return Stroke(

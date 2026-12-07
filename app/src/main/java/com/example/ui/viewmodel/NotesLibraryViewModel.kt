@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.NoteRepository
 import com.example.model.NoteDocument
 import com.example.model.NoteLibraryCardData
+import com.example.model.PaperStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -12,8 +13,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class LibrarySortOrder(val label: String) {
+    RECENT("Recent"),
+    TITLE("A–Z"),
+}
+
 data class NotesLibraryUiState(
     val searchQuery: String = "",
+    val paperFilter: PaperStyle? = null,
+    val sortOrder: LibrarySortOrder = LibrarySortOrder.RECENT,
+    val totalNoteCount: Int = 0,
     val notes: List<NoteLibraryCardData> = emptyList(),
 )
 
@@ -22,20 +31,31 @@ class NotesLibraryViewModel(
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
+    private val paperFilter = MutableStateFlow<PaperStyle?>(null)
+    private val sortOrder = MutableStateFlow(LibrarySortOrder.RECENT)
 
     val uiState: StateFlow<NotesLibraryUiState> = combine(
         noteRepository.observeLibraryCards(),
         searchQuery,
-    ) { allNotes, query ->
+        paperFilter,
+        sortOrder,
+    ) { allNotes, query, paper, sort ->
         val trimmed = query.trim()
-        val filtered = if (trimmed.isEmpty()) {
-            allNotes
-        } else {
-            allNotes.filter { it.title.contains(trimmed, ignoreCase = true) }
+        val filtered = allNotes.filter { card ->
+            val matchesQuery = trimmed.isEmpty() || card.title.contains(trimmed, ignoreCase = true)
+            val matchesPaper = paper == null || card.paperStyle == paper
+            matchesQuery && matchesPaper
+        }
+        val sorted = when (sort) {
+            LibrarySortOrder.RECENT -> filtered.sortedByDescending { it.updatedAt }
+            LibrarySortOrder.TITLE -> filtered.sortedBy { it.title.lowercase() }
         }
         NotesLibraryUiState(
             searchQuery = query,
-            notes = filtered,
+            paperFilter = paper,
+            sortOrder = sort,
+            totalNoteCount = allNotes.size,
+            notes = sorted,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -45,6 +65,18 @@ class NotesLibraryViewModel(
 
     fun updateSearchQuery(query: String) {
         searchQuery.value = query
+    }
+
+    fun setPaperFilter(style: PaperStyle?) {
+        paperFilter.value = style
+    }
+
+    fun toggleSortOrder() {
+        sortOrder.value = if (sortOrder.value == LibrarySortOrder.RECENT) {
+            LibrarySortOrder.TITLE
+        } else {
+            LibrarySortOrder.RECENT
+        }
     }
 
     fun renameNote(noteId: String, newTitle: String) {

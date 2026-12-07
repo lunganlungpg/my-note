@@ -65,20 +65,35 @@ fun ExportPdfDialog(
     onDismiss: () -> Unit,
     onSaveAsPdf: (PdfExportOptions) -> Unit,
     onSharePdf: (PdfExportOptions) -> Unit,
+    viewportWidthPx: Float = 0f,
+    viewportHeightPx: Float = 0f,
+    viewportDensity: Float = 2f,
 ) {
-    var currentPageOnly by remember { mutableStateOf(false) }
+    // Default to Current Page when launched from an open canvas page
+    var currentPageOnly by remember(allowCurrentPageChoice, currentPageIndex) {
+        mutableStateOf(allowCurrentPageChoice)
+    }
     var includePaper by remember { mutableStateOf(true) }
     var includePreviews by remember { mutableStateOf(true) }
 
-    val suggestedFileName = remember(noteTitle) {
-        NotePdfExporter.buildSuggestedFileName(noteTitle)
+    val effectiveCurrentPageOnly = allowCurrentPageChoice && (totalPages <= 1 || currentPageOnly)
+    val suggestedFileName = remember(noteTitle, effectiveCurrentPageOnly, currentPageIndex, totalPages) {
+        NotePdfExporter.buildSuggestedFileName(
+            title = noteTitle,
+            currentPageOnly = effectiveCurrentPageOnly,
+            currentPageIndex = currentPageIndex,
+            totalPages = totalPages,
+        )
     }
 
     val currentOptions = PdfExportOptions(
-        currentPageOnly = allowCurrentPageChoice && totalPages > 1 && currentPageOnly,
+        currentPageOnly = effectiveCurrentPageOnly,
         currentPageIndex = currentPageIndex,
         includePaperPattern = includePaper,
         includePendingPreviews = includePreviews,
+        viewportWidthPx = viewportWidthPx,
+        viewportHeightPx = viewportHeightPx,
+        viewportDensity = viewportDensity,
     )
 
     Dialog(
@@ -152,7 +167,7 @@ fun ExportPdfDialog(
 
                 HorizontalDivider(color = StudioBorder)
 
-                // Page Scope Selector (when multi-page note is open on canvas)
+                // Page Scope Selector (Current Page first when open on canvas)
                 if (allowCurrentPageChoice && totalPages > 1) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -165,18 +180,6 @@ fun ExportPdfDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FilterChip(
-                                selected = !currentPageOnly,
-                                onClick = { currentPageOnly = false },
-                                label = { Text("${stringResource(R.string.pdf_scope_all)} ($totalPages)") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CobaltContainer,
-                                    selectedLabelColor = CobaltOnContainer,
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("pdf_scope_all_chip"),
-                            )
-                            FilterChip(
                                 selected = currentPageOnly,
                                 onClick = { currentPageOnly = true },
                                 label = { Text("${stringResource(R.string.pdf_scope_current)} (${currentPageIndex + 1})") },
@@ -188,8 +191,26 @@ fun ExportPdfDialog(
                                     .weight(1f)
                                     .testTag("pdf_scope_current_chip"),
                             )
+                            FilterChip(
+                                selected = !currentPageOnly,
+                                onClick = { currentPageOnly = false },
+                                label = { Text("${stringResource(R.string.pdf_scope_all)} ($totalPages)") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CobaltContainer,
+                                    selectedLabelColor = CobaltOnContainer,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pdf_scope_all_chip"),
+                            )
                         }
                     }
+                } else if (allowCurrentPageChoice) {
+                    Text(
+                        text = "Exports Page ${currentPageIndex + 1} preserving handwritten ink, calligraphy, and rendered matrices in exact layout.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateInkMuted,
+                    )
                 }
 
                 // Paper pattern toggle

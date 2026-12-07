@@ -6,6 +6,7 @@ import com.example.model.MathRegion
 import com.example.model.SolveState
 import com.example.model.Stroke
 import java.security.MessageDigest
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -22,6 +23,10 @@ data class ClusterResult(
 /**
  * Algorithm C (Part 1): Smart Spatial Clustering (both LHS and RHS of '=') + Algorithm B
  * Deduplication Hashing plus stroke-erase and freeform lasso geometric hit testing.
+ *
+ * Uses connected horizontal-gap expansion from '=' leftward and rightward so multi-column
+ * notes on tablets stay cleanly separated, and hashes a bounded context window so long
+ * multi-day pages stay fast and consistent.
  */
 object StrokeClusterer {
 
@@ -53,37 +58,37 @@ object StrokeClusterer {
             max(s1.bounds.bottom, s2.bounds.bottom),
         )
         val eqCenterY = (s1.bounds.centerY() + s2.bounds.centerY()) / 2f
+        val safeLine = lineHeight.coerceIn(28f * density, 160f * density)
 
         val minCanvasX = inkStrokes.minOfOrNull { it.bounds.left }?.coerceAtMost(0f) ?: 0f
         val maxCanvasX = inkStrokes.maxOfOrNull { it.bounds.right }?.coerceAtLeast(eqBounds.right) ?: eqBounds.right
 
-        // 1. Seed Region: expand across the equation band horizontally (both LHS and RHS!)
-        // and +/- 1.5 * lineHeight vertically so tall expressions (fractions, exponents, integrals) fit.
-        val lhsSeedBox = RectF(
-            minCanvasX,
-            eqBounds.top - 1.5f * lineHeight,
-            eqBounds.right,
-            eqBounds.bottom + 1.5f * lineHeight,
-        )
-
         val includedIds = mutableSetOf(s1.id, s2.id)
         val clusterBox = RectF(eqBounds)
-        val lhsMargin = 0.45f * lineHeight
 
-        // 2a. Iterative Bounding-Box Expansion for LHS (capped at 3 iterations)
-        val lhsWorkingBox = RectF(lhsSeedBox)
-        repeat(3) {
+        // 1. Connected LHS Expansion leftward from '=' so multi-column notes don't merge unrelated columns,
+        //    while still picking up tall fractions, matrices, integrals, and wide expressions.
+        val lhsReachX = max(safeLine * 2.8f, 84f * density)
+        val lhsWorkingBox = RectF(
+            max(minCanvasX, eqBounds.left - lhsReachX),
+            eqBounds.top - 1.55f * safeLine,
+            eqBounds.right,
+            eqBounds.bottom + 1.55f * safeLine,
+        )
+        val lhsExpandMargin = 0.55f * safeLine
+
+        repeat(6) {
             var addedAny = false
-            val expandedBox = RectF(
-                lhsWorkingBox.left - lhsMargin,
-                lhsWorkingBox.top - lhsMargin,
-                lhsWorkingBox.right + lhsMargin,
-                lhsWorkingBox.bottom + lhsMargin,
+            val searchBox = RectF(
+                max(minCanvasX, lhsWorkingBox.left - lhsReachX),
+                lhsWorkingBox.top - lhsExpandMargin,
+                eqBounds.right + 0.35f * safeLine,
+                lhsWorkingBox.bottom + lhsExpandMargin,
             )
             for (stroke in inkStrokes) {
                 if (stroke.id in includedIds) continue
-                if (stroke.bounds.left > eqBounds.right + lhsMargin) continue
-                if (RectF.intersects(stroke.bounds, expandedBox)) {
+                if (stroke.bounds.left > eqBounds.right + 0.35f * safeLine) continue
+                if (RectF.intersects(stroke.bounds, searchBox)) {
                     includedIds.add(stroke.id)
                     lhsWorkingBox.union(stroke.bounds)
                     clusterBox.union(stroke.bounds)
@@ -93,10 +98,28 @@ object StrokeClusterer {
             if (!addedAny) return@repeat
         }
 
-        // 2b. Connected RHS Expansion: pick up right-hand side of equations like "2x + 3 = 7" or "x^2 - 5x + 6 = 0"
-        val rhsHorizontalReach = max(lineHeight * 1.4f, 52f * density)
-        val rhsBandTop = eqCenterY - 1.45f * lineHeight
-        val rhsBandBottom = eqCenterY + 1.45f * lineHeight
+        // Fallback wide sweep if the user left a large horizontal gap before '='
+        if (includedIds.size <= 2) {
+            val wideSeed = RectF(
+                minCanvasX,
+                eqBounds.top - 1.8f * safeLine,
+                eqBounds.right,
+                eqBounds.bottom + 1.8f * safeLine,
+            )
+            for (stroke in inkStrokes) {
+                if (stroke.id in includedIds) continue
+                if (stroke.bounds.left > eqBounds.right + 0.25f * safeLine) continue
+                if (RectF.intersects(stroke.bounds, wideSeed)) {
+                    includedIds.add(stroke.id)
+                    clusterBox.union(stroke.bounds)
+                }
+            }
+        }
+
+        // 2. Connected RHS Expansion: pick up right-hand side of equations like "2x + 3 = 7" or "x^2 - 5x + 6 = 0"
+        val rhsHorizontalReach = max(safeLine * 1.45f, 52f * density)
+        val rhsBandTop = eqCenterY - 1.45f * safeLine
+        val rhsBandBottom = eqCenterY + 1.45f * safeLine
         val rhsBox = RectF(eqBounds.right, rhsBandTop, eqBounds.right, rhsBandBottom)
         var hasRightHandSide = false
 
@@ -104,10 +127,10 @@ object StrokeClusterer {
             var addedRhs = false
             val reachRight = min(maxCanvasX + 1f, rhsBox.right + rhsHorizontalReach)
             val searchBox = RectF(
-                eqBounds.right - 0.15f * lineHeight,
-                min(rhsBandTop, rhsBox.top - 0.35f * lineHeight),
+                eqBounds.right - 0.15f * safeLine,
+                min(rhsBandTop, rhsBox.top - 0.35f * safeLine),
                 reachRight,
-                max(rhsBandBottom, rhsBox.bottom + 0.35f * lineHeight),
+                max(rhsBandBottom, rhsBox.bottom + 0.35f * safeLine),
             )
             for (stroke in inkStrokes) {
                 if (stroke.id in includedIds) continue
@@ -136,14 +159,21 @@ object StrokeClusterer {
         val anchorX = (if (hasRightHandSide) tightBox.right else eqBounds.right) + anchorOffsetPx
         val anchorPoint = PointF(anchorX, eqCenterY)
 
-        // Include global context strokes above and including this equation in the deduplication hash
-        val contextCutY = tightBox.bottom + 0.55f * lineHeight
+        // Hash equation + bounded local context above it (prevents O(N) slowdown on huge multi-day pages)
+        val contextTopLimit = tightBox.top - max(safeLine * 12f, 900f)
+        val contextCutY = tightBox.bottom + 0.55f * safeLine
         val contextStrokes = inkStrokes
-            .filter { it.bounds.top <= contextCutY }
+            .filter { st ->
+                st.id in includedIds ||
+                    (st.bounds.top <= contextCutY && st.bounds.bottom >= contextTopLimit)
+            }
             .sortedBy { it.id }
 
         val contextAccepted = acceptedRegions
-            .filter { it.state == SolveState.ACCEPTED && it.anchorPoint.y <= contextCutY }
+            .filter { reg ->
+                reg.state == SolveState.ACCEPTED &&
+                    reg.anchorPoint.y in contextTopLimit..contextCutY
+            }
             .sortedBy { it.id }
 
         val hashInput = buildString {
@@ -188,11 +218,11 @@ object StrokeClusterer {
         val s1 = allStrokes.firstOrNull { it.id == region.equalsStrokeIds.first } ?: return false
         val s2 = allStrokes.firstOrNull { it.id == region.equalsStrokeIds.second } ?: return false
         val eqCenterY = (s1.bounds.centerY() + s2.bounds.centerY()) / 2f
-        val lineH = region.lineHeight.coerceIn(32f, 120f)
+        val lineH = region.lineHeight.coerceIn(28f * density, 160f * density)
 
         // Must lie in the same vertical line band as the '=' sign (avoid triggering from next line)
-        val verticalDist = kotlin.math.abs(stroke.bounds.centerY() - eqCenterY)
-        if (verticalDist > lineH * 1.25f) return false
+        val verticalDist = abs(stroke.bounds.centerY() - eqCenterY)
+        if (verticalDist > lineH * 1.15f) return false
 
         // Compute current horizontal span of the equation
         var minX = min(s1.bounds.left, s2.bounds.left)
@@ -204,9 +234,38 @@ object StrokeClusterer {
             }
         }
 
-        val horizontalReach = max(lineH * 2.2f, 72f * density)
+        val horizontalReach = max(lineH * 1.9f, 64f * density)
         return stroke.bounds.right >= minX - horizontalReach &&
             stroke.bounds.left <= maxX + horizontalReach
+    }
+
+    /**
+     * Fast proximity check used on ACTION_DOWN to decide whether a new touch is continuing
+     * an active DEBOUNCING equation (so we delay its timer) vs. starting elsewhere (so we let it fire).
+     */
+    fun isPointNearEquationLine(
+        x: Float,
+        y: Float,
+        region: MathRegion,
+        allStrokes: List<Stroke>,
+        density: Float,
+    ): Boolean {
+        val s1 = allStrokes.firstOrNull { it.id == region.equalsStrokeIds.first } ?: return false
+        val s2 = allStrokes.firstOrNull { it.id == region.equalsStrokeIds.second } ?: return false
+        val eqCenterY = (s1.bounds.centerY() + s2.bounds.centerY()) / 2f
+        val lineH = region.lineHeight.coerceIn(28f * density, 160f * density)
+        if (abs(y - eqCenterY) > lineH * 1.35f) return false
+
+        var minX = min(s1.bounds.left, s2.bounds.left)
+        var maxX = max(s1.bounds.right, s2.bounds.right)
+        for (st in allStrokes) {
+            if (st.id in region.clusteredStrokeIds) {
+                minX = min(minX, st.bounds.left)
+                maxX = max(maxX, st.bounds.right)
+            }
+        }
+        val reach = max(lineH * 2.2f, 72f * density)
+        return x >= minX - reach && x <= maxX + reach
     }
 
     fun hitTestStroke(
@@ -315,7 +374,6 @@ object StrokeClusterer {
         )
         return strokes.filter { stroke ->
             if (!RectF.intersects(polyBounds, stroke.bounds)) return@filter false
-            // Select if center or at least 40% of points lie inside lasso polygon
             if (isPointInPolygon(stroke.bounds.centerX(), stroke.bounds.centerY(), polygon)) {
                 return@filter true
             }

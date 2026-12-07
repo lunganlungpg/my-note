@@ -32,13 +32,18 @@ private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 class MultiAiRestSolver {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(4, 2, TimeUnit.MINUTES))
+        .pingInterval(25, TimeUnit.SECONDS)
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(18, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(26, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
+
+    fun resetConnectionPool() {
+        runCatching { client.connectionPool.evictAll() }
+    }
 
     suspend fun solveWithProvider(
         bitmap: Bitmap,
@@ -46,26 +51,46 @@ class MultiAiRestSolver {
         highAccuracy: Boolean,
     ): MathSolveResult = withContext(Dispatchers.IO) {
         val startMs = SystemClock.elapsedRealtime()
-        val modelId = if (highAccuracy) paired.accuracyModelId else paired.fastModelId
-        val base64Jpeg = ContextBitmapRenderer.bitmapToBase64Jpeg(bitmap, quality = if (highAccuracy) 90 else 80)
+        val primaryModelId = if (highAccuracy) paired.accuracyModelId else paired.fastModelId
+        val fallbackModelId = if (highAccuracy) paired.fastModelId else paired.accuracyModelId
+        val base64Jpeg = ContextBitmapRenderer.bitmapToBase64Jpeg(bitmap, quality = if (highAccuracy) 92 else 84)
 
-        when (val textResult = executeVisionRequest(
+        var textResult = executeVisionRequestWithRecovery(
             provider = paired.provider,
             apiKey = paired.apiKey,
-            modelId = modelId,
+            modelId = primaryModelId,
             systemPrompt = MathSolverContract.SYSTEM_PROMPT,
             userPrompt = MathSolverContract.USER_PROMPT,
             base64Jpeg = base64Jpeg,
-        )) {
+        )
+
+        // Seamless bidirectional fallback between fast and accuracy models if primary hits
+        // rate limit (429), 404, 5xx, or transient timeout — prevents multi-day quota stalls
+        if (textResult is RawTextResult.Error && textResult.retryableWithAlternateModel && fallbackModelId != primaryModelId) {
+            Log.w(TAG, "${paired.provider.badgeShort} ($primaryModelId) failed: ${textResult.message}; trying fallback model $fallbackModelId")
+            val fallbackRes = executeVisionRequestWithRecovery(
+                provider = paired.provider,
+                apiKey = paired.apiKey,
+                modelId = fallbackModelId,
+                systemPrompt = MathSolverContract.SYSTEM_PROMPT,
+                userPrompt = MathSolverContract.USER_PROMPT,
+                base64Jpeg = base64Jpeg,
+            )
+            if (fallbackRes is RawTextResult.Success) {
+                textResult = fallbackRes
+            }
+        }
+
+        when (val finalResult = textResult) {
             is RawTextResult.Success -> {
                 val elapsed = SystemClock.elapsedRealtime() - startMs
                 MathSolverContract.parseSolutionJson(
-                    rawJson = textResult.text,
+                    rawJson = finalResult.text,
                     latencyMs = elapsed,
                     providerName = paired.provider.badgeShort,
                 )
             }
-            is RawTextResult.Error -> MathSolveResult.Error(textResult.message)
+            is RawTextResult.Error -> MathSolveResult.Error(finalResult.message)
         }
     }
 
@@ -76,7 +101,7 @@ class MultiAiRestSolver {
         val startMs = SystemClock.elapsedRealtime()
         val base64Jpeg = ContextBitmapRenderer.bitmapToBase64Jpeg(bitmap, quality = 82)
 
-        when (val textResult = executeVisionRequest(
+        when (val textResult = executeVisionRequestWithRecovery(
             provider = paired.provider,
             apiKey = paired.apiKey,
             modelId = paired.fastModelId,
@@ -112,8 +137,7 @@ class MultiAiRestSolver {
             return@withContext AutoPairResult.Error("Paste a complete API key first.")
         }
 
-        val prefixDetected = preferredProvider?.takeIf { it != AiProviderType.BUILTIN_GEMINI }
-            ?: AiProviderDetector.detectFromPrefix(apiKey)
+        val prefixDetected = preferredProvider ?: AiProviderDetector.detectFromPrefix(apiKey)
 
         // Build ordered probe list: prefix match first; if ambiguous, probe all providers cleanly
         val candidates = if (prefixDetected != null) {
@@ -138,40 +162,86 @@ class MultiAiRestSolver {
     }
 
     private fun pingProvider(provider: AiProviderType, apiKey: String): AutoPairResult {
-        val startMs = SystemClock.elapsedRealtime()
-        val request = buildTextPingRequest(provider, apiKey, provider.defaultFastModel)
-        return try {
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                val elapsed = SystemClock.elapsedRealtime() - startMs
-                if (response.isSuccessful) {
-                    AutoPairResult.Success(
-                        provider = provider,
-                        fastModelId = provider.defaultFastModel,
-                        accuracyModelId = provider.defaultAccuracyModel,
-                        latencyMs = elapsed,
-                    )
-                } else {
-                    AutoPairResult.Error(
-                        message = mapHttpError(provider, response.code, body),
-                        detectedProvider = provider,
-                    )
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: SocketTimeoutException) {
-            AutoPairResult.Error("${provider.badgeShort} timed out — check network", provider)
-        } catch (e: UnknownHostException) {
-            AutoPairResult.Error("Offline — no internet connection", provider)
-        } catch (e: Exception) {
-            AutoPairResult.Error(e.localizedMessage ?: "Failed to connect to ${provider.badgeShort}", provider)
+        val candidateModels = when (provider) {
+            AiProviderType.GOOGLE_GEMINI -> listOf(
+                "gemini-2.5-flash-lite",
+                "gemini-2.5-flash",
+                "gemini-3.5-flash-lite",
+            ).distinct()
+            else -> listOf(provider.defaultFastModel)
         }
+
+        var lastError: AutoPairResult.Error? = null
+        for (modelCandidate in candidateModels) {
+            val startMs = SystemClock.elapsedRealtime()
+            val request = buildTextPingRequest(provider, apiKey, modelCandidate)
+            try {
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    val elapsed = SystemClock.elapsedRealtime() - startMs
+                    if (response.isSuccessful) {
+                        val accModel = when {
+                            provider == AiProviderType.GOOGLE_GEMINI && modelCandidate == "gemini-2.5-flash-lite" -> "gemini-2.5-flash"
+                            provider == AiProviderType.GOOGLE_GEMINI -> modelCandidate
+                            else -> provider.defaultAccuracyModel
+                        }
+                        return AutoPairResult.Success(
+                            provider = provider,
+                            fastModelId = modelCandidate,
+                            accuracyModelId = accModel,
+                            latencyMs = elapsed,
+                        )
+                    } else {
+                        val err = AutoPairResult.Error(
+                            message = mapHttpError(provider, response.code, body),
+                            detectedProvider = provider,
+                        )
+                        lastError = err
+                        // Try next model candidate on 404 (model not found on this key)
+                        if (response.code != 404) return err
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SocketTimeoutException) {
+                return AutoPairResult.Error("${provider.badgeShort} timed out — check network", provider)
+            } catch (e: UnknownHostException) {
+                return AutoPairResult.Error("Offline — no internet connection", provider)
+            } catch (e: Exception) {
+                return AutoPairResult.Error(e.localizedMessage ?: "Failed to connect to ${provider.badgeShort}", provider)
+            }
+        }
+        return lastError ?: AutoPairResult.Error("Failed to verify ${provider.badgeShort} key", provider)
     }
 
     private sealed interface RawTextResult {
         data class Success(val text: String) : RawTextResult
-        data class Error(val message: String) : RawTextResult
+        data class Error(
+            val message: String,
+            val retryableSocketOrTransient: Boolean = false,
+            val retryableWithAlternateModel: Boolean = false,
+        ) : RawTextResult
+    }
+
+    /**
+     * Executes a vision request and automatically evicts stale HTTP/2 sockets + retries once
+     * if a half-open connection or transient 5xx error occurs (common after hours/days in Doze).
+     */
+    private fun executeVisionRequestWithRecovery(
+        provider: AiProviderType,
+        apiKey: String,
+        modelId: String,
+        systemPrompt: String,
+        userPrompt: String,
+        base64Jpeg: String,
+    ): RawTextResult {
+        val first = executeVisionRequest(provider, apiKey, modelId, systemPrompt, userPrompt, base64Jpeg)
+        if (first is RawTextResult.Error && first.retryableSocketOrTransient) {
+            Log.w(TAG, "${provider.badgeShort} transient failure (${first.message}); evicting stale sockets and retrying")
+            resetConnectionPool()
+            return executeVisionRequest(provider, apiKey, modelId, systemPrompt, userPrompt, base64Jpeg)
+        }
+        return first
     }
 
     private fun executeVisionRequest(
@@ -218,29 +288,44 @@ class MultiAiRestSolver {
                 userPrompt = userPrompt,
                 base64Jpeg = base64Jpeg,
             )
-            AiProviderType.BUILTIN_GEMINI -> return RawTextResult.Error("Use Built-in Gemini engine")
         }
 
         return try {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return RawTextResult.Error(mapHttpError(provider, response.code, body))
+                    val code = response.code
+                    return RawTextResult.Error(
+                        message = mapHttpError(provider, code, body),
+                        retryableSocketOrTransient = code in listOf(500, 502, 503, 504),
+                        retryableWithAlternateModel = code in listOf(404, 429, 500, 502, 503, 504),
+                    )
                 }
                 val text = extractProviderText(provider, body)
-                    ?: return RawTextResult.Error("Empty response from ${provider.badgeShort}")
+                    ?: return RawTextResult.Error(
+                        message = "Empty response from ${provider.badgeShort}",
+                        retryableSocketOrTransient = true,
+                        retryableWithAlternateModel = true,
+                    )
                 RawTextResult.Success(text)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: SocketTimeoutException) {
             Log.e(TAG, "${provider.badgeShort} vision request timed out", e)
-            RawTextResult.Error("${provider.badgeShort} timed out")
+            RawTextResult.Error(
+                message = "${provider.badgeShort} timed out",
+                retryableSocketOrTransient = true,
+                retryableWithAlternateModel = true,
+            )
         } catch (e: UnknownHostException) {
             RawTextResult.Error("No internet connection")
         } catch (e: IOException) {
             Log.e(TAG, "${provider.badgeShort} network error", e)
-            RawTextResult.Error("Network error — check your connection")
+            RawTextResult.Error(
+                message = "Network error — check your connection",
+                retryableSocketOrTransient = true,
+            )
         } catch (e: Exception) {
             Log.e(TAG, "${provider.badgeShort} unexpected error", e)
             RawTextResult.Error(e.localizedMessage ?: "AI request failed")
@@ -341,7 +426,7 @@ class MultiAiRestSolver {
                 JSONObject()
                     .put("temperature", 0.0)
                     .put("responseMimeType", "application/json")
-                    .put("maxOutputTokens", 1024),
+                    .put("maxOutputTokens", 2048),
             )
         }
         return Request.Builder()
@@ -373,7 +458,7 @@ class MultiAiRestSolver {
 
         val payload = JSONObject()
             .put("model", modelId)
-            .put("max_tokens", 512)
+            .put("max_tokens", 1024)
             .put("temperature", 0.0)
             .put("system", systemPrompt)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
@@ -415,7 +500,7 @@ class MultiAiRestSolver {
         val payload = JSONObject()
             .put("model", modelId)
             .put("temperature", 0.0)
-            .put("max_tokens", 512)
+            .put("max_tokens", 1024)
             .put("messages", messages)
 
         return Request.Builder()

@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,20 +27,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,7 +92,6 @@ import com.example.model.BuiltinCalligraphyFont
 import com.example.model.CustomHandwritingFont
 import com.example.model.NoteLibraryCardData
 import com.example.model.PaperStyle
-import kotlinx.coroutines.launch
 import com.example.ui.canvas.drawBezierStrokeCompose
 import com.example.ui.canvas.drawMathRegionInline
 import com.example.ui.theme.CobaltContainer
@@ -91,12 +100,14 @@ import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.SlateInk
 import com.example.ui.theme.SlateInkMuted
 import com.example.ui.theme.StudioBorder
+import com.example.ui.theme.StudioGridAccent
 import com.example.ui.theme.StudioGridLine
 import com.example.ui.theme.StudioPaper
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceVariant
 import com.example.ui.theme.TargetRed
 import com.example.ui.viewmodel.NotesLibraryViewModel
+import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
 
@@ -109,6 +120,7 @@ fun NotesLibraryScreen(
     onSelectNote: (String) -> Unit,
     onCreateNote: () -> Unit,
     onBackToCanvas: () -> Unit,
+    onOpenAiStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -116,6 +128,8 @@ fun NotesLibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var notePendingDelete by remember { mutableStateOf<NoteLibraryCardData?>(null) }
+    var notePendingRename by remember { mutableStateOf<NoteLibraryCardData?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
     var notePendingExport by remember { mutableStateOf<NoteLibraryCardData?>(null) }
     var pendingExportOptions by remember { mutableStateOf(PdfExportOptions()) }
     var isExportingPdf by remember { mutableStateOf(false) }
@@ -161,11 +175,23 @@ fun NotesLibraryScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = stringResource(R.string.title_notes_library),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = SlateInk,
-                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.title_notes_library),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = SlateInk,
+                        )
+                        val countLabel = when (uiState.totalNoteCount) {
+                            0 -> "Math & Calligraphy Studio"
+                            1 -> "1 notebook"
+                            else -> "${uiState.totalNoteCount} notebooks"
+                        }
+                        Text(
+                            text = countLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateInkMuted,
+                        )
+                    }
                 },
                 navigationIcon = {
                     IconButton(
@@ -179,6 +205,62 @@ fun NotesLibraryScreen(
                             contentDescription = stringResource(R.string.cd_back_to_library),
                             tint = SlateInk,
                         )
+                    }
+                },
+                actions = {
+                    Surface(
+                        onClick = onOpenAiStudio,
+                        shape = RoundedCornerShape(16.dp),
+                        color = CobaltContainer,
+                        border = BorderStroke(1.dp, CobaltPrimary.copy(alpha = 0.3f)),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .testTag("library_ai_studio_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = stringResource(R.string.cd_open_ai_studio),
+                                tint = CobaltPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "AI Studio",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CobaltOnContainer,
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = viewModel::toggleSortOrder,
+                        shape = RoundedCornerShape(16.dp),
+                        color = StudioSurface,
+                        border = BorderStroke(1.dp, StudioBorder),
+                        modifier = Modifier
+                            .padding(end = 12.dp)
+                            .testTag("library_sort_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Sort,
+                                contentDescription = null,
+                                tint = CobaltPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = uiState.sortOrder.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SlateInk,
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = StudioPaper),
@@ -240,9 +322,39 @@ fun NotesLibraryScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp)
+                    .padding(bottom = 10.dp)
                     .testTag("library_search_input"),
             )
+
+            // Paper Template Filter Chips (Goodnotes / Samsung Notes shelf feel)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = uiState.paperFilter == null,
+                    onClick = { viewModel.setPaperFilter(null) },
+                    label = { Text("All") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = CobaltContainer,
+                        selectedLabelColor = CobaltOnContainer,
+                    ),
+                )
+                PaperStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = uiState.paperFilter == style,
+                        onClick = { viewModel.setPaperFilter(if (uiState.paperFilter == style) null else style) },
+                        label = { Text(style.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CobaltContainer,
+                            selectedLabelColor = CobaltOnContainer,
+                        ),
+                    )
+                }
+            }
 
             if (uiState.notes.isEmpty()) {
                 Box(
@@ -267,12 +379,20 @@ fun NotesLibraryScreen(
                             )
                         }
                         Text(
-                            text = stringResource(R.string.empty_library_title),
+                            text = if (uiState.paperFilter != null || uiState.searchQuery.isNotBlank()) {
+                                "No matching notebooks"
+                            } else {
+                                stringResource(R.string.empty_library_title)
+                            },
                             style = MaterialTheme.typography.titleLarge,
                             color = SlateInk,
                         )
                         Text(
-                            text = stringResource(R.string.empty_library_subtitle),
+                            text = if (uiState.paperFilter != null || uiState.searchQuery.isNotBlank()) {
+                                "Try clearing your search or template filter."
+                            } else {
+                                stringResource(R.string.empty_library_subtitle)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = SlateInkMuted,
                         )
@@ -294,6 +414,10 @@ fun NotesLibraryScreen(
                             isActive = card.id == activeNoteId,
                             customFonts = customFonts,
                             onClick = { onSelectNote(card.id) },
+                            onRenameClick = {
+                                renameDraft = card.title
+                                notePendingRename = card
+                            },
                             onExportPdfClick = { notePendingExport = card },
                             onDeleteClick = { notePendingDelete = card },
                         )
@@ -301,6 +425,37 @@ fun NotesLibraryScreen(
                 }
             }
         }
+    }
+
+    notePendingRename?.let { renaming ->
+        AlertDialog(
+            onDismissRequest = { notePendingRename = null },
+            title = { Text(stringResource(R.string.title_rename_note)) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.renameNote(renaming.id, renameDraft)
+                        notePendingRename = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { notePendingRename = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 
     notePendingExport?.let { exporting ->
@@ -384,10 +539,12 @@ private fun NoteLibraryCard(
     isActive: Boolean,
     customFonts: List<CustomHandwritingFont>,
     onClick: () -> Unit,
+    onRenameClick: () -> Unit,
     onExportPdfClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
     val context = LocalContext.current
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -396,7 +553,7 @@ private fun NoteLibraryCard(
             width = if (isActive) 2.dp else 1.dp,
             color = if (isActive) CobaltPrimary else StudioBorder,
         ),
-        shadowElevation = if (isActive) 4.dp else 1.dp,
+        shadowElevation = if (isActive) 5.dp else 2.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
@@ -408,30 +565,45 @@ private fun NoteLibraryCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.15f)
+                    .aspectRatio(1.12f)
                     .background(StudioPaper),
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    // Miniature paper lines
-                    if (card.paperStyle == PaperStyle.GRID) {
-                        val step = 18.dp.toPx()
-                        var x = step
-                        while (x < size.width) {
-                            drawLine(StudioGridLine, Offset(x, 0f), Offset(x, size.height), 0.7f)
-                            x += step
+                    when (card.paperStyle) {
+                        PaperStyle.GRID -> {
+                            val step = 18.dp.toPx()
+                            var x = step
+                            while (x < size.width) {
+                                drawLine(StudioGridLine, Offset(x, 0f), Offset(x, size.height), 0.7f)
+                                x += step
+                            }
+                            var y = step
+                            while (y < size.height) {
+                                drawLine(StudioGridLine, Offset(0f, y), Offset(size.width, y), 0.7f)
+                                y += step
+                            }
                         }
-                        var y = step
-                        while (y < size.height) {
-                            drawLine(StudioGridLine, Offset(0f, y), Offset(size.width, y), 0.7f)
-                            y += step
+                        PaperStyle.DOTTED -> {
+                            val step = 16.dp.toPx()
+                            var y = step * 0.6f
+                            while (y < size.height) {
+                                var x = step * 0.6f
+                                while (x < size.width) {
+                                    drawCircle(StudioGridAccent, 1.3f, Offset(x, y))
+                                    x += step
+                                }
+                                y += step
+                            }
                         }
-                    } else if (card.paperStyle == PaperStyle.RULED) {
-                        val step = 20.dp.toPx()
-                        var y = step
-                        while (y < size.height) {
-                            drawLine(StudioGridLine, Offset(0f, y), Offset(size.width, y), 0.8f)
-                            y += step
+                        PaperStyle.RULED -> {
+                            val step = 20.dp.toPx()
+                            var y = step
+                            while (y < size.height) {
+                                drawLine(StudioGridLine, Offset(0f, y), Offset(size.width, y), 0.8f)
+                                y += step
+                            }
                         }
+                        PaperStyle.BLANK -> Unit
                     }
 
                     // Render actual handwritten strokes, calligraphy & math scaled to fit thumbnail
@@ -514,10 +686,10 @@ private fun NoteLibraryCard(
                     }
                 }
 
-                // Page Count Badge
+                // Page Count & Template Pill
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isActive) CobaltContainer else StudioSurfaceVariant,
+                    color = if (isActive) CobaltContainer else StudioSurfaceVariant.copy(alpha = 0.92f),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp),
@@ -531,7 +703,7 @@ private fun NoteLibraryCard(
                 }
             }
 
-            // Card Footer
+            // Clean Notebook Footer with 3-Dot Overflow Menu (Rename, Export PDF, Delete)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -548,34 +720,65 @@ private fun NoteLibraryCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = NoteRepository.formatShortDate(card.updatedAt),
+                        text = "${NoteRepository.formatShortDate(card.updatedAt)} · ${card.paperStyle.label}",
                         style = MaterialTheme.typography.labelSmall,
                         color = SlateInkMuted,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(modifier = Modifier.width(2.dp))
-                IconButton(
-                    onClick = onExportPdfClick,
-                    modifier = Modifier.size(38.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PictureAsPdf,
-                        contentDescription = stringResource(R.string.cd_export_pdf),
-                        tint = SlateInkMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier.size(38.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = stringResource(R.string.cd_delete_note),
-                        tint = SlateInkMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
+                Box {
+                    IconButton(
+                        onClick = { showOverflowMenu = true },
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = stringResource(R.string.cd_more_options),
+                            tint = SlateInkMuted,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_rename)) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onRenameClick()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.title_export_pdf)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onExportPdfClick()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_delete), color = TargetRed) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = TargetRed,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onDeleteClick()
+                            },
+                        )
+                    }
                 }
             }
         }
