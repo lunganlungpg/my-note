@@ -109,6 +109,9 @@ data class CanvasUiState(
     val previewCount: Int
         get() = currentPage?.mathRegions?.count { it.state == SolveState.PREVIEW } ?: 0
 
+    val hasInkStrokes: Boolean
+        get() = currentPage?.strokes?.any { !it.isHighlighter && !it.isSolvedInk } == true
+
     val hasLassoSelection: Boolean
         get() = selectedStrokeIds.isNotEmpty() || selectedRegionIds.isNotEmpty() || selectedCalligraphyIds.isNotEmpty()
 
@@ -849,14 +852,14 @@ class CanvasViewModel(
                     }
                     is MathSolveResult.Definition -> {
                         // A bare expression ending at '=' (no RHS) is never a variable definition like 'a = 5'.
-                        // If a fast model misclassified it, auto-retry once at high accuracy instead of silently vanishing.
+                        // If a fast model misclassified it, auto-retry once at high accuracy with full page context.
                         if (!currentRegion.hasRightHandSide && !isRetry) {
                             executeSolveForRegion(
                                 pageId = pageId,
                                 region = currentRegion,
                                 clusterBounds = clusterBounds,
                                 model = GeminiModelOption.HYDROGEN,
-                                fullPageContext = false,
+                                fullPageContext = true,
                                 isRetry = true,
                             )
                             return@launch
@@ -885,6 +888,25 @@ class CanvasViewModel(
                         }
                     }
                     is MathSolveResult.Error -> {
+                        val isFatalConfigOrNetwork = result.message.contains("Pair an AI", ignoreCase = true) ||
+                            result.message.contains("Invalid or unauthorized", ignoreCase = true) ||
+                            result.message.contains("No internet", ignoreCase = true) ||
+                            result.message.contains("rate limit", ignoreCase = true) ||
+                            result.message.contains("429") ||
+                            result.message.contains("401") ||
+                            result.message.contains("403")
+                        // Auto-heal vision/context failures once with full page context + high-accuracy model
+                        if (!isRetry && !fullPageContext && !isFatalConfigOrNetwork) {
+                            executeSolveForRegion(
+                                pageId = pageId,
+                                region = currentRegion,
+                                clusterBounds = clusterBounds,
+                                model = GeminiModelOption.HYDROGEN,
+                                fullPageContext = true,
+                                isRetry = true,
+                            )
+                            return@launch
+                        }
                         upsertRegionOnPage(
                             pageId = pageId,
                             region = currentRegion.copy(
@@ -972,6 +994,135 @@ class CanvasViewModel(
             fullPageContext = true,
             isRetry = true,
         )
+    }
+
+    /**
+     * Scans the entire current page for any missed/unsolved or errored '=' signs and solves them
+     * cleanly with full-page context (staggered slightly to avoid provider burst rate limits).
+     */
+    fun solveAllEqualsOnPage(density: Float, zoom: Float = 1f) {
+        lastDensity = density
+        lastZoom = zoom
+        val page = _uiState.value.currentPage ?: return
+        if (settings.value.activePairedProvider() == null) {
+            showToast("Pair an AI API key in Settings first to solve equations")
+            return
+        }
+
+        val existingStrokeIds = page.strokes.mapTo(HashSet(page.strokes.size)) { it.id }
+
+        // Keep already-solved (ACCEPTED / PREVIEW / active SOLVING) regions intact
+        val settledRegions = page.mathRegions.filter { reg ->
+            (reg.state == SolveState.ACCEPTED || reg.state == SolveState.PREVIEW || reg.state == SolveState.SOLVING) &&
+                reg.equalsStrokeIds.first in existingStrokeIds &&
+                reg.equalsStrokeIds.second in existingStrokeIds
+        }
+        val settledStrokeIds = settledRegions.flatMapTo(HashSet()) {
+            listOf(it.equalsStrokeIds.first, it.equalsStrokeIds.second)
+        }
+
+        // Collect previously failed / stuck regions to retry
+        val retryRegions = page.mathRegions.filter { reg ->
+            (reg.state == SolveState.ERROR || reg.state == SolveState.DEBOUNCING) &&
+                reg.equalsStrokeIds.first in existingStrokeIds &&
+                reg.equalsStrokeIds.second in existingStrokeIds
+        }
+        val retryStrokeIds = retryRegions.flatMapTo(HashSet()) {
+            listOf(it.equalsStrokeIds.first, it.equalsStrokeIds.second)
+        }
+
+        // Discover any missed '=' signs across the entire page
+        val excludedIds = HashSet<String>(settledStrokeIds.size + retryStrokeIds.size).apply {
+            addAll(settledStrokeIds)
+            addAll(retryStrokeIds)
+        }
+        // Also exclude IDLE variable definitions (like 'A = [2 3; 4 5]') that have RHS already
+        val idleDefs = page.mathRegions.filter { reg ->
+            reg.state == SolveState.IDLE &&
+                reg.hasRightHandSide &&
+                reg.equalsStrokeIds.first in existingStrokeIds &&
+                reg.equalsStrokeIds.second in existingStrokeIds
+        }
+        idleDefs.forEach {
+            excludedIds.add(it.equalsStrokeIds.first)
+            excludedIds.add(it.equalsStrokeIds.second)
+        }
+
+        val newlyFound = EqualsSignDetector.findAllEquals(
+            allStrokes = page.strokes,
+            density = density,
+            zoom = zoom,
+            usedEqualsStrokeIds = excludedIds,
+        )
+
+        // Build provisional regions for all targets so StrokeClusterer knows every sibling '=' barrier on the same row
+        val pendingTargets = mutableListOf<MathRegion>()
+        for (reg in retryRegions) {
+            pendingTargets.add(reg)
+        }
+        for (found in newlyFound) {
+            pendingTargets.add(
+                MathRegion(
+                    id = UUID.randomUUID().toString(),
+                    equalsStrokeIds = found.equalsStrokeIds,
+                    anchorPoint = found.anchorPoint,
+                    lineHeight = found.estimatedLineHeight,
+                    state = SolveState.DEBOUNCING,
+                ),
+            )
+        }
+
+        if (pendingTargets.isEmpty()) {
+            showToast("No unsolved '=' equations found on this page")
+            return
+        }
+
+        val allKnownRegions = settledRegions + idleDefs + pendingTargets
+        val jobsToLaunch = mutableListOf<Pair<MathRegion, RectF>>()
+
+        for (target in pendingTargets) {
+            val cluster = StrokeClusterer.clusterEquation(
+                equalsStrokeIds = target.equalsStrokeIds,
+                lineHeight = target.lineHeight,
+                allStrokes = page.strokes,
+                acceptedRegions = allKnownRegions,
+                density = density,
+            )
+            if (cluster.clusteredStrokeIds.size <= 2) continue
+            solvedHashCache.remove(cluster.strokeHash)
+            val readyRegion = target.copy(
+                anchorPoint = cluster.anchorPoint,
+                strokeHash = cluster.strokeHash,
+                clusteredStrokeIds = cluster.clusteredStrokeIds,
+                hasRightHandSide = cluster.hasRightHandSide,
+                state = SolveState.SOLVING,
+                errorMessage = null,
+            )
+            upsertRegionOnPage(page.id, readyRegion, persist = false)
+            jobsToLaunch.add(readyRegion to cluster.clusterBounds)
+        }
+
+        if (jobsToLaunch.isEmpty()) {
+            showToast("No unsolved '=' equations found on this page")
+            return
+        }
+
+        val count = jobsToLaunch.size
+        showToast(if (count == 1) "Solving 1 equation…" else "Solving $count equations…")
+
+        viewModelScope.launch {
+            jobsToLaunch.forEachIndexed { idx, (region, bounds) ->
+                if (idx > 0) delay(160L)
+                executeSolveForRegion(
+                    pageId = page.id,
+                    region = region,
+                    clusterBounds = bounds,
+                    model = settings.value.defaultModel,
+                    fullPageContext = true,
+                    isRetry = false,
+                )
+            }
+        }
     }
 
     // --- Eraser (Whole Stroke + Precision Partial + Math + Calligraphy) ---

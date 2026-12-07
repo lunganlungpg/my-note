@@ -63,34 +63,79 @@ object StrokeClusterer {
         val minCanvasX = inkStrokes.minOfOrNull { it.bounds.left }?.coerceAtMost(0f) ?: 0f
         val maxCanvasX = inkStrokes.maxOfOrNull { it.bounds.right }?.coerceAtLeast(eqBounds.right) ?: eqBounds.right
 
+        // Identify other '=' signs on the page so clustering never bleeds across sibling equations on the same row
+        val otherEqualsStrokeIds = HashSet<String>()
+        var leftBarrierX = minCanvasX
+        var rightBarrierX = maxCanvasX + 1f
+        for (reg in acceptedRegions) {
+            if (reg.equalsStrokeIds == equalsStrokeIds) continue
+            otherEqualsStrokeIds.add(reg.equalsStrokeIds.first)
+            otherEqualsStrokeIds.add(reg.equalsStrokeIds.second)
+            val o1 = inkStrokes.firstOrNull { it.id == reg.equalsStrokeIds.first }
+            val o2 = inkStrokes.firstOrNull { it.id == reg.equalsStrokeIds.second }
+            if (o1 != null && o2 != null) {
+                val otherCenterY = (o1.bounds.centerY() + o2.bounds.centerY()) * 0.5f
+                if (abs(otherCenterY - eqCenterY) <= safeLine * 1.45f) {
+                    val otherRight = max(o1.bounds.right, o2.bounds.right)
+                    val otherLeft = min(o1.bounds.left, o2.bounds.left)
+                    if (otherRight < eqBounds.left) {
+                        leftBarrierX = max(leftBarrierX, otherRight + safeLine * 0.25f)
+                    } else if (otherLeft > eqBounds.right) {
+                        rightBarrierX = min(rightBarrierX, otherLeft - safeLine * 0.25f)
+                    }
+                }
+            }
+        }
+
         val includedIds = mutableSetOf(s1.id, s2.id)
         val clusterBox = RectF(eqBounds)
 
-        // 1. Connected LHS Expansion leftward from '=' so multi-column notes don't merge unrelated columns,
-        //    while still picking up tall fractions, matrices, integrals, and wide expressions.
-        val lhsReachX = max(safeLine * 2.8f, 84f * density)
-        val lhsWorkingBox = RectF(
-            max(minCanvasX, eqBounds.left - lhsReachX),
-            eqBounds.top - 1.55f * safeLine,
-            eqBounds.right,
-            eqBounds.bottom + 1.55f * safeLine,
-        )
-        val lhsExpandMargin = 0.55f * safeLine
+        // 1. Connected LHS Expansion leftward from '=':
+        //    - Keeps a disciplined vertical band around eqCenterY so closely stacked lines (e.g. 2+3= / 3+4=)
+        //      never merge, while still attaching vertical elements (fraction numerators/denominators,
+        //      integral bounds, exponents) that horizontally overlap already-clustered strokes.
+        val lhsReachX = max(safeLine * 2.0f, 62f * density)
+        val primaryBandTop = eqCenterY - 1.28f * safeLine
+        val primaryBandBottom = eqCenterY + 1.28f * safeLine
+        var lhsMinX = eqBounds.left
+        var lhsTop = primaryBandTop
+        var lhsBottom = primaryBandBottom
 
         repeat(6) {
             var addedAny = false
-            val searchBox = RectF(
-                max(minCanvasX, lhsWorkingBox.left - lhsReachX),
-                lhsWorkingBox.top - lhsExpandMargin,
-                eqBounds.right + 0.35f * safeLine,
-                lhsWorkingBox.bottom + lhsExpandMargin,
+            val reachLeft = max(leftBarrierX, lhsMinX - lhsReachX)
+            val horizSearch = RectF(
+                reachLeft,
+                primaryBandTop,
+                eqBounds.right + 0.25f * safeLine,
+                primaryBandBottom,
             )
+            // Vertical extension box only directly above/below already-captured LHS strokes (fractions, integrals, matrices)
+            val vertAttachSearch = if (includedIds.size > 2) {
+                RectF(
+                    lhsMinX - 0.25f * safeLine,
+                    max(eqCenterY - 2.35f * safeLine, lhsTop - 0.55f * safeLine),
+                    eqBounds.left + 0.15f * safeLine,
+                    min(eqCenterY + 2.35f * safeLine, lhsBottom + 0.55f * safeLine),
+                )
+            } else {
+                null
+            }
+
             for (stroke in inkStrokes) {
-                if (stroke.id in includedIds) continue
-                if (stroke.bounds.left > eqBounds.right + 0.35f * safeLine) continue
-                if (RectF.intersects(stroke.bounds, searchBox)) {
+                if (stroke.id in includedIds || stroke.id in otherEqualsStrokeIds) continue
+                if (stroke.bounds.left > eqBounds.right + 0.25f * safeLine) continue
+                if (stroke.bounds.right < leftBarrierX) continue
+
+                val inHorizBand = RectF.intersects(stroke.bounds, horizSearch) &&
+                    abs(stroke.bounds.centerY() - eqCenterY) <= 1.35f * safeLine
+                val inVertAttach = vertAttachSearch != null && RectF.intersects(stroke.bounds, vertAttachSearch)
+
+                if (inHorizBand || inVertAttach) {
                     includedIds.add(stroke.id)
-                    lhsWorkingBox.union(stroke.bounds)
+                    lhsMinX = min(lhsMinX, stroke.bounds.left)
+                    lhsTop = min(lhsTop, stroke.bounds.top)
+                    lhsBottom = max(lhsBottom, stroke.bounds.bottom)
                     clusterBox.union(stroke.bounds)
                     addedAny = true
                 }
@@ -98,17 +143,17 @@ object StrokeClusterer {
             if (!addedAny) return@repeat
         }
 
-        // Fallback wide sweep if the user left a large horizontal gap before '='
+        // Fallback wide sweep if the user left an unusually large horizontal gap before '='
         if (includedIds.size <= 2) {
             val wideSeed = RectF(
-                minCanvasX,
-                eqBounds.top - 1.8f * safeLine,
+                leftBarrierX,
+                eqCenterY - 1.45f * safeLine,
                 eqBounds.right,
-                eqBounds.bottom + 1.8f * safeLine,
+                eqCenterY + 1.45f * safeLine,
             )
             for (stroke in inkStrokes) {
-                if (stroke.id in includedIds) continue
-                if (stroke.bounds.left > eqBounds.right + 0.25f * safeLine) continue
+                if (stroke.id in includedIds || stroke.id in otherEqualsStrokeIds) continue
+                if (stroke.bounds.left > eqBounds.right + 0.20f * safeLine) continue
                 if (RectF.intersects(stroke.bounds, wideSeed)) {
                     includedIds.add(stroke.id)
                     clusterBox.union(stroke.bounds)
@@ -116,25 +161,27 @@ object StrokeClusterer {
             }
         }
 
-        // 2. Connected RHS Expansion: pick up right-hand side of equations like "2x + 3 = 7" or "x^2 - 5x + 6 = 0"
-        val rhsHorizontalReach = max(safeLine * 1.45f, 52f * density)
-        val rhsBandTop = eqCenterY - 1.45f * safeLine
-        val rhsBandBottom = eqCenterY + 1.45f * safeLine
+        // 2. Connected RHS Expansion: pick up right-hand side of equations like "2x + 3 = 7" or "A = [2 3; 4 5]",
+        //    while stopping cleanly before another '=' sign or a wide column gap (e.g. ", A^-1 =").
+        val rhsHorizontalReach = max(safeLine * 1.15f, 40f * density)
+        val rhsBandTop = eqCenterY - 1.25f * safeLine
+        val rhsBandBottom = eqCenterY + 1.25f * safeLine
         val rhsBox = RectF(eqBounds.right, rhsBandTop, eqBounds.right, rhsBandBottom)
         var hasRightHandSide = false
 
         repeat(4) {
             var addedRhs = false
-            val reachRight = min(maxCanvasX + 1f, rhsBox.right + rhsHorizontalReach)
+            val reachRight = min(rightBarrierX, rhsBox.right + rhsHorizontalReach)
             val searchBox = RectF(
-                eqBounds.right - 0.15f * safeLine,
-                min(rhsBandTop, rhsBox.top - 0.35f * safeLine),
+                eqBounds.right - 0.12f * safeLine,
+                min(rhsBandTop, rhsBox.top - 0.30f * safeLine),
                 reachRight,
-                max(rhsBandBottom, rhsBox.bottom + 0.35f * safeLine),
+                max(rhsBandBottom, rhsBox.bottom + 0.30f * safeLine),
             )
             for (stroke in inkStrokes) {
-                if (stroke.id in includedIds) continue
+                if (stroke.id in includedIds || stroke.id in otherEqualsStrokeIds) continue
                 if (stroke.bounds.right <= eqBounds.right) continue
+                if (stroke.bounds.left >= rightBarrierX) continue
                 if (RectF.intersects(stroke.bounds, searchBox)) {
                     includedIds.add(stroke.id)
                     hasRightHandSide = true
@@ -159,7 +206,7 @@ object StrokeClusterer {
         val anchorX = (if (hasRightHandSide) tightBox.right else eqBounds.right) + anchorOffsetPx
         val anchorPoint = PointF(anchorX, eqCenterY)
 
-        // Hash equation + bounded local context above it (prevents O(N) slowdown on huge multi-day pages)
+        // Hash equation + bounded local context above/left of it
         val contextTopLimit = tightBox.top - max(safeLine * 12f, 900f)
         val contextCutY = tightBox.bottom + 0.55f * safeLine
         val contextStrokes = inkStrokes

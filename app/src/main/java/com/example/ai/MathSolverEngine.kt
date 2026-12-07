@@ -98,16 +98,17 @@ object AiProviderDetector {
 object MathSolverContract {
     const val SYSTEM_PROMPT: String =
         "You are an ultra-fast real-time handwritten math solver. Focus ONLY on the expression or equation with the bright RED '=' sign. " +
-            "Use any variable, function, matrix, or system equations written above it if referenced. " +
+            "Use ANY variable, function, or matrix definitions written above OR to the left of it (for example A = [[2,3],[4,5]] on the left of A'=, A^-1=, |A|=, A'A=, adj A=). " +
             "Handle all 3 cases:\n" +
-            "1. Expression ending with RED '=': evaluate/simplify (arithmetic, algebra, trig, calculus, matrices).\n" +
+            "1. Expression ending with RED '=': evaluate or simplify completely — arithmetic, algebra, derivatives (d/dx), definite/indefinite integrals (∫), logarithms, trig identities (e.g. sin θ / cos θ = tan θ, sin²θ + cos²θ = 1, tan²θ = sec²θ - 1), and matrix operations (transpose A' or Aᵀ, inverse A⁻¹, determinant |A|, adjugate adj A, products A'A). Always give the best evaluated/simplified form.\n" +
             "2. Equation with terms on BOTH sides of RED '=' (linear, quadratic, polynomial, trig, log, systems): solve for unknown variable(s) and give concise roots (e.g. 'x = 2', 'x = 2, 3', 'x = (-1 ± √5)/2').\n" +
-            "3. Pure assignment/definition only (e.g. 'a = 5', 'A = [[1,2],[3,4]]'): set is_definition=true, solved=false.\n" +
-            "Return ONLY valid JSON: {\"solved\":true,\"is_definition\":false,\"answer_text\":\"42\",\"is_matrix\":false,\"matrix_rows\":[],\"error\":null}. " +
-            "No steps, no markdown fences. Use clean fractions (21/2) and unicode (±, √, π)."
+            "3. Pure assignment/definition ONLY when values are already written on the right of RED '=' (e.g. 'a = 5' or 'A = [[2,3],[4,5]]'): set is_definition=true, solved=false. NEVER mark an expression with nothing after the RED '=' as a definition.\n" +
+            "For matrix answers set is_matrix=true and fill matrix_rows (e.g. [[\"2\",\"4\"],[\"3\",\"5\"]]). " +
+            "Return ONLY raw JSON: {\"solved\":true,\"is_definition\":false,\"answer_text\":\"42\",\"is_matrix\":false,\"matrix_rows\":[],\"error\":null}. " +
+            "No explanation, no steps, no markdown fences. Use clean fractions (-5/2) and unicode (±, √, π, θ, ²)."
 
     const val USER_PROMPT: String =
-        "Solve the expression or equation with the bright RED '=' sign. Return only JSON."
+        "Solve or simplify the handwritten math ending at or containing the bright RED '=' sign using any definitions above or to its left. Return ONLY valid JSON."
 
     const val OCR_SYSTEM_PROMPT: String =
         "You are a fast, accurate handwriting transcription engine for a calligraphy note app. " +
@@ -120,9 +121,41 @@ object MathSolverContract {
 
     fun extractJsonObject(raw: String): String {
         val trimmed = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        // Scan from the last '}' backwards to find the tightest valid JSON object (guards against leaked thought braces)
+        val lastEnd = trimmed.lastIndexOf('}')
+        if (lastEnd > 0) {
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (i in lastEnd downTo 0) {
+                val ch = trimmed[i]
+                if (escaped) {
+                    escaped = false
+                    continue
+                }
+                if (ch == '\\' && inString) {
+                    escaped = true
+                    continue
+                }
+                if (ch == '"') {
+                    inString = !inString
+                } else if (!inString) {
+                    if (ch == '}') depth++
+                    else if (ch == '{') {
+                        depth--
+                        if (depth == 0) {
+                            return trimmed.substring(i, lastEnd + 1)
+                        }
+                    }
+                }
+            }
+        }
         val start = trimmed.indexOf('{')
-        val end = trimmed.lastIndexOf('}')
-        return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+        return if (start >= 0 && lastEnd > start) trimmed.substring(start, lastEnd + 1) else trimmed
     }
 
     fun parseSolutionJson(
@@ -140,13 +173,7 @@ object MathSolverContract {
             if (isDefinition) {
                 return MathSolveResult.Definition
             }
-            val solved = json.optBoolean("solved", false)
-            val error = json.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
-            if (!solved) {
-                return MathSolveResult.Error(error ?: "Could not read expression")
-            }
 
-            val isMatrix = json.optBoolean("is_matrix", false)
             val matrixRows = mutableListOf<List<String>>()
             val rowsArray = json.optJSONArray("matrix_rows")
             if (rowsArray != null) {
@@ -154,7 +181,7 @@ object MathSolverContract {
                     val rowArr = rowsArray.optJSONArray(r) ?: continue
                     val rowList = mutableListOf<String>()
                     for (c in 0 until rowArr.length()) {
-                        rowList.add(rowArr.optString(c, ""))
+                        rowList.add(rowArr.optString(c, "").trim())
                     }
                     if (rowList.isNotEmpty()) {
                         matrixRows.add(rowList)
@@ -162,7 +189,21 @@ object MathSolverContract {
                 }
             }
 
-            val answerText = json.optString("answer_text", "").trim()
+            val answerText = listOf("answer_text", "answer", "result")
+                .firstNotNullOfOrNull { key ->
+                    json.optString(key, "").trim().takeIf { it.isNotBlank() && it != "null" }
+                }
+                .orEmpty()
+
+            val isMatrix = json.optBoolean("is_matrix", matrixRows.isNotEmpty())
+            val hasValidAnswer = (isMatrix && matrixRows.isNotEmpty()) || answerText.isNotBlank()
+            val solved = json.optBoolean("solved", hasValidAnswer)
+            val error = json.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
+
+            if (!solved && !hasValidAnswer) {
+                return MathSolveResult.Error(error ?: "Could not read expression")
+            }
+
             if (isMatrix && matrixRows.isNotEmpty()) {
                 MathSolveResult.Success(
                     answerText = "",
@@ -183,7 +224,24 @@ object MathSolverContract {
                 MathSolveResult.Error(error ?: "No answer produced for expression")
             }
         } catch (e: Exception) {
-            MathSolveResult.Error("Could not parse math result")
+            // Graceful fallback if an alternate model returned a short plain-text answer
+            val fallback = rawJson.trim()
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+                .removeSurrounding("\"")
+                .trim()
+            if (fallback.isNotBlank() && fallback.length <= 48 && !fallback.contains('{') && !fallback.contains('\n')) {
+                MathSolveResult.Success(
+                    answerText = fallback,
+                    isMatrix = false,
+                    matrixRows = emptyList(),
+                    latencyMs = latencyMs,
+                    providerName = providerName,
+                )
+            } else {
+                MathSolveResult.Error("Could not parse math result")
+            }
         }
     }
 

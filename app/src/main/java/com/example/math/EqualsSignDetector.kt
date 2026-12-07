@@ -5,9 +5,12 @@ import android.graphics.RectF
 import com.example.model.Point
 import com.example.model.Stroke
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 data class EqualsDetectionResult(
     val equalsStrokeIds: Pair<String, String>,
@@ -19,14 +22,26 @@ data class EqualsDetectionResult(
 /**
  * Algorithm A: Resilient Geometric '=' Sign Detector.
  *
- * Runs immediately on ACTION_UP using the latest ink stroke paired against the last few recent
- * non-highlighter strokes. Tolerates natural slant, varying bar lengths, fast flicks, and any
- * canvas zoom level (0.5x to 3.0x), while rejecting crosses (+ / x), loops, and strokes with
- * unrelated ink cutting directly between the two bars.
+ * Uses true stroke orientation angle, chord linearity, inter-bar parallelism, and perpendicular
+ * spacing rather than brittle axis-aligned bounding-box ratios. Reliably detects compact (~5dp)
+ * and naturally slanted (up to ~38 deg) '=' signs across fast handwriting, calculus, trig, and
+ * matrix notations while rejecting crosses (+ / x), loops, arcs, and interfered strokes.
  */
 object EqualsSignDetector {
 
-    private const val RECENT_CANDIDATE_WINDOW = 6
+    private const val RECENT_CANDIDATE_WINDOW = 10
+    private const val MAX_BAR_SLANT_DEG = 38.0
+    private const val MAX_ANGLE_DIFF_DEG = 26.0
+
+    private data class BarMetrics(
+        val length: Float,
+        val angleRad: Double,
+        val angleDeg: Double,
+        val cx: Float,
+        val cy: Float,
+        val width: Float,
+        val height: Float,
+    )
 
     fun detect(
         allStrokes: List<Stroke>,
@@ -40,8 +55,6 @@ object EqualsSignDetector {
         val latest = inkStrokes.last()
         if (latest.id in usedEqualsStrokeIds) return null
 
-        // Check most recent preceding strokes first (index size-2 down to size-1-window)
-        // so an accidental tiny dot or finishing a nearby letter doesn't break '=' detection.
         val startIdx = (inkStrokes.size - 2).coerceAtLeast(0)
         val minIdx = (inkStrokes.size - 1 - RECENT_CANDIDATE_WINDOW).coerceAtLeast(0)
 
@@ -60,6 +73,75 @@ object EqualsSignDetector {
         return null
     }
 
+    /**
+     * Scans the entire page and returns all valid unsolved '=' pairs in reading order
+     * (top-to-bottom, left-to-right). Used by the 1-tap "Solve All =" action.
+     */
+    fun findAllEquals(
+        allStrokes: List<Stroke>,
+        density: Float,
+        zoom: Float = 1f,
+        usedEqualsStrokeIds: Set<String> = emptySet(),
+    ): List<EqualsDetectionResult> {
+        val inkStrokes = allStrokes.filter { !it.isHighlighter && !it.isSolvedInk }
+        if (inkStrokes.size < 2) return emptyList()
+
+        val safeZoom = zoom.coerceIn(0.45f, 3.0f)
+        val unitScale = density / safeZoom
+
+        // Pre-filter to strokes that look like straight horizontal/slanted bars for O(K^2) speed
+        val barIndices = mutableListOf<Int>()
+        for (idx in inkStrokes.indices) {
+            val st = inkStrokes[idx]
+            if (st.id in usedEqualsStrokeIds) continue
+            if (measureBar(st, unitScale, density) != null) {
+                barIndices.add(idx)
+            }
+        }
+        if (barIndices.size < 2) return emptyList()
+
+        data class ScoredCandidate(
+            val i: Int,
+            val j: Int,
+            val score: Float,
+            val result: EqualsDetectionResult,
+        )
+
+        val candidates = mutableListOf<ScoredCandidate>()
+        for (a in barIndices.indices) {
+            val idx1 = barIndices[a]
+            val s1 = inkStrokes[idx1]
+            for (b in a + 1 until barIndices.size) {
+                val idx2 = barIndices[b]
+                val s2 = inkStrokes[idx2]
+                val res = detectPair(s1, s2, inkStrokes, density, zoom) ?: continue
+                // Prefer temporally adjacent bars (drawn right after each other) & tight geometry
+                val indexGap = abs(idx2 - idx1).toFloat()
+                val score = indexGap * 12f + abs(s1.bounds.centerX() - s2.bounds.centerX()) * 0.2f
+                candidates.add(ScoredCandidate(idx1, idx2, score, res))
+            }
+        }
+
+        val claimed = HashSet<String>(usedEqualsStrokeIds)
+        val chosen = mutableListOf<EqualsDetectionResult>()
+        for (cand in candidates.sortedBy { it.score }) {
+            val id1 = cand.result.equalsStrokeIds.first
+            val id2 = cand.result.equalsStrokeIds.second
+            if (id1 in claimed || id2 in claimed) continue
+            claimed.add(id1)
+            claimed.add(id2)
+            chosen.add(cand.result)
+        }
+
+        // Return in natural reading order (row bands top-to-bottom, then left-to-right)
+        return chosen.sortedWith(
+            compareBy<EqualsDetectionResult>(
+                { (it.anchorPoint.y / max(it.estimatedLineHeight, 40f)).toInt() },
+                { it.anchorPoint.x },
+            ),
+        )
+    }
+
     fun detectPair(
         s1: Stroke,
         s2: Stroke,
@@ -68,64 +150,68 @@ object EqualsSignDetector {
         zoom: Float = 1f,
     ): EqualsDetectionResult? {
         val safeZoom = zoom.coerceIn(0.45f, 3.0f)
-        // Apparent screen scale converted into canvas coordinate units
         val unitScale = density / safeZoom
-        val minWidthPx = (8.5f * unitScale).coerceIn(6f * density, 16f * density)
         val anchorOffsetPx = (12f * unitScale).coerceIn(8f * density, 22f * density)
 
-        val w1 = s1.bounds.width()
-        val h1 = max(s1.bounds.height(), 1f)
-        val w2 = s2.bounds.width()
-        val h2 = max(s2.bounds.height(), 1f)
+        // 1. Angle- & linearity-aware bar check (tolerates compact & slanted bars up to ~38 deg)
+        val b1 = measureBar(s1, unitScale, density) ?: return null
+        val b2 = measureBar(s2, unitScale, density) ?: return null
 
-        // 1. Horizontal Bar Check (supports slight natural handwriting slant & slight end hooks,
-        //    while rejecting vertical strokes, circles, loops, and stray dots)
-        if (w1 < minWidthPx || w2 < minWidthPx) return null
-        if (!isHorizontalBar(s1, w1, h1, unitScale)) return null
-        if (!isHorizontalBar(s2, w2, h2, unitScale)) return null
+        // 2. Parallelism check: the two bars of '=' must share a similar slope
+        if (abs(b1.angleDeg - b2.angleDeg) > MAX_ANGLE_DIFF_DEG) return null
 
-        // 2. Length Similarity & Horizontal Overlap
-        val maxW = max(w1, w2)
-        val minW = min(w1, w2)
-        if (minW / maxW < 0.36f) return null
+        // 3. Length similarity (measured along true bar length, not axis-aligned width)
+        val maxLen = max(b1.length, b2.length)
+        val minLen = min(b1.length, b2.length)
+        if (minLen / maxLen < 0.30f) return null
 
-        val overlapLeft = max(s1.bounds.left, s2.bounds.left)
-        val overlapRight = min(s1.bounds.right, s2.bounds.right)
-        val overlapX = overlapRight - overlapLeft
-        val centerDiffX = abs(s1.bounds.centerX() - s2.bounds.centerX())
-        if (overlapX < 0.28f * minW || centerDiffX > 0.68f * maxW) return null
+        // 4. Perpendicular separation & parallel alignment along the bars' shared axis
+        val avgRad = (b1.angleRad + b2.angleRad) * 0.5
+        val tx = cos(avgRad).toFloat()
+        val ty = sin(avgRad).toFloat()
+        val nx = -ty
+        val ny = tx
 
-        // 3. Parallel Vertical Stacking (using center-Y separation so slightly slanted parallel
-        //    bars aren't rejected by overlapping axis-aligned bounding boxes)
-        val (top, bottom) = if (s1.bounds.centerY() <= s2.bounds.centerY()) s1 to s2 else s2 to s1
-        val centerGapY = bottom.bounds.centerY() - top.bounds.centerY()
-        val minCenterGap = max(3.5f * unitScale, min(h1, h2) * 0.45f)
-        val maxCenterGap = max(1.85f * maxW, 34f * unitScale)
-        if (centerGapY < minCenterGap || centerGapY > maxCenterGap) return null
+        val dcx = b2.cx - b1.cx
+        val dcy = b2.cy - b1.cy
+        val perpGap = abs(dcx * nx + dcy * ny)
+        val parShift = abs(dcx * tx + dcy * ty)
+
+        val minPerpGap = 2.4f * unitScale
+        val maxPerpGap = max(1.90f * maxLen, 36f * unitScale)
+        if (perpGap < minPerpGap || perpGap > maxPerpGap) return null
+
+        // Allow slightly staggered slanted bars while ensuring clear horizontal pairing
+        val maxParShift = max(0.76f * maxLen, 10f * unitScale)
+        if (parShift > maxParShift) return null
+
+        val minW = min(b1.width, b2.width).coerceAtLeast(1f)
+        val overlapX = min(s1.bounds.right, s2.bounds.right) - max(s1.bounds.left, s2.bounds.left)
+        if (overlapX < 0.12f * minW && parShift > 0.52f * maxLen) return null
 
         // Reject strokes that cross each other (like 'x' or '+')
-        if (strokesIntersect(top.points, bottom.points)) return null
+        if (strokesIntersect(s1.points, s2.points)) return null
 
-        // 4. Actual Ink Interference Check (test whether another stroke's ink points or segments
-        //    pass directly through the narrow corridor between the two bars — NOT coarse bounds,
-        //    so tall nearby brackets or radicals don't cause false rejections)
-        val gapLeft = min(top.bounds.left, bottom.bounds.left) + maxW * 0.14f
-        val gapRight = max(top.bounds.right, bottom.bounds.right) - maxW * 0.14f
-        val gapTop = top.bounds.centerY() + centerGapY * 0.22f
-        val gapBottom = bottom.bounds.centerY() - centerGapY * 0.22f
-
-        if (gapRight > gapLeft && gapBottom > gapTop) {
-            val gapRect = RectF(gapLeft, gapTop, gapRight, gapBottom)
-            val hasInterference = allInkStrokes.any { other ->
-                other.id != s1.id &&
-                    other.id != s2.id &&
-                    RectF.intersects(other.bounds, gapRect) &&
-                    strokePassesThroughRect(other, gapRect)
-            }
-            if (hasInterference) return null
+        // 5. Actual Ink Interference Check in the narrow corridor directly between the two bar centers
+        val midX = (b1.cx + b2.cx) * 0.5f
+        val midY = (b1.cy + b2.cy) * 0.5f
+        val corridorHalfW = max(minLen * 0.24f, 2.5f * unitScale)
+        val corridorHalfH = max(perpGap * 0.22f, 1.5f * unitScale)
+        val gapRect = RectF(
+            midX - corridorHalfW,
+            midY - corridorHalfH,
+            midX + corridorHalfW,
+            midY + corridorHalfH,
+        )
+        val hasInterference = allInkStrokes.any { other ->
+            other.id != s1.id &&
+                other.id != s2.id &&
+                RectF.intersects(other.bounds, gapRect) &&
+                strokePassesThroughRect(other, gapRect)
         }
+        if (hasInterference) return null
 
-        // 5. Trigger anchor point & zoom-aware lineHeight estimation from left-side equation strokes
+        // 6. Trigger anchor point & zoom-aware lineHeight estimation from left-side equation strokes
         val eqBounds = RectF(
             min(s1.bounds.left, s2.bounds.left),
             min(s1.bounds.top, s2.bounds.top),
@@ -133,11 +219,11 @@ object EqualsSignDetector {
             max(s1.bounds.bottom, s2.bounds.bottom),
         )
         val anchorX = eqBounds.right + anchorOffsetPx
-        val anchorY = (s1.bounds.centerY() + s2.bounds.centerY()) / 2f
+        val anchorY = midY
 
-        val baseLineHeight = max(eqBounds.height() * 2.2f, 36f * unitScale)
-        val nearbySearchRadiusY = baseLineHeight * 1.5f
-        val nearbySearchMaxDistX = max(baseLineHeight * 6f, 220f * unitScale)
+        val baseLineHeight = max(max(eqBounds.height(), perpGap) * 2.3f, 34f * unitScale)
+        val nearbySearchRadiusY = baseLineHeight * 1.45f
+        val nearbySearchMaxDistX = max(baseLineHeight * 5.5f, 200f * unitScale)
         val nearbyHeights = allInkStrokes
             .filter { stroke ->
                 stroke.id != s1.id &&
@@ -149,8 +235,8 @@ object EqualsSignDetector {
             .map { it.bounds.height() }
             .filter { it >= 10f * unitScale }
 
-        val minLineH = (28f * unitScale).coerceAtLeast(24f)
-        val maxLineH = (135f * unitScale).coerceAtLeast(110f)
+        val minLineH = (26f * unitScale).coerceAtLeast(24f)
+        val maxLineH = (128f * unitScale).coerceAtLeast(108f)
         val estimatedLineHeight = if (nearbyHeights.isNotEmpty()) {
             val medianish = nearbyHeights.sorted()[nearbyHeights.size / 2]
             (medianish * 1.15f).coerceIn(minLineH, maxLineH)
@@ -193,34 +279,70 @@ object EqualsSignDetector {
         return best
     }
 
-    private fun isHorizontalBar(
+    private fun measureBar(
         stroke: Stroke,
-        w: Float,
-        h: Float,
         unitScale: Float,
-    ): Boolean {
+        density: Float,
+    ): BarMetrics? {
         val pts = stroke.points
-        if (pts.size < 2) return false
+        if (pts.size < 2) return null
 
-        val dx = abs(pts.last().x - pts.first().x)
-        val dy = abs(pts.last().y - pts.first().y)
-        val straightDist = hypot(dx, dy)
-        if (straightDist < w * 0.62f) {
-            // Stroke doubled back on itself (e.g. loop '0', 'c', '2', '3') — not a bar
-            return false
+        val minLenPx = (5.0f * unitScale).coerceIn(4f * density, 12f * density)
+        val w = stroke.bounds.width()
+        val h = stroke.bounds.height()
+        val maxDim = max(w, h)
+        if (maxDim < minLenPx) return null
+
+        // Normalize chord direction left -> right so angleDeg is in [-90, 90]
+        val first = pts.first()
+        val last = pts.last()
+        val (sx, sy, ex, ey) = if (last.x >= first.x) {
+            floatArrayOf(first.x, first.y, last.x, last.y)
+        } else {
+            floatArrayOf(last.x, last.y, first.x, first.y)
         }
+        val dx = ex - sx
+        val dy = ey - sy
+        val straightDist = hypot(dx, dy)
+        if (straightDist < minLenPx) return null
 
-        // Verify stroke path isn't excessively curvy/looped compared to end-to-end length
+        // Reject loops/circles/digits ('0', '2', '3', 'c') where endpoints double back
+        if (straightDist < maxDim * 0.62f) return null
+
+        // Verify path isn't excessively wiggly/looped compared to straight chord length
         var pathLen = 0f
         for (i in 1 until pts.size) {
             pathLen += hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
         }
-        if (pathLen > straightDist * 1.65f + 6f * unitScale) return false
+        if (pathLen > straightDist * 1.72f + 6f * unitScale) return null
 
-        // Allow up to ~32° natural slant when clearly linear, or classic wide aspect ratio
-        val aspectOk = w >= 1.40f * h
-        val slantLinearOk = w >= 1.18f * h && dx >= 1.35f * max(dy, 1f)
-        return aspectOk || slantLinearOk
+        // True orientation angle (allows up to ~38 deg natural handwriting slant)
+        val angleRad = atan2(dy.toDouble(), dx.toDouble())
+        val angleDeg = Math.toDegrees(angleRad)
+        if (abs(angleDeg) > MAX_BAR_SLANT_DEG) return null
+
+        // Check max perpendicular deviation from chord to reject sharp arcs / '<' / '>' / '(' / ')'
+        val invLen = 1f / straightDist
+        val maxAllowedDev = max(straightDist * 0.28f, 4.5f * unitScale)
+        val step = max(1, pts.size / 12)
+        var idx = 0
+        while (idx < pts.size) {
+            val px = pts[idx].x - sx
+            val py = pts[idx].y - sy
+            val perpDist = abs(px * dy - py * dx) * invLen
+            if (perpDist > maxAllowedDev) return null
+            idx += step
+        }
+
+        return BarMetrics(
+            length = straightDist,
+            angleRad = angleRad,
+            angleDeg = angleDeg,
+            cx = (sx + ex) * 0.5f,
+            cy = (sy + ey) * 0.5f,
+            width = w,
+            height = max(h, 1f),
+        )
     }
 
     private fun strokePassesThroughRect(stroke: Stroke, rect: RectF): Boolean {
@@ -239,7 +361,6 @@ object EqualsSignDetector {
 
     private fun strokesIntersect(a: List<Point>, b: List<Point>): Boolean {
         if (a.size < 2 || b.size < 2) return false
-        // Sample at most ~16 segments per bar for O(1) speed
         val stepA = max(1, a.size / 16)
         val stepB = max(1, b.size / 16)
         var i = 0

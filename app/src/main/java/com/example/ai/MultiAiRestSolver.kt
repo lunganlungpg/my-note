@@ -81,7 +81,7 @@ class MultiAiRestSolver {
             }
         }
 
-        when (val finalResult = textResult) {
+        var parsedResult = when (val finalResult = textResult) {
             is RawTextResult.Success -> {
                 val elapsed = SystemClock.elapsedRealtime() - startMs
                 MathSolverContract.parseSolutionJson(
@@ -92,6 +92,36 @@ class MultiAiRestSolver {
             }
             is RawTextResult.Error -> MathSolveResult.Error(finalResult.message)
         }
+
+        // If fast model returned unparseable text or failed to read the expression, seamlessly retry accuracy model once
+        if (parsedResult is MathSolveResult.Error &&
+            textResult is RawTextResult.Success &&
+            !highAccuracy &&
+            fallbackModelId != primaryModelId
+        ) {
+            Log.w(TAG, "${paired.provider.badgeShort} ($primaryModelId) parse/read error; retrying with $fallbackModelId")
+            val retryText = executeVisionRequestWithRecovery(
+                provider = paired.provider,
+                apiKey = paired.apiKey,
+                modelId = fallbackModelId,
+                systemPrompt = MathSolverContract.SYSTEM_PROMPT,
+                userPrompt = MathSolverContract.USER_PROMPT,
+                base64Jpeg = base64Jpeg,
+            )
+            if (retryText is RawTextResult.Success) {
+                val retryElapsed = SystemClock.elapsedRealtime() - startMs
+                val retryParsed = MathSolverContract.parseSolutionJson(
+                    rawJson = retryText.text,
+                    latencyMs = retryElapsed,
+                    providerName = paired.provider.badgeShort,
+                )
+                if (retryParsed !is MathSolveResult.Error) {
+                    parsedResult = retryParsed
+                }
+            }
+        }
+
+        parsedResult
     }
 
     suspend fun transcribeWithProvider(
@@ -166,7 +196,7 @@ class MultiAiRestSolver {
             AiProviderType.GOOGLE_GEMINI -> listOf(
                 "gemini-2.5-flash-lite",
                 "gemini-2.5-flash",
-                "gemini-3.5-flash-lite",
+                "gemini-2.0-flash",
             ).distinct()
             else -> listOf(provider.defaultFastModel)
         }
@@ -426,7 +456,7 @@ class MultiAiRestSolver {
                 JSONObject()
                     .put("temperature", 0.0)
                     .put("responseMimeType", "application/json")
-                    .put("maxOutputTokens", 2048),
+                    .put("maxOutputTokens", 4096),
             )
         }
         return Request.Builder()
@@ -521,11 +551,19 @@ class MultiAiRestSolver {
                     val parts = candidates.getJSONObject(0)
                         .optJSONObject("content")
                         ?.optJSONArray("parts") ?: return null
-                    val sb = StringBuilder()
+                    val answerSb = StringBuilder()
+                    val fallbackSb = StringBuilder()
                     for (i in 0 until parts.length()) {
-                        sb.append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+                        val part = parts.optJSONObject(i) ?: continue
+                        val txt = part.optString("text", "")
+                        if (txt.isEmpty()) continue
+                        fallbackSb.append(txt)
+                        // Skip Gemini 2.5+ internal thinking parts so thoughts never corrupt JSON parsing
+                        if (!part.optBoolean("thought", false)) {
+                            answerSb.append(txt)
+                        }
                     }
-                    sb.toString().ifBlank { null }
+                    answerSb.toString().ifBlank { fallbackSb.toString() }.ifBlank { null }
                 }
                 AiProviderType.ANTHROPIC -> {
                     val content = root.optJSONArray("content") ?: return null
