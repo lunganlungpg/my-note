@@ -10,6 +10,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -17,32 +18,33 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.HybridMathSolver
-import com.example.ai.configureAppCheck
 import com.example.calligraphy.CustomHandwritingFontRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.EncryptedSettingsRepository
 import com.example.data.local.NoteRepository
+import com.example.ui.aistudio.AiStudioScreen
 import com.example.ui.canvas.CanvasScreen
 import com.example.ui.library.NotesLibraryScreen
+import com.example.ui.settings.SettingsDialog
 import com.example.ui.theme.LiveMathsNoteTheme
+import com.example.ui.viewmodel.AiStudioViewModel
 import com.example.ui.viewmodel.CanvasViewModel
 import com.example.ui.viewmodel.NotesLibraryViewModel
 
 private enum class AppScreen {
     CANVAS,
     LIBRARY,
+    AI_STUDIO,
 }
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var canvasViewModel: CanvasViewModel
     private lateinit var libraryViewModel: NotesLibraryViewModel
+    private lateinit var aiStudioViewModel: AiStudioViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // STEP 1: Configure Firebase App Check with launch intent BEFORE UI, ViewModels, or Firebase ops
-        configureAppCheck(this, intent)
 
         enableEdgeToEdge()
 
@@ -78,15 +80,36 @@ class MainActivity : ComponentActivity() {
             },
         )[NotesLibraryViewModel::class.java]
 
+        aiStudioViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return AiStudioViewModel(
+                        appContext = applicationContext,
+                        settingsRepository = settingsRepository,
+                    ) as T
+                }
+            },
+        )[AiStudioViewModel::class.java]
+
         setContent {
             LiveMathsNoteTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     LiveMathsAppRoot(
                         canvasViewModel = canvasViewModel,
                         libraryViewModel = libraryViewModel,
+                        aiStudioViewModel = aiStudioViewModel,
                     )
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::canvasViewModel.isInitialized) {
+            canvasViewModel.onAppResumed()
         }
     }
 }
@@ -95,10 +118,15 @@ class MainActivity : ComponentActivity() {
 private fun LiveMathsAppRoot(
     canvasViewModel: CanvasViewModel,
     libraryViewModel: NotesLibraryViewModel,
+    aiStudioViewModel: AiStudioViewModel,
 ) {
-    // Canvas-first launch; Back button in top toolbar opens Notes Library
+    // Canvas-first launch; Back button opens Notes Library; Sparkle opens Gemini AI Studio
     var currentScreen by rememberSaveable { mutableStateOf(AppScreen.CANVAS) }
+    var aiReturnScreen by rememberSaveable { mutableStateOf(AppScreen.CANVAS) }
+    var showStudioSettings by remember { mutableStateOf(false) }
+
     val canvasUiState by canvasViewModel.uiState.collectAsStateWithLifecycle()
+    val settings by canvasViewModel.settings.collectAsStateWithLifecycle()
     val customFonts by canvasViewModel.customFonts.collectAsStateWithLifecycle()
 
     Crossfade(
@@ -110,6 +138,10 @@ private fun LiveMathsAppRoot(
                 CanvasScreen(
                     viewModel = canvasViewModel,
                     onOpenLibrary = { currentScreen = AppScreen.LIBRARY },
+                    onOpenAiStudio = {
+                        aiReturnScreen = AppScreen.CANVAS
+                        currentScreen = AppScreen.AI_STUDIO
+                    },
                 )
             }
             AppScreen.LIBRARY -> {
@@ -134,8 +166,40 @@ private fun LiveMathsAppRoot(
                         }
                         currentScreen = AppScreen.CANVAS
                     },
+                    onOpenAiStudio = {
+                        aiReturnScreen = AppScreen.LIBRARY
+                        currentScreen = AppScreen.AI_STUDIO
+                    },
+                )
+            }
+            AppScreen.AI_STUDIO -> {
+                AiStudioScreen(
+                    viewModel = aiStudioViewModel,
+                    currentNotePage = canvasUiState.currentPage,
+                    customFonts = customFonts,
+                    onBack = { currentScreen = aiReturnScreen },
+                    onOpenSettings = { showStudioSettings = true },
                 )
             }
         }
+    }
+
+    if (showStudioSettings) {
+        SettingsDialog(
+            settings = settings,
+            currentPaperStyle = canvasUiState.paperStyle,
+            connectionTestState = canvasUiState.connectionTestState,
+            onDismiss = { showStudioSettings = false },
+            onSaveSettings = { updated -> canvasViewModel.updateSettings { updated } },
+            onSelectPaperStyle = canvasViewModel::setPaperStyle,
+            onAutoPairKey = canvasViewModel::autoPairApiKey,
+            onSelectActiveProvider = canvasViewModel::selectActiveProvider,
+            onRemovePairedProvider = canvasViewModel::removePairedProvider,
+            onResetConnectionTest = canvasViewModel::resetConnectionTestState,
+            onOpenFontStudio = {
+                showStudioSettings = false
+                currentScreen = AppScreen.CANVAS
+            },
+        )
     }
 }

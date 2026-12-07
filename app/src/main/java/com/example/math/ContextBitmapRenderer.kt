@@ -14,23 +14,26 @@ import com.example.model.MathRegion
 import com.example.model.SolveState
 import com.example.model.Stroke
 import java.io.ByteArrayOutputStream
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Algorithm C (Part 2): Global Context Mode Offscreen Bitmap Renderer + Fast Doodle OCR Cropper.
- * Supports fast low-latency resolution (576x760) for live solves and higher resolution (800x1100)
- * for high-accuracy '?' retries, plus JPEG encoding to slash network upload latency.
+ * Algorithm C (Part 2): Readability-Guaranteed Adaptive Context Bitmap Renderer + Fast OCR Cropper.
+ *
+ * Guarantees that the target equation with the red '=' sign ALWAYS renders at high legibility
+ * (never shrunk down to unreadable pixels as a note grows over days or spans wide tablet columns),
+ * while still pulling in nearby variable/matrix/function definitions written above it.
  */
 object ContextBitmapRenderer {
 
-    private const val FAST_MAX_WIDTH_PX = 576
-    private const val FAST_MAX_HEIGHT_PX = 760
-    private const val FULL_MAX_WIDTH_PX = 800
-    private const val FULL_MAX_HEIGHT_PX = 1100
-    private const val OCR_MAX_WIDTH_PX = 560
-    private const val OCR_MAX_HEIGHT_PX = 360
-    private const val PADDING_PX = 20f
+    private const val FAST_MAX_WIDTH_PX = 720
+    private const val FAST_MAX_HEIGHT_PX = 960
+    private const val FULL_MAX_WIDTH_PX = 960
+    private const val FULL_MAX_HEIGHT_PX = 1280
+    private const val OCR_MAX_WIDTH_PX = 600
+    private const val OCR_MAX_HEIGHT_PX = 380
+    private const val PADDING_PX = 24f
     private const val TARGET_RED_COLOR = 0xFFE53935.toInt()
 
     fun renderContextBitmap(
@@ -46,41 +49,92 @@ object ContextBitmapRenderer {
         val inkStrokes = allStrokes.filter { !it.isHighlighter }
         if (inkStrokes.isEmpty()) return null
 
-        val cutBottom = if (fullPageContext) {
-            Float.POSITIVE_INFINITY
-        } else {
-            clusterBounds.bottom + 0.6f * lineHeight
-        }
+        val safeLine = lineHeight.coerceIn(36f, 220f)
+        val maxW = if (fastMode && !fullPageContext) FAST_MAX_WIDTH_PX else FULL_MAX_WIDTH_PX
+        val maxH = if (fastMode && !fullPageContext) FAST_MAX_HEIGHT_PX else FULL_MAX_HEIGHT_PX
+        val availableW = maxW - 2f * PADDING_PX
+        val availableH = maxH - 2f * PADDING_PX
 
-        val relevantStrokes = inkStrokes.filter { stroke ->
-            stroke.id == equalsStrokeIds.first ||
-                stroke.id == equalsStrokeIds.second ||
-                stroke.bounds.top <= cutBottom
+        // Minimum scale so the target equation line stays crisp & unmistakable to vision models
+        val minReadableLinePx = if (fullPageContext) 26f else 36f
+        val minAllowedScale = (minReadableLinePx / safeLine).coerceIn(0.18f, 0.85f)
+
+        val targetSet = setOf(equalsStrokeIds.first, equalsStrokeIds.second)
+        val paddedCluster = RectF(
+            clusterBounds.left - safeLine * 0.6f,
+            clusterBounds.top - safeLine * 0.6f,
+            clusterBounds.right + safeLine * 0.6f,
+            clusterBounds.bottom + safeLine * 0.6f,
+        )
+
+        // 1. Mandatory target strokes: the '=' bars plus everything intersecting the equation cluster
+        val selectedStrokes = mutableListOf<Stroke>()
+        val selectedIds = HashSet<String>()
+        val contentBounds = RectF(clusterBounds)
+
+        for (stroke in inkStrokes) {
+            if (stroke.id in targetSet || RectF.intersects(stroke.bounds, paddedCluster)) {
+                selectedStrokes.add(stroke)
+                selectedIds.add(stroke.id)
+                contentBounds.union(stroke.bounds)
+            }
         }
-        if (relevantStrokes.isEmpty()) return null
+        if (selectedStrokes.isEmpty()) return null
+
+        // 2. Add nearby context above the equation (closest first!) while preserving minimum legibility
+        val cutBottom = if (fullPageContext) {
+            clusterBounds.bottom + safeLine * 5f
+        } else {
+            clusterBounds.bottom + safeLine * 0.7f
+        }
+        val maxContextReachAbove = if (fullPageContext) safeLine * 22f else safeLine * 11f
+        val maxContextReachHoriz = if (fullPageContext) safeLine * 26f else safeLine * 16f
+
+        val candidateContext = inkStrokes
+            .filter { stroke ->
+                stroke.id !in selectedIds &&
+                    stroke.bounds.top <= cutBottom &&
+                    stroke.bounds.bottom >= clusterBounds.top - maxContextReachAbove &&
+                    stroke.bounds.right >= clusterBounds.left - maxContextReachHoriz &&
+                    stroke.bounds.left <= clusterBounds.right + maxContextReachHoriz
+            }
+            .sortedBy { stroke ->
+                val dy = max(0f, clusterBounds.top - stroke.bounds.bottom) +
+                    max(0f, stroke.bounds.top - clusterBounds.bottom) * 2f
+                val dx = abs(stroke.bounds.centerX() - clusterBounds.centerX()) * 0.35f
+                dy + dx
+            }
+
+        val probeBounds = RectF()
+        for (stroke in candidateContext) {
+            probeBounds.set(contentBounds)
+            probeBounds.union(stroke.bounds)
+            val probeScale = min(
+                1f,
+                min(
+                    availableW / max(probeBounds.width(), 40f),
+                    availableH / max(probeBounds.height(), 40f),
+                ),
+            )
+            // Keep adding nearby context only while the target equation remains razor-sharp
+            if (probeScale >= minAllowedScale) {
+                selectedStrokes.add(stroke)
+                selectedIds.add(stroke.id)
+                contentBounds.set(probeBounds)
+            }
+        }
 
         val relevantAccepted = acceptedRegions.filter { reg ->
             reg.state == SolveState.ACCEPTED &&
                 reg.equalsStrokeIds != equalsStrokeIds &&
-                reg.anchorPoint.y <= cutBottom
-        }
-
-        val contentBounds = RectF(relevantStrokes.first().bounds)
-        for (stroke in relevantStrokes) {
-            contentBounds.union(stroke.bounds)
+                RectF.intersects(reg.estimatedAnswerBounds(), contentBounds)
         }
         for (region in relevantAccepted) {
             contentBounds.union(region.estimatedAnswerBounds())
         }
 
-        val maxW = if (fastMode && !fullPageContext) FAST_MAX_WIDTH_PX else FULL_MAX_WIDTH_PX
-        val maxH = if (fastMode && !fullPageContext) FAST_MAX_HEIGHT_PX else FULL_MAX_HEIGHT_PX
-
         val contentW = max(contentBounds.width(), 40f)
         val contentH = max(contentBounds.height(), 40f)
-
-        val availableW = maxW - 2f * PADDING_PX
-        val availableH = maxH - 2f * PADDING_PX
         val scale = min(1f, min(availableW / contentW, availableH / contentH))
 
         val bmpW = (contentW * scale + 2f * PADDING_PX).toInt().coerceIn(96, maxW)
@@ -108,16 +162,15 @@ object ContextBitmapRenderer {
             strokeJoin = Paint.Join.ROUND
         }
 
-        val minNormalStroke = (3.2f / scale).coerceIn(3.5f, 10f)
-        val minRedStroke = (4.5f / scale).coerceIn(5.0f, 12f)
-        val targetSet = setOf(equalsStrokeIds.first, equalsStrokeIds.second)
-        for (stroke in relevantStrokes) {
+        val minNormalStroke = (3.4f / scale).coerceIn(3.5f, 11f)
+        val minRedStroke = (4.8f / scale).coerceIn(5.0f, 13f)
+        for (stroke in selectedStrokes) {
             if (stroke.id in targetSet) continue
             normalPaint.strokeWidth = max(stroke.width, minNormalStroke)
             drawBezierStroke(canvas, stroke, normalPaint)
         }
 
-        for (stroke in relevantStrokes) {
+        for (stroke in selectedStrokes) {
             if (stroke.id !in targetSet) continue
             redEqualsPaint.strokeWidth = max(stroke.width * 1.25f, minRedStroke)
             drawBezierStroke(canvas, stroke, redEqualsPaint)
@@ -191,7 +244,7 @@ object ContextBitmapRenderer {
         return bitmap
     }
 
-    fun bitmapToBase64Jpeg(bitmap: Bitmap, quality: Int = 82): String {
+    fun bitmapToBase64Jpeg(bitmap: Bitmap, quality: Int = 84): String {
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(50, 95), out)
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
@@ -230,7 +283,7 @@ object ContextBitmapRenderer {
         textPaint: Paint,
         bracketPaint: Paint,
     ) {
-        val safeLine = region.lineHeight.coerceIn(32f, 110f)
+        val safeLine = region.lineHeight.coerceIn(32f, 120f)
         if (region.isMatrix && region.matrixRows.isNotEmpty()) {
             textPaint.textSize = safeLine * 0.62f
             textPaint.textAlign = Paint.Align.CENTER

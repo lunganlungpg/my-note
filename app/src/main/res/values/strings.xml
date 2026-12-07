@@ -103,4 +103,23 @@
     <string name="eraser_size_label">Size</string>
     <string name="action_clear_entire_page">Clear Entire Page</string>
     <string name="settings_app_version">Version %1$s</string>
+
+    <!-- Studio Ergonomics & Focus Mode -->
+    <string name="cd_stylus_only_mode">Toggle stylus-only palm lock</string>
+    <string name="cd_focus_mode">Toggle distraction-free focus mode</string>
+    <string name="action_exit_focus">Exit Focus</string>
+    <string name="action_accept_all">Accept All</string>
+    <string name="action_rename">Rename</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_zoom_in">Zoom in</string>
+    <string name="cd_zoom_out">Zoom out</string>
+    <string name="settings_stylus_only_title">Stylus-Only Drawing Mode</string>
+    <string name="settings_stylus_only_desc">Only stylus writes ink; finger strokes are palm-blocked while taps still accept answers</string>
+    <string name="settings_snap_shapes_title">Hold-to-Snap Lines &amp; Shapes</string>
+    <string name="settings_snap_shapes_desc">Pause pen briefly at stroke end to snap straight lines, circles, or boxes</string>
+
+    <!-- Gemini AI Studio -->
+    <string name="title_ai_studio">Gemini AI Studio</string>
+    <string name="cd_open_ai_studio">Open Gemini AI Studio</string>
+    <string name="cd_back_to_canvas">Back to note</string>
 </resources>

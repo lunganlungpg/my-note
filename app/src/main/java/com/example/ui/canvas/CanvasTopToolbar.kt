@@ -33,14 +33,17 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -117,11 +120,14 @@ fun CanvasTopToolbar(
     eraserSizeDp: Float,
     canUndo: Boolean,
     canRedo: Boolean,
+    stylusOnlyMode: Boolean,
     dismissPopoversSignal: Int,
     onBackClick: () -> Unit,
     onTitleClick: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onToggleStylusOnly: () -> Unit,
+    onEnterFocusMode: () -> Unit,
     onSelectTool: (DrawingTool) -> Unit,
     onSelectPenColor: (Int) -> Unit,
     onPenWidthChange: (Float) -> Unit,
@@ -137,6 +143,7 @@ fun CanvasTopToolbar(
     onEraserSizeChange: (Float) -> Unit,
     onClearPageClick: () -> Unit,
     onSelectPaperStyle: (PaperStyle) -> Unit,
+    onOpenAiStudio: () -> Unit = {},
     onExportPdf: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -260,16 +267,72 @@ fun CanvasTopToolbar(
                 IconButton(
                     onClick = {
                         closeAllPopovers()
+                        onToggleStylusOnly()
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (stylusOnlyMode) CobaltContainer else Color.Transparent)
+                        .testTag("stylus_only_toggle_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.TouchApp,
+                        contentDescription = stringResource(R.string.cd_stylus_only_mode),
+                        tint = if (stylusOnlyMode) CobaltPrimary else SlateInkMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        closeAllPopovers()
+                        onEnterFocusMode()
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("focus_mode_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fullscreen,
+                        contentDescription = stringResource(R.string.cd_focus_mode),
+                        tint = SlateInk,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        closeAllPopovers()
+                        onOpenAiStudio()
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(CobaltContainer)
+                        .testTag("open_ai_studio_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = stringResource(R.string.cd_open_ai_studio),
+                        tint = CobaltPrimary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        closeAllPopovers()
                         onExportPdf()
                     },
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .testTag("export_pdf_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.PictureAsPdf,
                         contentDescription = stringResource(R.string.cd_export_pdf),
                         tint = SlateInk,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
 
@@ -279,13 +342,14 @@ fun CanvasTopToolbar(
                         onOpenSettings()
                     },
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .testTag("settings_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Settings,
                         contentDescription = stringResource(R.string.cd_settings),
                         tint = SlateInk,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -394,6 +458,61 @@ fun CanvasTopToolbar(
                         onSelectTool(DrawingTool.LASSO)
                     },
                 )
+
+                // Quick 1-tap favorite ink swatches (Goodnotes 6 / Samsung Notes dock ergonomics)
+                if (activeTool == DrawingTool.PEN ||
+                    activeTool == DrawingTool.CALLIGRAPHY ||
+                    activeTool == DrawingTool.HIGHLIGHTER
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .width(1.dp)
+                            .height(22.dp)
+                            .background(StudioBorder),
+                    )
+                    val quickSwatches = if (activeTool == DrawingTool.HIGHLIGHTER) {
+                        HighlighterColorSwatches.take(3)
+                    } else {
+                        PenColorSwatches.take(3)
+                    }
+                    val currentSwatchArgb = when (activeTool) {
+                        DrawingTool.HIGHLIGHTER -> highlighterColorArgb
+                        DrawingTool.CALLIGRAPHY -> calligraphyColorArgb
+                        else -> penColorArgb
+                    }
+                    quickSwatches.forEachIndexed { idx, swatch ->
+                        val isSelected = swatch.toArgb() == currentSwatchArgb
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    when (activeTool) {
+                                        DrawingTool.HIGHLIGHTER -> onSelectHighlighterColor(swatch.toArgb())
+                                        DrawingTool.CALLIGRAPHY -> onSelectCalligraphyColor(swatch.toArgb())
+                                        else -> onSelectPenColor(swatch.toArgb())
+                                    }
+                                }
+                                .testTag("dock_quick_swatch_$idx"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSelected) 22.dp else 18.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) CobaltPrimary else StudioBorder,
+                                        shape = CircleShape,
+                                    )
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch.copy(alpha = 1f)),
+                            )
+                        }
+                    }
+                }
 
                 Box(
                     modifier = Modifier
@@ -657,7 +776,8 @@ private fun CalligraphyOptionsPopover(
                 BuiltinCalligraphyFont.entries.forEach { font ->
                     val isSelected = activeFontId == font.id
                     val fontFamily = remember(font) {
-                        FontFamily(Font(CalligraphyFontRenderer.fontResFor(font)))
+                        runCatching { FontFamily(Font(CalligraphyFontRenderer.fontResFor(font))) }
+                            .getOrDefault(FontFamily.Serif)
                     }
                     Surface(
                         onClick = { onSelectFont(font.id) },
@@ -1099,18 +1219,65 @@ private fun InkOptionsPopover(
 
             HorizontalDivider(color = StudioBorder)
 
-            Slider(
-                value = strokeWidth,
-                onValueChange = onWidthChange,
-                valueRange = widthRange,
-                colors = SliderDefaults.colors(
-                    thumbColor = CobaltPrimary,
-                    activeTrackColor = CobaltPrimary,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(28.dp),
-            )
+            // 1-Tap Nib Thickness Presets (Fine / Med / Bold) + Live Weight Preview
+            val presets = remember(widthRange) {
+                val span = widthRange.endInclusive - widthRange.start
+                listOf(
+                    "Fine" to (widthRange.start + span * 0.16f),
+                    "Med" to (widthRange.start + span * 0.42f),
+                    "Bold" to (widthRange.start + span * 0.78f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                presets.forEach { (label, presetVal) ->
+                    val isNear = kotlin.math.abs(strokeWidth - presetVal) < 1.8f
+                    FilterChip(
+                        selected = isNear,
+                        onClick = { onWidthChange(presetVal) },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CobaltContainer,
+                            selectedLabelColor = CobaltOnContainer,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Slider(
+                    value = strokeWidth,
+                    onValueChange = onWidthChange,
+                    valueRange = widthRange,
+                    colors = SliderDefaults.colors(
+                        thumbColor = CobaltPrimary,
+                        activeTrackColor = CobaltPrimary,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp),
+                )
+                Box(
+                    modifier = Modifier.size(30.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val dotDp = (strokeWidth * 0.72f).dp.coerceIn(4.dp, 24.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(dotDp)
+                            .clip(CircleShape)
+                            .background(Color(selectedArgb).copy(alpha = 1f)),
+                    )
+                }
+            }
         }
     }
 }

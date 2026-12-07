@@ -1,6 +1,7 @@
 package com.example.ui.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,8 +66,6 @@ import com.example.R
 import com.example.ai.AiProviderDetector
 import com.example.model.AiProviderType
 import com.example.model.AppSettings
-import com.example.model.BUILTIN_GEMINI_PROVIDER_ID
-import com.example.model.GeminiModelOption
 import com.example.model.PaperStyle
 import com.example.ui.theme.CobaltContainer
 import com.example.ui.theme.CobaltOnContainer
@@ -101,10 +100,12 @@ fun SettingsDialog(
 ) {
     var apiKeyDraft by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
-    var selectedModel by remember(settings) { mutableStateOf(settings.defaultModel) }
     var autoSolve by remember(settings) { mutableStateOf(settings.autoSolveEnabled) }
     var turboMode by remember(settings) { mutableStateOf(settings.turboLatencyMode) }
     var autoFailover by remember(settings) { mutableStateOf(settings.autoFailoverEnabled) }
+    var useFontForMath by remember(settings) { mutableStateOf(settings.useCalligraphyFontForMath) }
+    var stylusOnly by remember(settings) { mutableStateOf(settings.stylusOnlyMode) }
+    var holdToSnap by remember(settings) { mutableStateOf(settings.holdToSnapShapes) }
     var debounceMs by remember(settings) { mutableLongStateOf(settings.debounceMs) }
     var paperStyle by remember(currentPaperStyle) { mutableStateOf(currentPaperStyle) }
 
@@ -327,49 +328,28 @@ fun SettingsDialog(
                             }
                         }
 
-                        // Paired Providers Radio List (Built-in Gemini always first)
-                        val isBuiltinActive = settings.activeProviderId == BUILTIN_GEMINI_PROVIDER_ID
-                        Surface(
-                            onClick = { onSelectActiveProvider(BUILTIN_GEMINI_PROVIDER_ID) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isBuiltinActive) CobaltContainer.copy(alpha = 0.55f) else StudioSurfaceVariant,
-                            border = BorderStroke(
-                                width = if (isBuiltinActive) 1.5.dp else 1.dp,
-                                color = if (isBuiltinActive) CobaltPrimary else StudioBorder,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("provider_card_builtin"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                        // Paired Providers Radio List (100% standalone, no Firebase)
+                        if (settings.pairedProviders.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = StudioSurfaceVariant,
+                                border = BorderStroke(1.dp, StudioBorder),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                RadioButton(
-                                    selected = isBuiltinActive,
-                                    onClick = { onSelectActiveProvider(BUILTIN_GEMINI_PROVIDER_ID) },
-                                    colors = RadioButtonDefaults.colors(selectedColor = CobaltPrimary),
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = CobaltPrimary,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.settings_mode_builtin),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = SlateInk,
-                                        )
-                                    }
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = CobaltPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                     Text(
-                                        text = "Zero setup · ${selectedModel.modelId}",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = "No AI paired yet. Paste any Gemini, OpenAI, Claude, Groq, OpenRouter, or xAI key above and tap Test & Pair.",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = SlateInkMuted,
                                     )
                                 }
@@ -586,53 +566,115 @@ fun SettingsDialog(
                                     .testTag("debounce_slider"),
                             )
                         }
-
-                        // Built-in Gemini Model Choice
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            GeminiModelOption.entries.forEach { option ->
-                                FilterChip(
-                                    selected = selectedModel == option,
-                                    onClick = { selectedModel = option },
-                                    label = {
-                                        Text(
-                                            if (option == GeminiModelOption.FLASH_LITE) "Flash-Lite (Fastest)" else "Hydrogen (Pro)",
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = CobaltContainer,
-                                        selectedLabelColor = CobaltOnContainer,
-                                    ),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
                     }
 
                     HorizontalDivider(color = StudioBorder)
 
-                    // 3. Calligraphy & Personal Handwriting Shortcut + Paper Style
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onOpenFontStudio()
-                        },
-                        border = BorderStroke(1.dp, CobaltPrimary),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_calligraphy),
-                            contentDescription = null,
-                            tint = CobaltPrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.action_open_font_studio),
-                            color = CobaltPrimary,
-                        )
+                    // 3. Calligraphy & Personal Handwriting Shortcut + Math Font Toggle
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenFontStudio()
+                            },
+                            border = BorderStroke(1.dp, CobaltPrimary),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_calligraphy),
+                                contentDescription = null,
+                                tint = CobaltPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.action_open_font_studio),
+                                color = CobaltPrimary,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.calligraphy_use_for_math),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SlateInk,
+                                )
+                                Text(
+                                    text = "Render solved math answers in your handwriting or calligraphy font",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateInkMuted,
+                                )
+                            }
+                            Switch(
+                                checked = useFontForMath,
+                                onCheckedChange = { useFontForMath = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = CobaltPrimary,
+                                ),
+                                modifier = Modifier.testTag("settings_math_font_switch"),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_stylus_only_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SlateInk,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_stylus_only_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateInkMuted,
+                                )
+                            }
+                            Switch(
+                                checked = stylusOnly,
+                                onCheckedChange = { stylusOnly = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = CobaltPrimary,
+                                ),
+                                modifier = Modifier.testTag("settings_stylus_only_switch"),
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_snap_shapes_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SlateInk,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_snap_shapes_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateInkMuted,
+                                )
+                            }
+                            Switch(
+                                checked = holdToSnap,
+                                onCheckedChange = { holdToSnap = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = CobaltPrimary,
+                                ),
+                                modifier = Modifier.testTag("settings_snap_shapes_switch"),
+                            )
+                        }
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -642,7 +684,9 @@ fun SettingsDialog(
                             color = SlateInk,
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             PaperStyle.entries.forEach { style ->
@@ -654,7 +698,6 @@ fun SettingsDialog(
                                         selectedContainerColor = CobaltContainer,
                                         selectedLabelColor = CobaltOnContainer,
                                     ),
-                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }
@@ -663,7 +706,7 @@ fun SettingsDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Footer Actions + Version 4.0
+                // Footer Actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -689,10 +732,12 @@ fun SettingsDialog(
                             onClick = {
                                 onSaveSettings(
                                     settings.copy(
-                                        defaultModel = selectedModel,
                                         autoSolveEnabled = autoSolve,
                                         turboLatencyMode = turboMode,
                                         autoFailoverEnabled = autoFailover,
+                                        useCalligraphyFontForMath = useFontForMath,
+                                        stylusOnlyMode = stylusOnly,
+                                        holdToSnapShapes = holdToSnap,
                                         debounceMs = debounceMs,
                                         defaultPaperStyle = paperStyle,
                                     ),

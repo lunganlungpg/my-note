@@ -62,6 +62,8 @@ interface MathSolverEngine {
         apiKey: String,
         preferredProvider: AiProviderType? = null,
     ): AutoPairResult
+
+    fun resetNetworkConnections() {}
 }
 
 object AiProviderDetector {

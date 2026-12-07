@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.PointF
 import android.graphics.RectF
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
+import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AutoPairResult
@@ -20,13 +22,14 @@ import com.example.math.EqualsSignDetector
 import com.example.math.StrokeClusterer
 import com.example.model.AiProviderType
 import com.example.model.AppSettings
-import com.example.model.BUILTIN_GEMINI_PROVIDER_ID
+import com.example.model.BuiltinCalligraphyFont
 import com.example.model.CalligraphyItem
 import com.example.model.ConnectionMode
 import com.example.model.CustomHandwritingFont
 import com.example.model.DrawingTool
 import com.example.model.EraserMode
 import com.example.model.GeminiModelOption
+import com.example.model.NO_PAIRED_PROVIDER_ID
 import com.example.model.MathRegion
 import com.example.model.NoteDocument
 import com.example.model.NotePageData
@@ -36,6 +39,7 @@ import com.example.model.Point
 import com.example.model.SolveState
 import com.example.model.Stroke
 import com.example.model.computeBounds
+import com.example.ui.canvas.PageViewportLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -102,6 +106,9 @@ data class CanvasUiState(
             it.state == SolveState.SOLVING
         } == true
 
+    val previewCount: Int
+        get() = currentPage?.mathRegions?.count { it.state == SolveState.PREVIEW } ?: 0
+
     val hasLassoSelection: Boolean
         get() = selectedStrokeIds.isNotEmpty() || selectedRegionIds.isNotEmpty() || selectedCalligraphyIds.isNotEmpty()
 
@@ -127,41 +134,106 @@ class CanvasViewModel(
 
     private val undoStacks = mutableMapOf<String, ArrayDeque<PageSnapshot>>()
     private val redoStacks = mutableMapOf<String, ArrayDeque<PageSnapshot>>()
-    private val solvedHashCache = mutableMapOf<String, MathSolveResult.Success>()
+    private val solvedHashCache = object : LinkedHashMap<String, MathSolveResult.Success>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MathSolveResult.Success>?): Boolean {
+            return size > 120
+        }
+    }
 
-    private var debounceJob: Job? = null
+    private val debounceJobs = mutableMapOf<String, Job>()
     private var calligraphyDebounceJob: Job? = null
     private val pendingCalligraphyStrokeIds = mutableListOf<String>()
     private val activeSolveJobs = mutableMapOf<String, Job>()
+    private val pendingSaveJobs = mutableMapOf<String, Job>()
     private var eraserSnapshotPushed = false
     private var lassoMoveSnapshotPushed = false
     private var lastDensity: Float = 2f
+    private var lastZoom: Float = 1f
+    private var canvasWidthPx: Float = 0f
+    private var canvasHeightPx: Float = 0f
+    private var lastErrorToastMs: Long = 0L
 
     init {
         loadOrCreateLatestNote()
     }
 
+    fun updateCanvasViewportSize(widthPx: Float, heightPx: Float, density: Float) {
+        if (widthPx > 0f && heightPx > 0f) {
+            canvasWidthPx = widthPx
+            canvasHeightPx = heightPx
+        }
+        if (density > 0f) {
+            lastDensity = density
+        }
+    }
+
+    /**
+     * Called when the activity returns to the foreground (including after hours/days in Doze).
+     * Evicts stale HTTP/2 connections and clears any orphaned in-flight region states.
+     */
+    fun onAppResumed() {
+        mathSolver.resetNetworkConnections()
+        val page = _uiState.value.currentPage ?: return
+        val hasOrphaned = page.mathRegions.any { reg ->
+            (reg.state == SolveState.DEBOUNCING && debounceJobs[reg.id]?.isActive != true) ||
+                (reg.state == SolveState.SOLVING && activeSolveJobs[reg.id]?.isActive != true)
+        }
+        if (hasOrphaned) {
+            val cleaned = page.mathRegions.map { reg ->
+                val stuckDebouncing = reg.state == SolveState.DEBOUNCING && debounceJobs[reg.id]?.isActive != true
+                val stuckSolving = reg.state == SolveState.SOLVING && activeSolveJobs[reg.id]?.isActive != true
+                if (stuckDebouncing || stuckSolving) {
+                    reg.copy(state = SolveState.ERROR, errorMessage = "Interrupted — tap ? to solve")
+                } else {
+                    reg
+                }
+            }
+            updateCurrentPage(page.copy(mathRegions = cleaned), persist = false)
+        }
+    }
+
     fun loadOrCreateLatestNote() {
         viewModelScope.launch {
-            val doc = noteRepository.getOrCreateLatestNote(settings.value.defaultPaperStyle)
-            applyDocument(doc)
+            try {
+                val doc = noteRepository.getOrCreateLatestNote(settings.value.defaultPaperStyle)
+                applyDocument(doc)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed loading latest note", e)
+                showToast("Could not load notes storage — creating fresh sheet")
+            }
         }
     }
 
     fun loadNote(noteId: String) {
         viewModelScope.launch {
-            cancelPendingMathJobs()
-            val doc = noteRepository.loadNoteDocument(noteId)
-                ?: noteRepository.getOrCreateLatestNote(settings.value.defaultPaperStyle)
-            applyDocument(doc)
+            try {
+                cancelPendingMathJobs()
+                val doc = noteRepository.loadNoteDocument(noteId)
+                    ?: noteRepository.getOrCreateLatestNote(settings.value.defaultPaperStyle)
+                applyDocument(doc)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed loading note $noteId", e)
+                showToast("Could not open note")
+            }
         }
     }
 
     fun createAndOpenNewNote() {
         viewModelScope.launch {
-            cancelPendingMathJobs()
-            val doc = noteRepository.createNewNote(settings.value.defaultPaperStyle)
-            applyDocument(doc)
+            try {
+                cancelPendingMathJobs()
+                val doc = noteRepository.createNewNote(settings.value.defaultPaperStyle)
+                applyDocument(doc)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed creating new note", e)
+                showToast("Could not create new note")
+            }
         }
     }
 
@@ -238,7 +310,13 @@ class CanvasViewModel(
     }
 
     fun selectCalligraphyFont(fontId: String) {
-        settingsRepository.updateSettings { it.copy(activeCalligraphyFontId = fontId) }
+        val isCustomHandwriting = fontId.startsWith("drawn:") || fontId.startsWith("ttf:")
+        settingsRepository.updateSettings { current ->
+            current.copy(
+                activeCalligraphyFontId = fontId,
+                useCalligraphyFontForMath = if (isCustomHandwriting) true else current.useCalligraphyFontForMath,
+            )
+        }
     }
 
     fun setAutoCalligraphyEnabled(enabled: Boolean) {
@@ -247,6 +325,15 @@ class CanvasViewModel(
 
     fun setUseCalligraphyFontForMath(enabled: Boolean) {
         settingsRepository.updateSettings { it.copy(useCalligraphyFontForMath = enabled) }
+    }
+
+    fun setStylusOnlyMode(enabled: Boolean) {
+        settingsRepository.updateSettings { it.copy(stylusOnlyMode = enabled) }
+        showToast(if (enabled) "Stylus-only mode on · finger pans page" else "Finger & stylus drawing enabled")
+    }
+
+    fun setHoldToSnapShapes(enabled: Boolean) {
+        settingsRepository.updateSettings { it.copy(holdToSnapShapes = enabled) }
     }
 
     fun renameCurrentNote(newTitle: String) {
@@ -270,16 +357,35 @@ class CanvasViewModel(
         }
     }
 
-    fun onStrokeStarted() {
-        debounceJob?.cancel()
-        debounceJob = null
-        calligraphyDebounceJob?.cancel()
-        calligraphyDebounceJob = null
+    fun onStrokeStarted(canvasPt: Offset) {
+        val state = _uiState.value
+        if (state.activeTool == DrawingTool.CALLIGRAPHY) {
+            calligraphyDebounceJob?.cancel()
+            calligraphyDebounceJob = null
+            return
+        }
+        // Only delay a pending '=' solve if the user started drawing near THAT same equation
+        // (e.g., continuing the RHS). Writing elsewhere on the page lets previous '=' solve freely!
+        val page = state.currentPage ?: return
+        val debouncingNearTouch = page.mathRegions.filter { region ->
+            region.state == SolveState.DEBOUNCING &&
+                StrokeClusterer.isPointNearEquationLine(
+                    x = canvasPt.x,
+                    y = canvasPt.y,
+                    region = region,
+                    allStrokes = page.strokes,
+                    density = lastDensity,
+                )
+        }
+        for (region in debouncingNearTouch) {
+            debounceJobs.remove(region.id)?.cancel()
+        }
     }
 
-    fun onStrokeCompleted(points: List<Point>, density: Float) {
+    fun onStrokeCompleted(points: List<Point>, density: Float, zoom: Float = 1f) {
         if (points.isEmpty()) return
         lastDensity = density
+        lastZoom = zoom
         val state = _uiState.value
         val page = state.currentPage ?: return
 
@@ -318,7 +424,7 @@ class CanvasViewModel(
         }
 
         if (!isHighlighter && settings.value.autoSolveEnabled) {
-            runEqualsDetectionOrEquationUpdate(updatedPage, stroke, density)
+            runEqualsDetectionOrEquationUpdate(updatedPage, stroke, density, zoom)
         }
     }
 
@@ -404,27 +510,27 @@ class CanvasViewModel(
 
                     val inkColor = survivingTargets.last().color
                     val fontId = settings.value.activeCalligraphyFontId
-                    val fontSizePx = (clusterBounds.height() * 1.12f).coerceIn(44f, 150f)
-                    val anchor = PointF(clusterBounds.left, clusterBounds.centerY())
-
-                    val measuredBounds = CalligraphyFontRenderer.measureStyledTextBounds(
-                        context = appContext,
-                        text = result.text,
-                        anchorX = anchor.x,
-                        anchorY = anchor.y,
-                        fontSizePx = fontSizePx,
-                        fontId = fontId,
-                        customFonts = customFonts.value,
-                    )
-
-                    val calligraphyItem = CalligraphyItem(
+                    val fontSizePx = (clusterBounds.height() * 1.08f).coerceIn(40f, 132f)
+                    val draftItem = CalligraphyItem(
                         id = UUID.randomUUID().toString(),
                         text = result.text,
-                        anchorPoint = anchor,
+                        anchorPoint = PointF(clusterBounds.left, clusterBounds.centerY()),
                         fontSizePx = fontSizePx,
                         colorArgb = inkColor,
                         fontId = fontId,
-                        bounds = measuredBounds,
+                        bounds = RectF(clusterBounds),
+                    )
+                    val fittedLayout = PageViewportLayout.computeCalligraphyLayout(
+                        context = appContext,
+                        item = draftItem,
+                        customFonts = customFonts.value,
+                        pageWidthPx = canvasWidthPx,
+                        pageHeightPx = canvasHeightPx,
+                        density = lastDensity,
+                    )
+                    val calligraphyItem = draftItem.copy(
+                        anchorPoint = PointF(fittedLayout.anchorX, fittedLayout.anchorY),
+                        bounds = fittedLayout.bounds,
                     )
 
                     pushUndoSnapshot(pageNow)
@@ -477,25 +583,27 @@ class CanvasViewModel(
             deleteCalligraphyItem(itemId)
             return
         }
-        val safeSize = newFontSizePx.coerceIn(32f, 180f)
-        val measured = CalligraphyFontRenderer.measureStyledTextBounds(
-            context = appContext,
+        val safeSize = newFontSizePx.coerceIn(32f, 160f)
+        val draftUpdated = existing.copy(
             text = cleanText,
-            anchorX = existing.anchorPoint.x,
-            anchorY = existing.anchorPoint.y,
-            fontSizePx = safeSize,
             fontId = newFontId,
+            colorArgb = newColorArgb,
+            fontSizePx = safeSize,
+        )
+        val fitted = PageViewportLayout.computeCalligraphyLayout(
+            context = appContext,
+            item = draftUpdated,
             customFonts = customFonts.value,
+            pageWidthPx = canvasWidthPx,
+            pageHeightPx = canvasHeightPx,
+            density = lastDensity,
         )
         pushUndoSnapshot(page)
         val updatedList = page.calligraphyItems.map {
             if (it.id == itemId) {
-                it.copy(
-                    text = cleanText,
-                    fontId = newFontId,
-                    colorArgb = newColorArgb,
-                    fontSizePx = safeSize,
-                    bounds = measured,
+                draftUpdated.copy(
+                    anchorPoint = PointF(fitted.anchorX, fitted.anchorY),
+                    bounds = fitted.bounds,
                 )
             } else {
                 it
@@ -523,8 +631,22 @@ class CanvasViewModel(
         page: NotePageData,
         latestStroke: Stroke,
         density: Float,
+        zoom: Float,
     ) {
-        val detected = EqualsSignDetector.detect(page.strokes, density)
+        val existingStrokeIds = page.strokes.mapTo(HashSet(page.strokes.size)) { it.id }
+        val usedEqualsStrokeIds = page.mathRegions
+            .filter { reg ->
+                reg.equalsStrokeIds.first in existingStrokeIds &&
+                    reg.equalsStrokeIds.second in existingStrokeIds
+            }
+            .flatMapTo(HashSet()) { listOf(it.equalsStrokeIds.first, it.equalsStrokeIds.second) }
+
+        val detected = EqualsSignDetector.detect(
+            allStrokes = page.strokes,
+            density = density,
+            zoom = zoom,
+            usedEqualsStrokeIds = usedEqualsStrokeIds,
+        )
         if (detected != null) {
             val existingForPair = page.mathRegions.firstOrNull { it.equalsStrokeIds == detected.equalsStrokeIds }
             if (existingForPair?.state == SolveState.ACCEPTED) return
@@ -539,10 +661,13 @@ class CanvasViewModel(
             return
         }
 
+        // Only extend an actively editable region (DEBOUNCING, SOLVING, PREVIEW, ERROR) — never let
+        // ancient IDLE variable definitions from earlier lines/days hijack new strokes.
         val activeRegion = page.mathRegions
             .asReversed()
             .firstOrNull { region ->
                 region.state != SolveState.ACCEPTED &&
+                    region.state != SolveState.IDLE &&
                     StrokeClusterer.isStrokeOnSameEquationLine(
                         stroke = latestStroke,
                         region = region,
@@ -580,6 +705,7 @@ class CanvasViewModel(
         // Instant zero-latency deduplication cache hit
         val cached = solvedHashCache[cluster.strokeHash]
         if (cached != null) {
+            debounceJobs.remove(regionId)?.cancel()
             val cachedRegion = MathRegion(
                 id = regionId,
                 equalsStrokeIds = equalsStrokeIds,
@@ -614,14 +740,15 @@ class CanvasViewModel(
         // Adaptive low-latency debounce: expressions ending cleanly at '=' fire even quicker in Turbo mode
         val baseDebounce = settings.value.debounceMs
         val adaptiveDebounce = if (settings.value.turboLatencyMode && !cluster.hasRightHandSide) {
-            (baseDebounce * 0.78f).toLong().coerceAtLeast(220L)
+            (baseDebounce * 0.72f).toLong().coerceAtLeast(200L)
         } else {
             baseDebounce
         }
 
-        debounceJob?.cancel()
-        debounceJob = viewModelScope.launch {
+        debounceJobs.remove(regionId)?.cancel()
+        debounceJobs[regionId] = viewModelScope.launch {
             delay(adaptiveDebounce)
+            debounceJobs.remove(regionId)
             executeSolveForRegion(
                 pageId = page.id,
                 region = pendingRegion,
@@ -721,17 +848,41 @@ class CanvasViewModel(
                         }
                     }
                     is MathSolveResult.Definition -> {
-                        upsertRegionOnPage(
-                            pageId = pageId,
-                            region = currentRegion.copy(
-                                state = SolveState.IDLE,
-                                answerText = null,
-                                isMatrix = false,
-                                matrixRows = emptyList(),
-                                errorMessage = null,
-                            ),
-                            persist = false,
-                        )
+                        // A bare expression ending at '=' (no RHS) is never a variable definition like 'a = 5'.
+                        // If a fast model misclassified it, auto-retry once at high accuracy instead of silently vanishing.
+                        if (!currentRegion.hasRightHandSide && !isRetry) {
+                            executeSolveForRegion(
+                                pageId = pageId,
+                                region = currentRegion,
+                                clusterBounds = clusterBounds,
+                                model = GeminiModelOption.HYDROGEN,
+                                fullPageContext = false,
+                                isRetry = true,
+                            )
+                            return@launch
+                        }
+                        if (!currentRegion.hasRightHandSide) {
+                            upsertRegionOnPage(
+                                pageId = pageId,
+                                region = currentRegion.copy(
+                                    state = SolveState.ERROR,
+                                    errorMessage = "Could not evaluate expression — tap ? to retry",
+                                ),
+                                persist = false,
+                            )
+                        } else {
+                            upsertRegionOnPage(
+                                pageId = pageId,
+                                region = currentRegion.copy(
+                                    state = SolveState.IDLE,
+                                    answerText = null,
+                                    isMatrix = false,
+                                    matrixRows = emptyList(),
+                                    errorMessage = null,
+                                ),
+                                persist = false,
+                            )
+                        }
                     }
                     is MathSolveResult.Error -> {
                         upsertRegionOnPage(
@@ -742,6 +893,11 @@ class CanvasViewModel(
                             ),
                             persist = false,
                         )
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        if (nowElapsed - lastErrorToastMs > 4000L) {
+                            lastErrorToastMs = nowElapsed
+                            showToast(result.message)
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -772,6 +928,19 @@ class CanvasViewModel(
             if (it.id == regionId) it.copy(state = SolveState.ACCEPTED) else it
         }
         updateCurrentPage(page.copy(mathRegions = updatedRegions), persist = true)
+    }
+
+    fun acceptAllPreviewRegions() {
+        val page = _uiState.value.currentPage ?: return
+        val count = page.mathRegions.count { it.state == SolveState.PREVIEW }
+        if (count == 0) return
+
+        pushUndoSnapshot(page)
+        val updatedRegions = page.mathRegions.map {
+            if (it.state == SolveState.PREVIEW) it.copy(state = SolveState.ACCEPTED) else it
+        }
+        updateCurrentPage(page.copy(mathRegions = updatedRegions), persist = true)
+        showToast(if (count == 1) "Accepted 1 answer" else "Accepted $count answers")
     }
 
     fun retryMathRegion(regionId: String) {
@@ -840,17 +1009,40 @@ class CanvasViewModel(
             }
         }
 
+        val mathFontId = if (settings.value.useCalligraphyFontForMath) {
+            settings.value.activeCalligraphyFontId
+        } else {
+            BuiltinCalligraphyFont.CAVEAT.id
+        }
+
         val hitAcceptedRegionIds = page.mathRegions
             .filter { region ->
-                (region.state == SolveState.ACCEPTED || region.state == SolveState.PREVIEW) &&
-                    region.estimatedAnswerBounds().contains(x, y)
+                if (region.state != SolveState.ACCEPTED && region.state != SolveState.PREVIEW) return@filter false
+                val b = PageViewportLayout.computeMathRegionLayout(
+                    context = appContext,
+                    region = region,
+                    mathFontId = mathFontId,
+                    customFonts = customFonts.value,
+                    pageWidthPx = canvasWidthPx,
+                    pageHeightPx = canvasHeightPx,
+                    density = lastDensity,
+                ).answerBounds
+                RectF(b.left - tolerancePx * 0.35f, b.top - tolerancePx * 0.35f, b.right + tolerancePx * 0.35f, b.bottom + tolerancePx * 0.35f)
+                    .contains(x, y)
             }
             .map { it.id }
             .toSet()
 
         val hitCalligraphyIds = page.calligraphyItems
             .filter { item ->
-                val b = item.estimatedBounds()
+                val b = PageViewportLayout.computeCalligraphyLayout(
+                    context = appContext,
+                    item = item,
+                    customFonts = customFonts.value,
+                    pageWidthPx = canvasWidthPx,
+                    pageHeightPx = canvasHeightPx,
+                    density = lastDensity,
+                ).bounds
                 RectF(b.left - tolerancePx * 0.4f, b.top - tolerancePx * 0.4f, b.right + tolerancePx * 0.4f, b.bottom + tolerancePx * 0.4f)
                     .contains(x, y)
             }
@@ -871,6 +1063,7 @@ class CanvasViewModel(
                 region.clusteredStrokeIds.any { it in affectedStrokeIds }
         }
         invalidatedRegions.forEach { reg ->
+            debounceJobs.remove(reg.id)?.cancel()
             activeSolveJobs.remove(reg.id)?.cancel()
             solvedHashCache.remove(reg.strokeHash)
         }
@@ -994,7 +1187,7 @@ class CanvasViewModel(
         clearLassoSelection()
     }
 
-    fun reSolveLassoSelection(density: Float) {
+    fun reSolveLassoSelection(density: Float, zoom: Float = lastZoom) {
         val state = _uiState.value
         val page = state.currentPage ?: return
         if (!state.hasLassoSelection) return
@@ -1015,7 +1208,7 @@ class CanvasViewModel(
         }
 
         val selectedStrokes = page.strokes.filter { it.id in state.selectedStrokeIds }
-        val detected = EqualsSignDetector.findEqualsInSubset(selectedStrokes, page.strokes, density)
+        val detected = EqualsSignDetector.findEqualsInSubset(selectedStrokes, page.strokes, density, zoom)
         if (detected == null) {
             showToast("Include an '=' sign in your lasso selection to re-solve")
             return
@@ -1210,10 +1403,9 @@ class CanvasViewModel(
 
     fun selectActiveProvider(providerId: String) {
         settingsRepository.updateSettings { current ->
-            val isBuiltin = providerId == BUILTIN_GEMINI_PROVIDER_ID
             current.copy(
                 activeProviderId = providerId,
-                connectionMode = if (isBuiltin) ConnectionMode.BUILTIN_GEMINI else ConnectionMode.CUSTOM_API_KEY,
+                connectionMode = ConnectionMode.CUSTOM_API_KEY,
             )
         }
     }
@@ -1222,18 +1414,14 @@ class CanvasViewModel(
         settingsRepository.updateSettings { current ->
             val remaining = current.pairedProviders.filterNot { it.id == providerId }
             val nextActive = if (current.activeProviderId == providerId) {
-                remaining.firstOrNull()?.id ?: BUILTIN_GEMINI_PROVIDER_ID
+                remaining.firstOrNull()?.id ?: NO_PAIRED_PROVIDER_ID
             } else {
                 current.activeProviderId
             }
             current.copy(
                 pairedProviders = remaining,
                 activeProviderId = nextActive,
-                connectionMode = if (nextActive == BUILTIN_GEMINI_PROVIDER_ID) {
-                    ConnectionMode.BUILTIN_GEMINI
-                } else {
-                    ConnectionMode.CUSTOM_API_KEY
-                },
+                connectionMode = ConnectionMode.CUSTOM_API_KEY,
             )
         }
     }
@@ -1252,8 +1440,13 @@ class CanvasViewModel(
     ) {
         viewModelScope.launch {
             val saved = customFontRepository.saveDrawnFont(existingId, name, glyphs, strokeWeightScale)
-            settingsRepository.updateSettings { it.copy(activeCalligraphyFontId = saved.fontId) }
-            showToast("Saved '${saved.name}' handwriting font")
+            settingsRepository.updateSettings {
+                it.copy(
+                    activeCalligraphyFontId = saved.fontId,
+                    useCalligraphyFontForMath = true,
+                )
+            }
+            showToast("Saved '${saved.name}' — active for Calligraphy & Math")
         }
     }
 
@@ -1261,8 +1454,13 @@ class CanvasViewModel(
         viewModelScope.launch {
             val res = customFontRepository.importFontFile(uri)
             res.onSuccess { font ->
-                settingsRepository.updateSettings { it.copy(activeCalligraphyFontId = font.fontId) }
-                showToast("Imported '${font.name}' font")
+                settingsRepository.updateSettings {
+                    it.copy(
+                        activeCalligraphyFontId = font.fontId,
+                        useCalligraphyFontForMath = true,
+                    )
+                }
+                showToast("Imported '${font.name}' — active for Calligraphy & Math")
             }.onFailure { err ->
                 showToast(err.localizedMessage ?: "Failed to import font file")
             }
@@ -1338,8 +1536,11 @@ class CanvasViewModel(
     }
 
     private fun savePageAsync(page: NotePageData) {
-        viewModelScope.launch {
-            noteRepository.savePage(page)
+        pendingSaveJobs[page.id]?.cancel()
+        pendingSaveJobs[page.id] = viewModelScope.launch {
+            delay(150L)
+            val latestSnapshot = _uiState.value.pages.firstOrNull { it.id == page.id } ?: page
+            noteRepository.savePage(latestSnapshot)
         }
     }
 
@@ -1354,8 +1555,8 @@ class CanvasViewModel(
     }
 
     private fun cancelPendingMathJobs() {
-        debounceJob?.cancel()
-        debounceJob = null
+        debounceJobs.values.forEach { it.cancel() }
+        debounceJobs.clear()
         calligraphyDebounceJob?.cancel()
         calligraphyDebounceJob = null
         pendingCalligraphyStrokeIds.clear()

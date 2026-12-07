@@ -182,6 +182,7 @@ data class CustomHandwritingFont(
 
 enum class PaperStyle(val label: String) {
     GRID("Grid"),
+    DOTTED("Dot Grid"),
     RULED("Ruled"),
     BLANK("Blank"),
 }
@@ -200,13 +201,12 @@ enum class EraserMode(val label: String) {
 }
 
 enum class ConnectionMode {
-    BUILTIN_GEMINI,
     CUSTOM_API_KEY,
 }
 
 enum class GeminiModelOption(val modelId: String, val displayName: String) {
-    FLASH_LITE("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
-    HYDROGEN("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+    FLASH_LITE("gemini-2.5-flash-lite", "Gemini Flash-Lite"),
+    HYDROGEN("gemini-2.5-flash", "Gemini Flash Pro"),
 }
 
 enum class AiProviderType(
@@ -217,20 +217,12 @@ enum class AiProviderType(
     val defaultAccuracyModel: String,
     val apiKeyPortalUrl: String,
 ) {
-    BUILTIN_GEMINI(
-        displayName = "Built-in Gemini",
-        badgeShort = "Gemini",
-        keyHint = "Zero setup · Firebase AI Logic",
-        defaultFastModel = "gemini-3.5-flash-lite",
-        defaultAccuracyModel = "gemini-4-hydrogen",
-        apiKeyPortalUrl = "https://aistudio.google.com/apikey",
-    ),
     GOOGLE_GEMINI(
         displayName = "Google Gemini API",
-        badgeShort = "Gemini API",
+        badgeShort = "Gemini",
         keyHint = "AIza...",
-        defaultFastModel = "gemini-3.5-flash-lite",
-        defaultAccuracyModel = "gemini-4-hydrogen",
+        defaultFastModel = "gemini-2.5-flash-lite",
+        defaultAccuracyModel = "gemini-2.5-flash",
         apiKeyPortalUrl = "https://aistudio.google.com/apikey",
     ),
     OPENAI(
@@ -292,12 +284,12 @@ data class PairedAiProvider(
     }
 }
 
-const val BUILTIN_GEMINI_PROVIDER_ID = "builtin_gemini"
+const val NO_PAIRED_PROVIDER_ID = ""
 
 data class AppSettings(
-    val connectionMode: ConnectionMode = ConnectionMode.BUILTIN_GEMINI,
+    val connectionMode: ConnectionMode = ConnectionMode.CUSTOM_API_KEY,
     val customApiKey: String = "",
-    val activeProviderId: String = BUILTIN_GEMINI_PROVIDER_ID,
+    val activeProviderId: String = NO_PAIRED_PROVIDER_ID,
     val pairedProviders: List<PairedAiProvider> = emptyList(),
     val autoFailoverEnabled: Boolean = true,
     val turboLatencyMode: Boolean = true,
@@ -308,15 +300,17 @@ data class AppSettings(
     val activeCalligraphyFontId: String = BuiltinCalligraphyFont.GREAT_VIBES.id,
     val autoCalligraphyEnabled: Boolean = true,
     val useCalligraphyFontForMath: Boolean = false,
+    val stylusOnlyMode: Boolean = false,
+    val holdToSnapShapes: Boolean = true,
 ) {
     fun activePairedProvider(): PairedAiProvider? {
-        if (activeProviderId == BUILTIN_GEMINI_PROVIDER_ID) return null
+        if (pairedProviders.isEmpty()) return null
         return pairedProviders.firstOrNull { it.id == activeProviderId }
+            ?: pairedProviders.firstOrNull()
     }
 
     fun activeProviderDisplayLabel(): String {
-        val paired = activePairedProvider()
-        return paired?.provider?.badgeShort ?: AiProviderType.BUILTIN_GEMINI.badgeShort
+        return activePairedProvider()?.provider?.badgeShort ?: "No AI Paired"
     }
 }
 
