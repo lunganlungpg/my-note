@@ -162,14 +162,14 @@ class MultiAiRestSolver {
         rawApiKey: String,
         preferredProvider: AiProviderType? = null,
     ): AutoPairResult = withContext(Dispatchers.IO) {
-        val apiKey = rawApiKey.trim()
+        val apiKey = AiProviderDetector.sanitizeApiKey(rawApiKey)
         if (apiKey.length < 10) {
             return@withContext AutoPairResult.Error("Paste a complete API key first.")
         }
 
         val prefixDetected = preferredProvider ?: AiProviderDetector.detectFromPrefix(apiKey)
 
-        // Build ordered probe list: prefix match first; if ambiguous, probe all providers cleanly
+        // Build ordered probe list: explicit/prefix match first; if ambiguous, probe all providers cleanly
         val candidates = if (prefixDetected != null) {
             listOf(prefixDetected)
         } else {
@@ -177,31 +177,77 @@ class MultiAiRestSolver {
         }
 
         var lastError = "Could not verify API key with any supported AI provider."
+        var sawOffline = false
         for (provider in candidates) {
             val probe = pingProvider(provider, apiKey)
             if (probe is AutoPairResult.Success) {
                 return@withContext probe
             } else if (probe is AutoPairResult.Error) {
+                if (probe.message.contains("Offline", ignoreCase = true) ||
+                    probe.message.contains("No internet", ignoreCase = true)
+                ) {
+                    sawOffline = true
+                }
                 lastError = probe.message
                 if (prefixDetected != null) {
                     return@withContext AutoPairResult.Error(lastError, detectedProvider = provider)
                 }
             }
         }
-        AutoPairResult.Error(lastError, detectedProvider = prefixDetected)
+        val finalMsg = when {
+            sawOffline -> "Offline — check your internet connection and try again."
+            prefixDetected == null ->
+                "Key not recognized by Gemini, OpenAI, Claude, Groq, OpenRouter, or xAI. Tap your provider chip above to see its exact error or check for typos."
+            else -> lastError
+        }
+        AutoPairResult.Error(finalMsg, detectedProvider = prefixDetected)
     }
 
     private fun pingProvider(provider: AiProviderType, apiKey: String): AutoPairResult {
+        // 1. Fast zero-quota key verification + live model discovery via GET /models where supported
+        val discovered = verifyViaModelsEndpoint(provider, apiKey)
+        if (discovered is AutoPairResult.Success) {
+            return discovered
+        }
+        // If the models endpoint explicitly rejected the key (401/403) or network is offline, stop early
+        if (discovered is AutoPairResult.Error &&
+            (discovered.message.contains("401") ||
+                discovered.message.contains("403") ||
+                discovered.message.contains("Offline") ||
+                discovered.message.contains("API_KEY_INVALID", ignoreCase = true) ||
+                discovered.message.contains("API key not valid", ignoreCase = true))
+        ) {
+            return discovered
+        }
+
+        // 2. Fallback live generation ping across candidate vision models (handles Anthropic & scoped keys)
         val candidateModels = when (provider) {
             AiProviderType.GOOGLE_GEMINI -> listOf(
                 "gemini-2.5-flash-lite",
                 "gemini-2.5-flash",
                 "gemini-2.0-flash",
-            ).distinct()
-            else -> listOf(provider.defaultFastModel)
-        }
+            )
+            AiProviderType.ANTHROPIC -> listOf(
+                "claude-3-5-haiku-latest",
+                "claude-sonnet-4-20250514",
+                "claude-3-5-sonnet-latest",
+                "claude-3-haiku-20240307",
+            )
+            AiProviderType.XAI -> listOf(
+                "grok-2-vision-1212",
+                "grok-4-fast-non-reasoning",
+                "grok-4",
+                "grok-2-vision-latest",
+            )
+            AiProviderType.GROQ -> listOf(
+                "meta-llama/llama-4-scout-17b-16e-instruct",
+                "meta-llama/llama-4-maverick-17b-128e-instruct",
+            )
+            AiProviderType.OPENAI -> listOf("gpt-4o-mini", "gpt-4o")
+            AiProviderType.OPENROUTER -> listOf("google/gemini-2.5-flash", "openai/gpt-4o-mini")
+        }.distinct()
 
-        var lastError: AutoPairResult.Error? = null
+        var lastError: AutoPairResult.Error? = discovered as? AutoPairResult.Error
         for (modelCandidate in candidateModels) {
             val startMs = SystemClock.elapsedRealtime()
             val request = buildTextPingRequest(provider, apiKey, modelCandidate)
@@ -213,6 +259,8 @@ class MultiAiRestSolver {
                         val accModel = when {
                             provider == AiProviderType.GOOGLE_GEMINI && modelCandidate == "gemini-2.5-flash-lite" -> "gemini-2.5-flash"
                             provider == AiProviderType.GOOGLE_GEMINI -> modelCandidate
+                            provider == AiProviderType.XAI -> modelCandidate
+                            provider == AiProviderType.ANTHROPIC && modelCandidate.contains("haiku") -> "claude-3-5-sonnet-latest"
                             else -> provider.defaultAccuracyModel
                         }
                         return AutoPairResult.Success(
@@ -227,8 +275,8 @@ class MultiAiRestSolver {
                             detectedProvider = provider,
                         )
                         lastError = err
-                        // Try next model candidate on 404 (model not found on this key)
-                        if (response.code != 404) return err
+                        // Stop immediately on auth failure; try alternate model on 400/404/429
+                        if (response.code == 401 || response.code == 403) return err
                     }
                 }
             } catch (e: CancellationException) {
@@ -242,6 +290,143 @@ class MultiAiRestSolver {
             }
         }
         return lastError ?: AutoPairResult.Error("Failed to verify ${provider.badgeShort} key", provider)
+    }
+
+    /**
+     * Verifies key validity via lightweight GET /models (0 tokens used, immune to free-tier 429 RPM)
+     * and dynamically picks the best available vision model enabled on the account.
+     */
+    private fun verifyViaModelsEndpoint(provider: AiProviderType, apiKey: String): AutoPairResult? {
+        if (provider == AiProviderType.ANTHROPIC) return null
+        val startMs = SystemClock.elapsedRealtime()
+        val request = when (provider) {
+            AiProviderType.GOOGLE_GEMINI -> Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey&pageSize=100")
+                .get()
+                .build()
+            AiProviderType.OPENAI -> Request.Builder()
+                .url("https://api.openai.com/v1/models")
+                .header("Authorization", "Bearer $apiKey")
+                .get()
+                .build()
+            AiProviderType.GROQ -> Request.Builder()
+                .url("https://api.groq.com/openai/v1/models")
+                .header("Authorization", "Bearer $apiKey")
+                .get()
+                .build()
+            AiProviderType.OPENROUTER -> Request.Builder()
+                .url("https://openrouter.ai/api/v1/auth/key")
+                .header("Authorization", "Bearer $apiKey")
+                .get()
+                .build()
+            AiProviderType.XAI -> Request.Builder()
+                .url("https://api.x.ai/v1/models")
+                .header("Authorization", "Bearer $apiKey")
+                .get()
+                .build()
+            AiProviderType.ANTHROPIC -> return null
+        }
+
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val elapsed = SystemClock.elapsedRealtime() - startMs
+                if (!response.isSuccessful) {
+                    return AutoPairResult.Error(
+                        message = mapHttpError(provider, response.code, body),
+                        detectedProvider = provider,
+                    )
+                }
+                val availableIds = extractModelIds(provider, body)
+                val (fastModel, accModel) = chooseBestModels(provider, availableIds)
+                AutoPairResult.Success(
+                    provider = provider,
+                    fastModelId = fastModel,
+                    accuracyModelId = accModel,
+                    latencyMs = elapsed,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UnknownHostException) {
+            AutoPairResult.Error("Offline — no internet connection", provider)
+        } catch (e: SocketTimeoutException) {
+            null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun extractModelIds(provider: AiProviderType, body: String): Set<String> {
+        return runCatching {
+            val root = JSONObject(body)
+            val ids = HashSet<String>()
+            when (provider) {
+                AiProviderType.GOOGLE_GEMINI -> {
+                    val arr = root.optJSONArray("models") ?: return emptySet()
+                    for (i in 0 until arr.length()) {
+                        val name = arr.optJSONObject(i)?.optString("name", "").orEmpty()
+                        if (name.isNotBlank()) ids.add(name.removePrefix("models/"))
+                    }
+                }
+                else -> {
+                    val arr = root.optJSONArray("data") ?: return emptySet()
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optJSONObject(i)?.optString("id", "").orEmpty()
+                        if (id.isNotBlank()) ids.add(id)
+                    }
+                }
+            }
+            ids
+        }.getOrDefault(emptySet())
+    }
+
+    private fun chooseBestModels(provider: AiProviderType, available: Set<String>): Pair<String, String> {
+        fun firstAvailable(preferred: List<String>, fallback: String): String {
+            if (available.isEmpty()) return fallback
+            return preferred.firstOrNull { it in available } ?: fallback
+        }
+        return when (provider) {
+            AiProviderType.GOOGLE_GEMINI -> {
+                val fast = firstAvailable(
+                    listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"),
+                    provider.defaultFastModel,
+                )
+                val acc = firstAvailable(
+                    listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", fast),
+                    provider.defaultAccuracyModel,
+                )
+                fast to acc
+            }
+            AiProviderType.XAI -> {
+                val fast = firstAvailable(
+                    listOf("grok-2-vision-1212", "grok-4-fast-non-reasoning", "grok-4", "grok-2-vision-latest"),
+                    provider.defaultFastModel,
+                )
+                val acc = firstAvailable(
+                    listOf("grok-4", "grok-2-vision-1212", fast),
+                    fast,
+                )
+                fast to acc
+            }
+            AiProviderType.GROQ -> {
+                val fast = firstAvailable(
+                    listOf("meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"),
+                    provider.defaultFastModel,
+                )
+                val acc = firstAvailable(
+                    listOf("meta-llama/llama-4-maverick-17b-128e-instruct", fast),
+                    provider.defaultAccuracyModel,
+                )
+                fast to acc
+            }
+            AiProviderType.OPENAI -> {
+                val fast = firstAvailable(listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"), provider.defaultFastModel)
+                val acc = firstAvailable(listOf("gpt-4o", "gpt-4.1", fast), provider.defaultAccuracyModel)
+                fast to acc
+            }
+            else -> provider.defaultFastModel to provider.defaultAccuracyModel
+        }
     }
 
     private sealed interface RawTextResult {
@@ -591,8 +776,13 @@ class MultiAiRestSolver {
     private fun mapHttpError(provider: AiProviderType, code: Int, body: String): String {
         val apiMsg = runCatching {
             val obj = JSONObject(body)
-            obj.optJSONObject("error")?.optString("message", "")
-                ?.ifBlank { obj.optString("message", "") }
+            val errObj = obj.optJSONObject("error")
+            val fromObj = errObj?.optString("message", "").orEmpty()
+            val fromStr = if (errObj == null) obj.optString("error", "") else ""
+            val fromMsg = obj.optString("message", "")
+            listOf(fromObj, fromStr, fromMsg)
+                .firstOrNull { it.isNotBlank() && it != "null" }
+                .orEmpty()
         }.getOrNull().orEmpty()
 
         return when (code) {

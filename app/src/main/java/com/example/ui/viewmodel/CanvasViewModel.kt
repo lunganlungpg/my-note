@@ -1506,18 +1506,18 @@ class CanvasViewModel(
     }
 
     fun autoPairApiKey(apiKey: String, preferredProvider: AiProviderType? = null) {
+        val cleanKey = com.example.ai.AiProviderDetector.sanitizeApiKey(apiKey)
         _uiState.update { it.copy(connectionTestState = ConnectionTestUiState.Testing) }
         viewModelScope.launch {
-            when (val result = mathSolver.autoDetectAndPairKey(apiKey, preferredProvider)) {
+            when (val result = mathSolver.autoDetectAndPairKey(cleanKey, preferredProvider)) {
                 is AutoPairResult.Success -> {
-                    val trimmedKey = apiKey.trim()
                     val existing = settings.value.pairedProviders.firstOrNull {
                         it.provider == result.provider
                     }
                     val paired = PairedAiProvider(
                         id = existing?.id ?: UUID.randomUUID().toString(),
                         provider = result.provider,
-                        apiKey = trimmedKey,
+                        apiKey = cleanKey,
                         fastModelId = result.fastModelId,
                         accuracyModelId = result.accuracyModelId,
                         lastLatencyMs = result.latencyMs,

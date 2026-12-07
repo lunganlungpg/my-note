@@ -68,11 +68,39 @@ interface MathSolverEngine {
 
 object AiProviderDetector {
     /**
+     * Cleans common copy-paste artifacts from API keys: surrounding quotes, "Bearer ",
+     * env-var prefixes like "GEMINI_API_KEY=", whitespace, newlines, and zero-width chars.
+     */
+    fun sanitizeApiKey(rawKey: String): String {
+        var key = rawKey
+            .replace(Regex("[\\u200B-\\u200D\\uFEFF\\r\\n\\t]"), "")
+            .trim()
+        // Strip leading "export KEY=" or "GEMINI_API_KEY=" style prefixes
+        val eqIdx = key.indexOf('=')
+        if (eqIdx in 1..40 && !key.startsWith("AIza") && !key.startsWith("sk-") && !key.startsWith("gsk_") && !key.startsWith("xai-")) {
+            val left = key.substring(0, eqIdx).trim()
+            if (left.matches(Regex("[A-Za-z0-9_\\-\\s]+"))) {
+                key = key.substring(eqIdx + 1).trim()
+            }
+        }
+        // Strip leading "Bearer " or "x-api-key:"
+        if (key.startsWith("Bearer ", ignoreCase = true)) {
+            key = key.substring(7).trim()
+        }
+        key = key.trim().trim('"', '\'', '`').trim()
+        // Remove any stray internal spaces from broken line wraps
+        if (key.contains(' ')) {
+            key = key.replace(" ", "")
+        }
+        return key
+    }
+
+    /**
      * Instant zero-latency API key fingerprinting based on known provider prefixes.
      * Returns null if prefix is ambiguous (in which case auto-pair probes candidate endpoints).
      */
     fun detectFromPrefix(rawKey: String): AiProviderType? {
-        val key = rawKey.trim()
+        val key = sanitizeApiKey(rawKey)
         if (key.length < 8) return null
         return when {
             key.startsWith("AIza") -> AiProviderType.GOOGLE_GEMINI

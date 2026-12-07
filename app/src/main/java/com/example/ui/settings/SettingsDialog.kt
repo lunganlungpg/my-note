@@ -100,6 +100,7 @@ fun SettingsDialog(
 ) {
     var apiKeyDraft by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
+    var manualProvider by remember { mutableStateOf<AiProviderType?>(null) }
     var autoSolve by remember(settings) { mutableStateOf(settings.autoSolveEnabled) }
     var turboMode by remember(settings) { mutableStateOf(settings.turboLatencyMode) }
     var autoFailover by remember(settings) { mutableStateOf(settings.autoFailoverEnabled) }
@@ -112,6 +113,7 @@ fun SettingsDialog(
     val detectedProvider = remember(apiKeyDraft) {
         AiProviderDetector.detectFromPrefix(apiKeyDraft)
     }
+    val effectiveProvider = manualProvider ?: detectedProvider
 
     Dialog(
         onDismissRequest = {
@@ -221,6 +223,44 @@ fun SettingsDialog(
                                         .testTag("api_key_input"),
                                 )
 
+                                // Optional Provider Picker Chips (Auto-detect by default, or tap a specific provider)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilterChip(
+                                        selected = manualProvider == null,
+                                        onClick = {
+                                            manualProvider = null
+                                            onResetConnectionTest()
+                                        },
+                                        label = { Text("Auto", style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = CobaltContainer,
+                                            selectedLabelColor = CobaltOnContainer,
+                                        ),
+                                        modifier = Modifier.testTag("provider_chip_auto"),
+                                    )
+                                    AiProviderDetector.externalProviders.forEach { prov ->
+                                        FilterChip(
+                                            selected = manualProvider == prov,
+                                            onClick = {
+                                                manualProvider = prov
+                                                onResetConnectionTest()
+                                            },
+                                            label = { Text(prov.badgeShort, style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = CobaltContainer,
+                                                selectedLabelColor = CobaltOnContainer,
+                                            ),
+                                            modifier = Modifier.testTag("provider_chip_${prov.name.lowercase()}"),
+                                        )
+                                    }
+                                }
+
                                 // Instant Live Provider Detection Badge + Test & Auto-Pair Button
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -229,7 +269,7 @@ fun SettingsDialog(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (detectedProvider != null) CobaltContainer else StudioSurface,
+                                        color = if (effectiveProvider != null) CobaltContainer else StudioSurface,
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -239,21 +279,24 @@ fun SettingsDialog(
                                             Icon(
                                                 imageVector = Icons.Filled.Key,
                                                 contentDescription = null,
-                                                tint = if (detectedProvider != null) CobaltPrimary else SlateInkMuted,
+                                                tint = if (effectiveProvider != null) CobaltPrimary else SlateInkMuted,
                                                 modifier = Modifier.size(14.dp),
                                             )
                                             Text(
-                                                text = detectedProvider?.let { "${it.displayName} detected" }
-                                                    ?: "Auto-detects AI provider",
+                                                text = when {
+                                                    manualProvider != null -> "${manualProvider!!.displayName} selected"
+                                                    detectedProvider != null -> "${detectedProvider.displayName} detected"
+                                                    else -> "Auto-detects AI provider"
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (detectedProvider != null) CobaltOnContainer else SlateInkMuted,
+                                                color = if (effectiveProvider != null) CobaltOnContainer else SlateInkMuted,
                                             )
                                         }
                                     }
 
                                     Button(
-                                        onClick = { onAutoPairKey(apiKeyDraft, detectedProvider) },
-                                        enabled = apiKeyDraft.trim().length >= 8 &&
+                                        onClick = { onAutoPairKey(apiKeyDraft, effectiveProvider) },
+                                        enabled = AiProviderDetector.sanitizeApiKey(apiKeyDraft).length >= 8 &&
                                             connectionTestState !is ConnectionTestUiState.Testing,
                                         colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
                                         modifier = Modifier.testTag("test_connection_button"),

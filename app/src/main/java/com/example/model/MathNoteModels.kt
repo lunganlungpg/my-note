@@ -261,8 +261,8 @@ enum class AiProviderType(
         displayName = "xAI Grok",
         badgeShort = "Grok",
         keyHint = "xai-...",
-        defaultFastModel = "grok-2-vision-latest",
-        defaultAccuracyModel = "grok-2-vision-latest",
+        defaultFastModel = "grok-2-vision-1212",
+        defaultAccuracyModel = "grok-2-vision-1212",
         apiKeyPortalUrl = "https://console.x.ai/",
     ),
 }
