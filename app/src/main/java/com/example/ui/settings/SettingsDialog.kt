@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -45,6 +46,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,11 +91,14 @@ fun SettingsDialog(
     settings: AppSettings,
     currentPaperStyle: PaperStyle,
     connectionTestState: ConnectionTestUiState,
+    scanningProviderId: String? = null,
     onDismiss: () -> Unit,
     onSaveSettings: (AppSettings) -> Unit,
     onSelectPaperStyle: (PaperStyle) -> Unit,
     onAutoPairKey: (String, AiProviderType?) -> Unit,
     onSelectActiveProvider: (String) -> Unit,
+    onSelectModelForProvider: (String, String) -> Unit = { _, _ -> },
+    onScanModelsForProvider: (String) -> Unit = {},
     onRemovePairedProvider: (String) -> Unit,
     onResetConnectionTest: () -> Unit,
     onOpenFontStudio: () -> Unit,
@@ -114,6 +119,14 @@ fun SettingsDialog(
         AiProviderDetector.detectFromPrefix(apiKeyDraft)
     }
     val effectiveProvider = manualProvider ?: detectedProvider
+
+    // Clear input automatically after a successful pair so adding a 2nd/3rd backup key is effortless
+    LaunchedEffect(connectionTestState) {
+        if (connectionTestState is ConnectionTestUiState.Success) {
+            apiKeyDraft = ""
+            manualProvider = null
+        }
+    }
 
     Dialog(
         onDismissRequest = {
@@ -401,6 +414,12 @@ fun SettingsDialog(
 
                         settings.pairedProviders.forEach { paired ->
                             val isActive = settings.activeProviderId == paired.id
+                            val isScanning = scanningProviderId == paired.id
+                            val modelsForKey = remember(paired.availableModels, paired.fastModelId, paired.accuracyModelId) {
+                                paired.availableModels.ifEmpty {
+                                    listOf(paired.fastModelId, paired.accuracyModelId).filter { it.isNotBlank() }.distinct()
+                                }
+                            }
                             Surface(
                                 onClick = { onSelectActiveProvider(paired.id) },
                                 shape = RoundedCornerShape(14.dp),
@@ -411,57 +430,142 @@ fun SettingsDialog(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("provider_card_${paired.provider.name.lowercase()}"),
+                                    .testTag("provider_card_${paired.id}"),
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    RadioButton(
-                                        selected = isActive,
-                                        onClick = { onSelectActiveProvider(paired.id) },
-                                        colors = RadioButtonDefaults.colors(selectedColor = CobaltPrimary),
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(
-                                                text = paired.provider.displayName,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = SlateInk,
-                                            )
-                                            if (paired.lastLatencyMs > 0L) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = isActive,
+                                            onClick = { onSelectActiveProvider(paired.id) },
+                                            colors = RadioButtonDefaults.colors(selectedColor = CobaltPrimary),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = paired.displayLabel(settings.pairedProviders),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = SlateInk,
+                                                )
+                                                if (paired.lastLatencyMs > 0L) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = EmeraldContainer,
+                                                    ) {
+                                                        Text(
+                                                            text = "${paired.lastLatencyMs}ms",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                            color = EmeraldSuccess,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                        )
+                                                    }
+                                                }
                                                 Surface(
                                                     shape = RoundedCornerShape(8.dp),
-                                                    color = EmeraldContainer,
+                                                    color = StudioSurface,
                                                 ) {
                                                     Text(
-                                                        text = "${paired.lastLatencyMs}ms",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                                        color = EmeraldSuccess,
+                                                        text = if (modelsForKey.size == 1) "1 model" else "${modelsForKey.size} models",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = SlateInkMuted,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                                     )
                                                 }
                                             }
+                                            val modeDesc = if (paired.selectedModelId.isBlank()) {
+                                                "Auto (${paired.effectiveFastModel()})"
+                                            } else {
+                                                "Manual: ${paired.selectedModelId}"
+                                            }
+                                            Text(
+                                                text = "$modeDesc · ${paired.maskedKey()}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SlateInkMuted,
+                                            )
                                         }
-                                        Text(
-                                            text = "${paired.fastModelId} · ${paired.maskedKey()}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = SlateInkMuted,
-                                        )
+                                        IconButton(
+                                            onClick = { onScanModelsForProvider(paired.id) },
+                                            enabled = scanningProviderId == null,
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .testTag("scan_models_${paired.id}"),
+                                        ) {
+                                            if (isScanning) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = CobaltPrimary,
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Refresh,
+                                                    contentDescription = stringResource(R.string.cd_scan_models),
+                                                    tint = CobaltPrimary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { onRemovePairedProvider(paired.id) },
+                                            modifier = Modifier.size(38.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = "Remove paired AI",
+                                                tint = TargetRed,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
-                                    IconButton(
-                                        onClick = { onRemovePairedProvider(paired.id) },
-                                        modifier = Modifier.size(38.dp),
+
+                                    // Per-Key Auto / Manual Responsive Model Selector Row
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp)
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = "Remove paired AI",
-                                            tint = TargetRed,
-                                            modifier = Modifier.size(18.dp),
+                                        FilterChip(
+                                            selected = paired.selectedModelId.isBlank(),
+                                            onClick = { onSelectModelForProvider(paired.id, "") },
+                                            label = {
+                                                Text(
+                                                    text = "Auto (Best)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = CobaltPrimary,
+                                                selectedLabelColor = Color.White,
+                                            ),
+                                            modifier = Modifier.testTag("model_chip_auto_${paired.id}"),
                                         )
+                                        modelsForKey.forEach { modelId ->
+                                            FilterChip(
+                                                selected = paired.selectedModelId == modelId,
+                                                onClick = { onSelectModelForProvider(paired.id, modelId) },
+                                                label = {
+                                                    Text(
+                                                        text = modelId.removePrefix("models/").removePrefix("meta-llama/"),
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                    )
+                                                },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = CobaltPrimary,
+                                                    selectedLabelColor = Color.White,
+                                                ),
+                                                modifier = Modifier.testTag("model_chip_${paired.id}_$modelId"),
+                                            )
+                                        }
                                     }
                                 }
                             }

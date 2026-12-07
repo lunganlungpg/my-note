@@ -97,6 +97,7 @@ data class CanvasUiState(
     val editingCalligraphyItemId: String? = null,
     val toastMessage: String? = null,
     val connectionTestState: ConnectionTestUiState = ConnectionTestUiState.Idle,
+    val scanningProviderId: String? = null,
 ) {
     val currentPage: NotePageData?
         get() = pages.getOrNull(currentPageIndex)
@@ -1511,35 +1512,54 @@ class CanvasViewModel(
         viewModelScope.launch {
             when (val result = mathSolver.autoDetectAndPairKey(cleanKey, preferredProvider)) {
                 is AutoPairResult.Success -> {
+                    // Deduplicate by exact API key so users can pair MULTIPLE keys for the same provider!
                     val existing = settings.value.pairedProviders.firstOrNull {
-                        it.provider == result.provider
+                        it.apiKey == cleanKey
+                    }
+                    val discoveredModels = result.availableModels.ifEmpty {
+                        listOf(result.fastModelId, result.accuracyModelId).distinct()
                     }
                     val paired = PairedAiProvider(
                         id = existing?.id ?: UUID.randomUUID().toString(),
                         provider = result.provider,
                         apiKey = cleanKey,
+                        label = existing?.label.orEmpty(),
                         fastModelId = result.fastModelId,
                         accuracyModelId = result.accuracyModelId,
+                        availableModels = discoveredModels,
+                        selectedModelId = existing?.selectedModelId.orEmpty(),
                         lastLatencyMs = result.latencyMs,
                         isVerified = true,
                         pairedAt = System.currentTimeMillis(),
                     )
+                    var updatedList: List<PairedAiProvider> = emptyList()
                     settingsRepository.updateSettings { current ->
-                        val nextList = current.pairedProviders.filterNot { it.id == paired.id } + paired
+                        val nextList = if (existing != null) {
+                            current.pairedProviders.map { if (it.id == paired.id) paired else it }
+                        } else {
+                            current.pairedProviders + paired
+                        }
+                        updatedList = nextList
                         current.copy(
                             connectionMode = ConnectionMode.CUSTOM_API_KEY,
                             activeProviderId = paired.id,
                             pairedProviders = nextList,
                         )
                     }
+                    val modelCountLabel = if (discoveredModels.size == 1) {
+                        "1 responsive model"
+                    } else {
+                        "${discoveredModels.size} responsive models"
+                    }
+                    val keyBadge = paired.shortBadge(updatedList)
                     _uiState.update {
                         it.copy(
                             connectionTestState = ConnectionTestUiState.Success(
-                                message = "Paired ${result.provider.displayName} (${result.fastModelId}) · ${result.latencyMs} ms",
+                                message = "Paired $keyBadge · $modelCountLabel (${result.fastModelId}) · ${result.latencyMs} ms",
                                 pairedProvider = paired,
                             ),
                             lastSolveLatencyMs = result.latencyMs,
-                            lastSolveProvider = result.provider.badgeShort,
+                            lastSolveProvider = keyBadge,
                         )
                     }
                 }
@@ -1548,6 +1568,71 @@ class CanvasViewModel(
                         it.copy(connectionTestState = ConnectionTestUiState.Error(result.message))
                     }
                 }
+            }
+        }
+    }
+
+    fun selectModelForProvider(providerId: String, modelId: String) {
+        val cleanModel = modelId.trim()
+        settingsRepository.updateSettings { current ->
+            val updated = current.pairedProviders.map { prov ->
+                if (prov.id == providerId) {
+                    prov.copy(
+                        selectedModelId = cleanModel,
+                        fastModelId = if (cleanModel.isNotBlank()) cleanModel else prov.availableModels.firstOrNull() ?: prov.fastModelId,
+                    )
+                } else {
+                    prov
+                }
+            }
+            current.copy(pairedProviders = updated)
+        }
+    }
+
+    fun scanModelsForProvider(providerId: String) {
+        val target = settings.value.pairedProviders.firstOrNull { it.id == providerId } ?: return
+        if (_uiState.value.scanningProviderId != null) return
+        _uiState.update { it.copy(scanningProviderId = providerId) }
+        viewModelScope.launch {
+            try {
+                when (val scan = mathSolver.discoverResponsiveModels(target.provider, target.apiKey)) {
+                    is com.example.ai.ModelScanResult.Success -> {
+                        settingsRepository.updateSettings { current ->
+                            val updated = current.pairedProviders.map { prov ->
+                                if (prov.id == providerId) {
+                                    val keepSelection = if (prov.selectedModelId in scan.responsiveModels) {
+                                        prov.selectedModelId
+                                    } else {
+                                        ""
+                                    }
+                                    prov.copy(
+                                        fastModelId = scan.fastModelId,
+                                        accuracyModelId = scan.accuracyModelId,
+                                        availableModels = scan.responsiveModels,
+                                        selectedModelId = keepSelection,
+                                        lastLatencyMs = scan.fastestLatencyMs,
+                                    )
+                                } else {
+                                    prov
+                                }
+                            }
+                            current.copy(pairedProviders = updated)
+                        }
+                        val count = scan.responsiveModels.size
+                        showToast(
+                            if (count == 1) {
+                                "Found 1 responsive model (${scan.fastModelId})"
+                            } else {
+                                "Found $count responsive models · fastest: ${scan.fastModelId}"
+                            },
+                        )
+                    }
+                    is com.example.ai.ModelScanResult.Error -> {
+                        showToast(scan.message)
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(scanningProviderId = null) }
             }
         }
     }

@@ -36,6 +36,7 @@ sealed interface AutoPairResult {
         val provider: AiProviderType,
         val fastModelId: String,
         val accuracyModelId: String,
+        val availableModels: List<String> = emptyList(),
         val latencyMs: Long,
     ) : AutoPairResult
 
@@ -43,6 +44,17 @@ sealed interface AutoPairResult {
         val message: String,
         val detectedProvider: AiProviderType? = null,
     ) : AutoPairResult
+}
+
+sealed interface ModelScanResult {
+    data class Success(
+        val responsiveModels: List<String>,
+        val fastModelId: String,
+        val accuracyModelId: String,
+        val fastestLatencyMs: Long,
+    ) : ModelScanResult
+
+    data class Error(val message: String) : ModelScanResult
 }
 
 interface MathSolverEngine {
@@ -62,6 +74,11 @@ interface MathSolverEngine {
         apiKey: String,
         preferredProvider: AiProviderType? = null,
     ): AutoPairResult
+
+    suspend fun discoverResponsiveModels(
+        provider: AiProviderType,
+        apiKey: String,
+    ): ModelScanResult
 
     fun resetNetworkConnections() {}
 }

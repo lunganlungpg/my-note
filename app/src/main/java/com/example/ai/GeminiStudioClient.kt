@@ -35,7 +35,7 @@ enum class GeminiChatModel(
     CARBON("gemini-4-carbon", "4 Carbon", "Deep reasoning"),
     NEON("gemini-4-neon", "4 Neon", "Complex interactive"),
     HYDROGEN("gemini-4-hydrogen", "4 Hydrogen", "General tasks"),
-    FLASH_LITE("gemini-3.1-flash-lite", "3.1 Flash-Lite", "Ultra-fast"),
+    FLASH_LITE("gemini-3.5-flash-lite", "3.5 Flash-Lite", "Ultra-fast"),
 }
 
 enum class ChatRolePreset(
@@ -153,15 +153,20 @@ class GeminiStudioClient {
         }
 
         val err = firstAttempt as InternalChatResp.Error
-        if (err.httpCode == 404 && !fallbackModelId.isNullOrBlank() && fallbackModelId != modelId) {
-            Log.w(STUDIO_TAG, "Model $modelId returned 404 on this key; retrying with $fallbackModelId")
-            val retry = executeChatCall(cleanKey, fallbackModelId, systemInstruction, history)
-            if (retry is InternalChatResp.Success) {
-                return@withContext GeminiChatResult.Success(
-                    replyText = retry.text,
-                    modelUsed = fallbackModelId,
-                    latencyMs = SystemClock.elapsedRealtime() - startMs,
-                )
+        if (err.httpCode == 404) {
+            val fallbacks = listOfNotNull(fallbackModelId, "gemini-3.5-flash-lite", "gemini-4-hydrogen")
+                .filter { it.isNotBlank() && it != modelId && !it.startsWith("gemini-2.") }
+                .distinct()
+            for (alt in fallbacks) {
+                Log.w(STUDIO_TAG, "Model $modelId returned 404 on this key; retrying with $alt")
+                val retry = executeChatCall(cleanKey, alt, systemInstruction, history)
+                if (retry is InternalChatResp.Success) {
+                    return@withContext GeminiChatResult.Success(
+                        replyText = retry.text,
+                        modelUsed = alt,
+                        latencyMs = SystemClock.elapsedRealtime() - startMs,
+                    )
+                }
             }
         }
         GeminiChatResult.Error(err.message)

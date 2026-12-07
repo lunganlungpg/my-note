@@ -76,7 +76,23 @@ class EncryptedSettingsRepository(context: Context) {
         val debounce = prefs.getLong(KEY_DEBOUNCE_MS, 450L).coerceIn(200L, 1800L)
         val legacyApiKey = readDecryptedApiKey()
 
-        var pairedProviders = readDecryptedPairedProviders()
+        var pairedProviders = readDecryptedPairedProviders().map { prov ->
+            if (prov.provider == AiProviderType.GOOGLE_GEMINI) {
+                val upgradedFast = if (prov.fastModelId.startsWith("gemini-1.") || prov.fastModelId.startsWith("gemini-2.")) {
+                    AiProviderType.GOOGLE_GEMINI.defaultFastModel
+                } else {
+                    prov.fastModelId
+                }
+                val upgradedAcc = if (prov.accuracyModelId.startsWith("gemini-1.") || prov.accuracyModelId.startsWith("gemini-2.")) {
+                    AiProviderType.GOOGLE_GEMINI.defaultAccuracyModel
+                } else {
+                    prov.accuracyModelId
+                }
+                prov.copy(fastModelId = upgradedFast, accuracyModelId = upgradedAcc)
+            } else {
+                prov
+            }
+        }
         var activeProviderId = prefs.getString(KEY_ACTIVE_PROVIDER_ID, null)
 
         // Seamless migration from v3 single custom Gemini API key -> v4 Multi-AI Paired Provider list
@@ -167,13 +183,18 @@ class EncryptedSettingsRepository(context: Context) {
     private fun encodePairedProviders(list: List<PairedAiProvider>): String {
         val arr = JSONArray()
         for (item in list) {
+            val modelsArr = JSONArray()
+            item.availableModels.forEach { modelsArr.put(it) }
             arr.put(
                 JSONObject()
                     .put("id", item.id)
                     .put("provider", item.provider.name)
                     .put("apiKey", item.apiKey)
+                    .put("label", item.label)
                     .put("fastModelId", item.fastModelId)
                     .put("accuracyModelId", item.accuracyModelId)
+                    .put("availableModels", modelsArr)
+                    .put("selectedModelId", item.selectedModelId)
                     .put("lastLatencyMs", item.lastLatencyMs)
                     .put("isVerified", item.isVerified)
                     .put("pairedAt", item.pairedAt),
@@ -196,13 +217,24 @@ class EncryptedSettingsRepository(context: Context) {
                 }.getOrNull() ?: continue
                 val key = obj.optString("apiKey", "").trim()
                 if (key.isEmpty()) continue
+                val modelsList = mutableListOf<String>()
+                val modelsArr = obj.optJSONArray("availableModels")
+                if (modelsArr != null) {
+                    for (m in 0 until modelsArr.length()) {
+                        val modelId = modelsArr.optString(m, "").trim()
+                        if (modelId.isNotBlank()) modelsList.add(modelId)
+                    }
+                }
                 result.add(
                     PairedAiProvider(
                         id = obj.optString("id", UUID.randomUUID().toString()),
                         provider = providerType,
                         apiKey = key,
+                        label = obj.optString("label", ""),
                         fastModelId = obj.optString("fastModelId", providerType.defaultFastModel),
                         accuracyModelId = obj.optString("accuracyModelId", providerType.defaultAccuracyModel),
+                        availableModels = modelsList,
+                        selectedModelId = obj.optString("selectedModelId", ""),
                         lastLatencyMs = obj.optLong("lastLatencyMs", 0L),
                         isVerified = obj.optBoolean("isVerified", true),
                         pairedAt = obj.optLong("pairedAt", System.currentTimeMillis()),

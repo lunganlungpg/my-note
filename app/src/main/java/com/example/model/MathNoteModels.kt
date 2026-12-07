@@ -205,8 +205,8 @@ enum class ConnectionMode {
 }
 
 enum class GeminiModelOption(val modelId: String, val displayName: String) {
-    FLASH_LITE("gemini-2.5-flash-lite", "Gemini Flash-Lite"),
-    HYDROGEN("gemini-2.5-flash", "Gemini Flash Pro"),
+    FLASH_LITE("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
+    HYDROGEN("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
 }
 
 enum class AiProviderType(
@@ -221,8 +221,8 @@ enum class AiProviderType(
         displayName = "Google Gemini API",
         badgeShort = "Gemini",
         keyHint = "AIza...",
-        defaultFastModel = "gemini-2.5-flash-lite",
-        defaultAccuracyModel = "gemini-2.5-flash",
+        defaultFastModel = "gemini-3.5-flash-lite",
+        defaultAccuracyModel = "gemini-4-hydrogen",
         apiKeyPortalUrl = "https://aistudio.google.com/apikey",
     ),
     OPENAI(
@@ -271,8 +271,11 @@ data class PairedAiProvider(
     val id: String,
     val provider: AiProviderType,
     val apiKey: String,
+    val label: String = "",
     val fastModelId: String = provider.defaultFastModel,
     val accuracyModelId: String = provider.defaultAccuracyModel,
+    val availableModels: List<String> = emptyList(),
+    val selectedModelId: String = "", // Empty = Auto (fastest responsive model)
     val lastLatencyMs: Long = 0L,
     val isVerified: Boolean = true,
     val pairedAt: Long = System.currentTimeMillis(),
@@ -281,6 +284,30 @@ data class PairedAiProvider(
         val clean = apiKey.trim()
         if (clean.length <= 10) return "••••••"
         return "${clean.take(6)}••••${clean.takeLast(4)}"
+    }
+
+    fun effectiveFastModel(): String =
+        selectedModelId.ifBlank { availableModels.firstOrNull() ?: fastModelId }
+
+    fun displayLabel(allProviders: List<PairedAiProvider>): String {
+        if (label.isNotBlank()) return label
+        val sameType = allProviders.filter { it.provider == provider }
+        return if (sameType.size > 1) {
+            val idx = sameType.indexOfFirst { it.id == id }.coerceAtLeast(0) + 1
+            "${provider.displayName} #$idx"
+        } else {
+            provider.displayName
+        }
+    }
+
+    fun shortBadge(allProviders: List<PairedAiProvider>): String {
+        val sameType = allProviders.filter { it.provider == provider }
+        return if (sameType.size > 1) {
+            val idx = sameType.indexOfFirst { it.id == id }.coerceAtLeast(0) + 1
+            "${provider.badgeShort} #$idx"
+        } else {
+            provider.badgeShort
+        }
     }
 }
 
@@ -310,7 +337,8 @@ data class AppSettings(
     }
 
     fun activeProviderDisplayLabel(): String {
-        return activePairedProvider()?.provider?.badgeShort ?: "No AI Paired"
+        val active = activePairedProvider() ?: return "No AI Paired"
+        return active.shortBadge(pairedProviders)
     }
 }
 

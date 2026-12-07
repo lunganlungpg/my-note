@@ -58,12 +58,12 @@
 
     <!-- Multi-AI & Speed Settings -->
     <string name="settings_multiai_section">Multi-AI Provider Hub</string>
-    <string name="settings_multiai_desc">Paste any Gemini, OpenAI, Claude, Groq, OpenRouter, or xAI key. It auto-detects, tests latency, encrypts on device, and pairs immediately.</string>
+    <string name="settings_multiai_desc">Add one or multiple API keys (even multiple Gemini keys). Each key scans for responsive models automatically, lets you pick a model manually, and rotates automatically when a model or key runs out.</string>
     <string name="settings_pair_key_label">Paste Any AI API Key</string>
     <string name="settings_pair_key_placeholder">AIza… / sk-… / sk-ant-… / gsk_…</string>
     <string name="settings_mode_builtin">Built-in Gemini</string>
-    <string name="settings_failover_title">Smart Multi-AI Auto-Failover</string>
-    <string name="settings_failover_desc">Automatically switches to your next fastest paired AI if one hits a limit or timeout</string>
+    <string name="settings_failover_title">Smart Multi-Model &amp; Multi-Key Failover</string>
+    <string name="settings_failover_desc">Automatically rotates to the next responsive model or backup API key when one runs out of quota or times out</string>
     <string name="settings_speed_section">Real-Time Latency &amp; Solving</string>
     <string name="settings_turbo_title">Turbo Low-Latency Mode</string>
     <string name="settings_turbo_desc">Uses minimal thinking budget, compact crops, and adaptive fast debounce</string>
@@ -124,4 +124,5 @@
     <string name="cd_back_to_canvas">Back to note</string>
     <string name="action_solve_all_equals">Solve =</string>
     <string name="cd_solve_all_equals">Scan and solve all equations on this page</string>
+    <string name="cd_scan_models">Scan responsive models for this API key</string>
 </resources>
