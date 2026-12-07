@@ -27,12 +27,12 @@ import kotlin.math.min
  */
 object ContextBitmapRenderer {
 
-    private const val FAST_MAX_WIDTH_PX = 720
-    private const val FAST_MAX_HEIGHT_PX = 960
-    private const val FULL_MAX_WIDTH_PX = 960
-    private const val FULL_MAX_HEIGHT_PX = 1280
-    private const val OCR_MAX_WIDTH_PX = 600
-    private const val OCR_MAX_HEIGHT_PX = 380
+    private const val FAST_MAX_WIDTH_PX = 1024
+    private const val FAST_MAX_HEIGHT_PX = 1024
+    private const val FULL_MAX_WIDTH_PX = 1280
+    private const val FULL_MAX_HEIGHT_PX = 1440
+    private const val OCR_MAX_WIDTH_PX = 640
+    private const val OCR_MAX_HEIGHT_PX = 400
     private const val PADDING_PX = 24f
     private const val TARGET_RED_COLOR = 0xFFE53935.toInt()
 
@@ -49,15 +49,15 @@ object ContextBitmapRenderer {
         val inkStrokes = allStrokes.filter { !it.isHighlighter }
         if (inkStrokes.isEmpty()) return null
 
-        val safeLine = lineHeight.coerceIn(36f, 220f)
+        val safeLine = lineHeight.coerceIn(32f, 220f)
         val maxW = if (fastMode && !fullPageContext) FAST_MAX_WIDTH_PX else FULL_MAX_WIDTH_PX
         val maxH = if (fastMode && !fullPageContext) FAST_MAX_HEIGHT_PX else FULL_MAX_HEIGHT_PX
         val availableW = maxW - 2f * PADDING_PX
         val availableH = maxH - 2f * PADDING_PX
 
-        // Minimum scale so the target equation line stays crisp & unmistakable to vision models
-        val minReadableLinePx = if (fullPageContext) 26f else 36f
-        val minAllowedScale = (minReadableLinePx / safeLine).coerceIn(0.18f, 0.85f)
+        // Minimum scale so the target equation stays crisp while wide tablet rows (e.g. A=[...], |A|=) fit
+        val minReadableLinePx = if (fullPageContext) 18f else 24f
+        val minAllowedScale = (minReadableLinePx / safeLine).coerceIn(0.16f, 0.80f)
 
         val targetSet = setOf(equalsStrokeIds.first, equalsStrokeIds.second)
         val paddedCluster = RectF(
@@ -81,27 +81,33 @@ object ContextBitmapRenderer {
         }
         if (selectedStrokes.isEmpty()) return null
 
-        // 2. Add nearby context above the equation (closest first!) while preserving minimum legibility
+        // 2. Add nearby context above AND to the left on the same row (closest first!)
+        //    so definitions like "A = [2 3; 4 5]" on the left of "A' =", "A^-1 =", "|A| =" are always visible.
         val cutBottom = if (fullPageContext) {
-            clusterBounds.bottom + safeLine * 5f
+            clusterBounds.bottom + safeLine * 6f
         } else {
-            clusterBounds.bottom + safeLine * 0.7f
+            clusterBounds.bottom + safeLine * 2.2f
         }
-        val maxContextReachAbove = if (fullPageContext) safeLine * 22f else safeLine * 11f
-        val maxContextReachHoriz = if (fullPageContext) safeLine * 26f else safeLine * 16f
+        val maxContextReachAbove = if (fullPageContext) safeLine * 26f else safeLine * 14f
+        val maxContextReachLeft = if (fullPageContext) safeLine * 38f else safeLine * 28f
+        val maxContextReachRight = if (fullPageContext) safeLine * 24f else safeLine * 12f
 
         val candidateContext = inkStrokes
             .filter { stroke ->
                 stroke.id !in selectedIds &&
                     stroke.bounds.top <= cutBottom &&
                     stroke.bounds.bottom >= clusterBounds.top - maxContextReachAbove &&
-                    stroke.bounds.right >= clusterBounds.left - maxContextReachHoriz &&
-                    stroke.bounds.left <= clusterBounds.right + maxContextReachHoriz
+                    stroke.bounds.right >= clusterBounds.left - maxContextReachLeft &&
+                    stroke.bounds.left <= clusterBounds.right + maxContextReachRight
             }
             .sortedBy { stroke ->
+                val isLeftOnSameRow = stroke.bounds.right <= clusterBounds.left &&
+                    stroke.bounds.bottom >= clusterBounds.top - safeLine * 1.5f &&
+                    stroke.bounds.top <= clusterBounds.bottom + safeLine * 1.8f
                 val dy = max(0f, clusterBounds.top - stroke.bounds.bottom) +
-                    max(0f, stroke.bounds.top - clusterBounds.bottom) * 2f
-                val dx = abs(stroke.bounds.centerX() - clusterBounds.centerX()) * 0.35f
+                    max(0f, stroke.bounds.top - clusterBounds.bottom) * 2.2f
+                val dx = abs(stroke.bounds.centerX() - clusterBounds.centerX()) *
+                    if (isLeftOnSameRow) 0.20f else 0.38f
                 dy + dx
             }
 

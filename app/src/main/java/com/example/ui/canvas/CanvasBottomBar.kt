@@ -80,6 +80,7 @@ fun CanvasBottomBar(
     lastSolveLatencyMs: Long?,
     hasLassoSelection: Boolean,
     previewCount: Int = 0,
+    hasInkStrokes: Boolean = false,
     stylusOnlyMode: Boolean = false,
     onOpenSettings: () -> Unit,
     onPreviousPage: () -> Unit,
@@ -88,6 +89,7 @@ fun CanvasBottomBar(
     onResetZoom: () -> Unit,
     onStepZoom: (Float) -> Unit = {},
     onAcceptAllPreviews: () -> Unit = {},
+    onSolveAllEquals: () -> Unit = {},
     onReSolveLasso: () -> Unit,
     onConvertLassoToCalligraphy: () -> Unit,
     onDeleteLasso: () -> Unit,
@@ -298,6 +300,34 @@ fun CanvasBottomBar(
                                 color = EmeraldSuccess,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
+                        }
+                    }
+
+                    // 1-Tap Scan & Solve All '=' safety net button whenever ink strokes exist
+                    if (hasPairedAi && hasInkStrokes && !isSolving && !isConvertingCalligraphy) {
+                        Surface(
+                            onClick = onSolveAllEquals,
+                            shape = RoundedCornerShape(14.dp),
+                            color = CobaltPrimary,
+                            modifier = Modifier.testTag("solve_all_equals_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = stringResource(R.string.cd_solve_all_equals),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.action_solve_all_equals),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                )
+                            }
                         }
                     }
                 }
