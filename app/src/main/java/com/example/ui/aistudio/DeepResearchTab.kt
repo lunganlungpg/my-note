@@ -33,6 +33,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,8 +57,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.ai.GEMINI_DEEP_RESEARCH_AGENT_ID
 import com.example.ai.ResearchCitation
+import com.example.ai.StudioResearchEngine
 import com.example.ui.theme.CobaltContainer
 import com.example.ui.theme.CobaltOnContainer
 import com.example.ui.theme.CobaltPrimary
@@ -74,6 +76,7 @@ import com.example.ui.viewmodel.ResearchRunStatus
 @Composable
 fun DeepResearchTab(
     uiState: AiStudioUiState,
+    onSelectEngine: (StudioResearchEngine) -> Unit,
     onStartResearch: (String) -> Unit,
     onCancelResearch: () -> Unit,
     onCopyReport: () -> Unit,
@@ -98,7 +101,7 @@ fun DeepResearchTab(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Research Composer Card
@@ -112,23 +115,57 @@ fun DeepResearchTab(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Deep Research Studio",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = SlateInk,
+                    )
+                    Text(
+                        text = uiState.selectedResearchEngine.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateInkMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Research Engine Selector Chips
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Autonomous Deep Research",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = SlateInk,
-                        )
-                        Text(
-                            text = "Interactions API · $GEMINI_DEEP_RESEARCH_AGENT_ID",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                            color = CobaltPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    StudioResearchEngine.entries.forEach { engine ->
+                        val selected = uiState.selectedResearchEngine == engine
+                        FilterChip(
+                            selected = selected,
+                            onClick = { if (!isRunning) onSelectEngine(engine) },
+                            label = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = engine.shortTitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                    if (engine.isFreeFriendly) {
+                                        Text(
+                                            text = "FREE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) Color.White.copy(alpha = 0.9f) else EmeraldSuccess,
+                                        )
+                                    }
+                                }
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (engine.isFreeFriendly) CobaltPrimary else SlateInk,
+                                selectedLabelColor = Color.White,
+                            ),
+                            modifier = Modifier.testTag("research_engine_${engine.name.lowercase()}"),
                         )
                     }
                 }
@@ -204,14 +241,14 @@ fun DeepResearchTab(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Run Autonomous Deep Research")
+                        Text("Run Deep Research (${uiState.selectedResearchEngine.shortTitle})")
                     }
                 }
             }
         }
 
         // Live Progress Card
-        if (isRunning || uiState.researchProgressNotes.isNotEmpty() && uiState.researchStatus != ResearchRunStatus.IDLE) {
+        if (isRunning || (uiState.researchProgressNotes.isNotEmpty() && uiState.researchStatus != ResearchRunStatus.IDLE)) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = if (uiState.researchStatus == ResearchRunStatus.COMPLETED) {
@@ -260,7 +297,7 @@ fun DeepResearchTab(
                             }
                             Text(
                                 text = when (uiState.researchStatus) {
-                                    ResearchRunStatus.STARTING -> "Starting Deep Research agent…"
+                                    ResearchRunStatus.STARTING -> "Starting Deep Research…"
                                     ResearchRunStatus.IN_PROGRESS -> "Researching & verifying sources…"
                                     ResearchRunStatus.COMPLETED -> "Deep Research complete"
                                     ResearchRunStatus.CANCELLED -> "Research cancelled"
@@ -342,11 +379,20 @@ fun DeepResearchTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "Research Findings",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = SlateInk,
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Research Findings",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = SlateInk,
+                            )
+                            if (uiState.researchEngineUsed.isNotBlank()) {
+                                Text(
+                                    text = uiState.researchEngineUsed,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = EmeraldSuccess,
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

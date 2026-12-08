@@ -267,6 +267,98 @@ enum class AiProviderType(
     ),
 }
 
+object FreeModelCatalog {
+    val geminiFreeModels: List<String> = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-3.5-flash",
+        "gemini-4-carbon",
+        "gemini-3-flash-preview",
+        "gemini-2.5-flash-lite",
+    )
+
+    val groqFreeModels: List<String> = listOf(
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+        "llama-3.3-70b-versatile",
+        "qwen/qwen3-32b",
+        "llama-3.1-8b-instant",
+    )
+
+    val openRouterFreeModels: List<String> = listOf(
+        "google/gemini-2.5-flash-lite:free",
+        "meta-llama/llama-4-scout:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "deepseek/deepseek-r1:free",
+        "qwen/qwen3-32b:free",
+        "mistralai/mistral-small-3.1-24b-instruct:free",
+        "google/gemma-3-27b-it:free",
+    )
+
+    fun freeModelsForProvider(provider: AiProviderType): List<String> = when (provider) {
+        AiProviderType.GOOGLE_GEMINI -> geminiFreeModels
+        AiProviderType.GROQ -> groqFreeModels
+        AiProviderType.OPENROUTER -> openRouterFreeModels
+        AiProviderType.OPENAI, AiProviderType.ANTHROPIC, AiProviderType.XAI -> emptyList()
+    }
+
+    fun isFreeModel(provider: AiProviderType, modelId: String): Boolean {
+        val m = modelId.lowercase().trim()
+        if (m.isEmpty()) return false
+        return when (provider) {
+            AiProviderType.GOOGLE_GEMINI -> {
+                !m.contains("deep-research") &&
+                    !m.contains("nano-banana") &&
+                    !m.contains("imagen") &&
+                    !m.contains("veo") &&
+                    !m.contains("ultra")
+            }
+            AiProviderType.GROQ -> true
+            AiProviderType.OPENROUTER -> m.endsWith(":free") || m.contains(":free")
+            AiProviderType.OPENAI, AiProviderType.ANTHROPIC, AiProviderType.XAI -> false
+        }
+    }
+
+    fun friendlyModelName(modelId: String): String {
+        val clean = modelId
+            .removePrefix("models/")
+            .removeSuffix(":free")
+            .trim()
+        return when (clean.lowercase()) {
+            "gemini-3.5-flash-lite" -> "3.5 Flash-Lite"
+            "gemini-3.1-flash-lite" -> "3.1 Flash-Lite"
+            "gemini-3.5-flash" -> "3.5 Flash"
+            "gemini-3-flash-preview" -> "3 Flash"
+            "gemini-4-hydrogen" -> "4 Hydrogen"
+            "gemini-4-neon" -> "4 Neon"
+            "gemini-4-carbon" -> "4 Carbon"
+            "gemini-2.5-flash-lite" -> "2.5 Flash-Lite"
+            "gemini-2.5-flash" -> "2.5 Flash"
+            "meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-scout" -> "Llama 4 Scout"
+            "meta-llama/llama-4-maverick-17b-128e-instruct", "meta-llama/llama-4-maverick" -> "Llama 4 Maverick"
+            "llama-3.3-70b-versatile", "meta-llama/llama-3.3-70b-instruct" -> "Llama 3.3 70B"
+            "llama-3.1-8b-instant" -> "Llama 3.1 8B"
+            "qwen/qwen3-32b" -> "Qwen3 32B"
+            "deepseek/deepseek-r1" -> "DeepSeek R1"
+            "mistralai/mistral-small-3.1-24b-instruct" -> "Mistral Small 3.1"
+            "google/gemma-3-27b-it" -> "Gemma 3 27B"
+            "google/gemini-2.5-flash-lite" -> "Gemini 2.5 Lite"
+            else -> clean
+                .removePrefix("google/")
+                .removePrefix("meta-llama/")
+                .removePrefix("openai/")
+                .removePrefix("anthropic/")
+                .removePrefix("deepseek/")
+                .removePrefix("mistralai/")
+                .removePrefix("qwen/")
+                .removePrefix("gemini-")
+                .take(24)
+        }
+    }
+}
+
 data class PairedAiProvider(
     val id: String,
     val provider: AiProviderType,
@@ -275,7 +367,8 @@ data class PairedAiProvider(
     val fastModelId: String = provider.defaultFastModel,
     val accuracyModelId: String = provider.defaultAccuracyModel,
     val availableModels: List<String> = emptyList(),
-    val selectedModelId: String = "", // Empty = Auto (fastest responsive model)
+    val selectedModelId: String = "", // Legacy primary selection (synced with selectedModels.firstOrNull)
+    val selectedModels: List<String> = emptyList(), // Empty = Auto (all responsive models); Non-empty = multi-model pool
     val lastLatencyMs: Long = 0L,
     val isVerified: Boolean = true,
     val pairedAt: Long = System.currentTimeMillis(),
@@ -286,8 +379,25 @@ data class PairedAiProvider(
         return "${clean.take(6)}••••${clean.takeLast(4)}"
     }
 
+    fun effectiveSelectedModels(): List<String> {
+        val cleanList = selectedModels.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanList.isNotEmpty()) return cleanList
+        val legacy = selectedModelId.trim()
+        return if (legacy.isNotBlank()) listOf(legacy) else emptyList()
+    }
+
+    fun effectiveAllModels(): List<String> {
+        val freeDefaults = FreeModelCatalog.freeModelsForProvider(provider)
+        return (availableModels + listOf(fastModelId, accuracyModelId) + freeDefaults)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
     fun effectiveFastModel(): String =
-        selectedModelId.ifBlank { availableModels.firstOrNull() ?: fastModelId }
+        effectiveSelectedModels().firstOrNull()
+            ?: availableModels.firstOrNull()
+            ?: fastModelId
 
     fun displayLabel(allProviders: List<PairedAiProvider>): String {
         if (label.isNotBlank()) return label

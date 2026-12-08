@@ -38,6 +38,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,10 +63,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.ai.GEMINI_IMAGE_MODEL_ID
+import com.example.ai.StudioImageEngine
 import com.example.ui.theme.CobaltContainer
 import com.example.ui.theme.CobaltOnContainer
 import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SlateInk
@@ -79,6 +82,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ImageStudioTab(
     uiState: AiStudioUiState,
+    onSelectEngine: (StudioImageEngine) -> Unit,
     onPickPhotoUri: (Uri) -> Unit,
     onUseCurrentNotePage: () -> Unit,
     onClearSourceImage: () -> Unit,
@@ -110,14 +114,14 @@ fun ImageStudioTab(
     val quickPrompts = if (isEditMode) {
         listOf(
             "Turn this handwritten sketch into a clean textbook diagram with crisp labels",
-            "Enhance lighting and transform into a minimal vector illustration",
-            "Colorize with soft pastel ink highlights on clean paper",
+            "Redraw as a minimalist pastel vector schematic with clear callouts",
+            "Annotate key equations and angles cleanly on grid paper",
         )
     } else {
         listOf(
-            "Clean geometric textbook illustration of a 3D saddle surface with labeled axes",
-            "Isometric diagram of a solar system orbital mechanics study poster",
-            "Minimalist fountain pen botanical sketch on warm cream grid paper",
+            "Clean geometric textbook diagram of the unit circle with sin, cos, and special angles",
+            "Isometric diagram of solar system orbital mechanics study poster",
+            "Calculus Riemann sum vs exact integral area under curve diagram",
         )
     }
 
@@ -126,10 +130,10 @@ fun ImageStudioTab(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Model badge + Mode switcher (Create vs Edit Input)
+        // Engine Picker + Mode Switcher Card
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = StudioSurface,
@@ -145,16 +149,18 @@ fun ImageStudioTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isEditMode) "Edit Image Mode" else "Create Image Mode",
+                            text = if (isEditMode) "Edit & Redraw Mode" else "Create Image & Diagram Mode",
                             style = MaterialTheme.typography.titleSmall,
                             color = SlateInk,
                         )
                         Text(
-                            text = "Powered by $GEMINI_IMAGE_MODEL_ID",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                            color = CobaltPrimary,
+                            text = uiState.selectedImageEngine.subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateInkMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -171,7 +177,7 @@ fun ImageStudioTab(
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text("Photo", style = MaterialTheme.typography.labelMedium)
                         }
                         OutlinedButton(
@@ -183,9 +189,49 @@ fun ImageStudioTab(
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Note Page", style = MaterialTheme.typography.labelMedium)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Note", style = MaterialTheme.typography.labelMedium)
                         }
+                    }
+                }
+
+                // Image Engine Picker Chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StudioImageEngine.entries.forEach { engine ->
+                        val selected = uiState.selectedImageEngine == engine
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectEngine(engine) },
+                            label = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = engine.shortTitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                    if (engine.isFreeFriendly) {
+                                        Text(
+                                            text = "FREE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) Color.White.copy(alpha = 0.9f) else EmeraldSuccess,
+                                        )
+                                    }
+                                }
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (engine.isFreeFriendly) CobaltPrimary else SlateInk,
+                                selectedLabelColor = Color.White,
+                            ),
+                            modifier = Modifier.testTag("image_engine_${engine.name.lowercase()}"),
+                        )
                     }
                 }
 
@@ -217,7 +263,7 @@ fun ImageStudioTab(
                                     color = CobaltOnContainer,
                                 )
                                 Text(
-                                    text = "Describe how you want Gemini to edit or transform this image",
+                                    text = "Describe how to redraw, annotate, or transform this image",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = CobaltOnContainer.copy(alpha = 0.8f),
                                 )
@@ -236,12 +282,11 @@ fun ImageStudioTab(
                     }
                 }
 
-                // Prompt Field
                 OutlinedTextField(
                     value = promptDraft,
                     onValueChange = { promptDraft = it },
                     label = {
-                        Text(if (isEditMode) "Edit instructions" else "Describe the image to create")
+                        Text(if (isEditMode) "Edit or redesign instructions" else "Describe the image or diagram to create")
                     },
                     placeholder = {
                         Text(
@@ -257,7 +302,6 @@ fun ImageStudioTab(
                         .testTag("image_studio_prompt_input"),
                 )
 
-                // Quick Prompt Chips
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -296,7 +340,7 @@ fun ImageStudioTab(
                             color = Color.White,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isEditMode) "Editing image…" else "Generating image…")
+                        Text(if (isEditMode) "Creating edited artwork…" else "Generating artwork…")
                     } else {
                         Icon(
                             imageVector = Icons.Filled.AutoFixHigh,
@@ -304,7 +348,13 @@ fun ImageStudioTab(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isEditMode) "Edit Image with Gemini" else "Generate Image with Gemini")
+                        Text(
+                            text = if (isEditMode) {
+                                "Edit via ${uiState.selectedImageEngine.shortTitle}"
+                            } else {
+                                "Generate via ${uiState.selectedImageEngine.shortTitle}"
+                            },
+                        )
                     }
                 }
             }
@@ -342,6 +392,21 @@ fun ImageStudioTab(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (!selected.failoverNote.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = selected.failoverNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldSuccess,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -367,14 +432,16 @@ fun ImageStudioTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = if (selected.isEdit) "Edited Result" else "Generated Image",
+                            text = if (selected.isEdit) "Edited Result" else "Generated Artwork",
                             style = MaterialTheme.typography.labelLarge,
                             color = SlateInk,
                         )
                         Text(
-                            text = "$GEMINI_IMAGE_MODEL_ID · ${selected.latencyMs}ms",
+                            text = "${selected.engineUsed} · ${selected.latencyMs}ms",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                             color = EmeraldSuccess,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
@@ -386,7 +453,6 @@ fun ImageStudioTab(
                         )
                     }
 
-                    // Actions: Iterative Edit | Save PNG | Share
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

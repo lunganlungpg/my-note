@@ -235,8 +235,9 @@ fun CanvasBottomBar(
             Surface(
                 onClick = { if (!hasPairedAi) onOpenSettings() },
                 shape = RoundedCornerShape(24.dp),
-                color = DarkPillSurface.copy(alpha = 0.95f),
-                shadowElevation = 6.dp,
+                color = DarkPillSurface.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                shadowElevation = 8.dp,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("live_maths_status_banner"),

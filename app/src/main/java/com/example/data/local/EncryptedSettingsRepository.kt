@@ -185,6 +185,8 @@ class EncryptedSettingsRepository(context: Context) {
         for (item in list) {
             val modelsArr = JSONArray()
             item.availableModels.forEach { modelsArr.put(it) }
+            val selectedArr = JSONArray()
+            item.effectiveSelectedModels().forEach { selectedArr.put(it) }
             arr.put(
                 JSONObject()
                     .put("id", item.id)
@@ -195,6 +197,7 @@ class EncryptedSettingsRepository(context: Context) {
                     .put("accuracyModelId", item.accuracyModelId)
                     .put("availableModels", modelsArr)
                     .put("selectedModelId", item.selectedModelId)
+                    .put("selectedModels", selectedArr)
                     .put("lastLatencyMs", item.lastLatencyMs)
                     .put("isVerified", item.isVerified)
                     .put("pairedAt", item.pairedAt),
@@ -225,6 +228,18 @@ class EncryptedSettingsRepository(context: Context) {
                         if (modelId.isNotBlank()) modelsList.add(modelId)
                     }
                 }
+                val selectedList = mutableListOf<String>()
+                val selectedArr = obj.optJSONArray("selectedModels")
+                if (selectedArr != null) {
+                    for (s in 0 until selectedArr.length()) {
+                        val modelId = selectedArr.optString(s, "").trim()
+                        if (modelId.isNotBlank()) selectedList.add(modelId)
+                    }
+                }
+                val legacySelected = obj.optString("selectedModelId", "").trim()
+                if (selectedList.isEmpty() && legacySelected.isNotBlank()) {
+                    selectedList.add(legacySelected)
+                }
                 result.add(
                     PairedAiProvider(
                         id = obj.optString("id", UUID.randomUUID().toString()),
@@ -234,7 +249,8 @@ class EncryptedSettingsRepository(context: Context) {
                         fastModelId = obj.optString("fastModelId", providerType.defaultFastModel),
                         accuracyModelId = obj.optString("accuracyModelId", providerType.defaultAccuracyModel),
                         availableModels = modelsList,
-                        selectedModelId = obj.optString("selectedModelId", ""),
+                        selectedModelId = legacySelected.ifBlank { selectedList.firstOrNull().orEmpty() },
+                        selectedModels = selectedList.distinct(),
                         lastLatencyMs = obj.optLong("lastLatencyMs", 0L),
                         isVerified = obj.optBoolean("isVerified", true),
                         pairedAt = obj.optLong("pairedAt", System.currentTimeMillis()),

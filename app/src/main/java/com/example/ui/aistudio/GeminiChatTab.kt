@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -59,10 +63,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.ChatRolePreset
-import com.example.ai.GeminiChatModel
+import com.example.ai.StudioModelTarget
 import com.example.ui.theme.CobaltContainer
 import com.example.ui.theme.CobaltOnContainer
 import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SlateInk
@@ -77,17 +82,22 @@ import com.example.ui.viewmodel.StudioChatMessage
 @Composable
 fun GeminiChatTab(
     uiState: AiStudioUiState,
+    activeQueue: List<StudioModelTarget>,
     onSelectRole: (ChatRolePreset) -> Unit,
-    onSelectModel: (GeminiChatModel) -> Unit,
     onAttachCurrentPage: () -> Unit,
     onClearAttachment: () -> Unit,
     onSendMessage: (String) -> Unit,
+    onRetryLastMessage: () -> Unit,
     onClearChat: () -> Unit,
     onCopyMessage: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     var promptDraft by remember { mutableStateOf("") }
+
+    val primaryTargetLabel = activeQueue.firstOrNull()?.let { "${it.providerBadge} · ${it.displayName}" }
+        ?: "No AI paired"
 
     LaunchedEffect(uiState.chatMessages.size, uiState.isSendingChat) {
         val total = uiState.chatMessages.size + if (uiState.isSendingChat) 1 else 0
@@ -97,86 +107,54 @@ fun GeminiChatTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Compact Role & Gemini Model Selector Bar
+        // Role Preset Selector Bar
         Surface(
             color = StudioSurface,
             border = BorderStroke(1.dp, StudioBorder),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Chatbot Role Presets (systemInstruction)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ChatRolePreset.entries.forEach { role ->
-                            FilterChip(
-                                selected = uiState.selectedRole == role,
-                                onClick = { onSelectRole(role) },
-                                label = { Text(role.title, style = MaterialTheme.typography.labelSmall) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CobaltContainer,
-                                    selectedLabelColor = CobaltOnContainer,
-                                ),
-                                modifier = Modifier.testTag("chat_role_${role.name.lowercase()}"),
-                            )
-                        }
-                    }
-                    if (uiState.chatMessages.isNotEmpty()) {
-                        IconButton(
-                            onClick = onClearChat,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("chat_clear_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DeleteSweep,
-                                contentDescription = "Clear conversation",
-                                tint = SlateInkMuted,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-
-                // Gemini Model Picker (Carbon, Neon, Hydrogen, 3.1 Flash-Lite)
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GeminiChatModel.entries.forEach { model ->
-                        val selected = uiState.selectedModel == model
+                    ChatRolePreset.entries.forEach { role ->
                         FilterChip(
-                            selected = selected,
-                            onClick = { onSelectModel(model) },
-                            label = {
-                                Text(
-                                    text = "${model.shortLabel} · ${model.purposeTag}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            },
+                            selected = uiState.selectedRole == role,
+                            onClick = { onSelectRole(role) },
+                            label = { Text(role.title, style = MaterialTheme.typography.labelSmall) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = CobaltPrimary,
-                                selectedLabelColor = Color.White,
+                                selectedContainerColor = CobaltContainer,
+                                selectedLabelColor = CobaltOnContainer,
                             ),
-                            modifier = Modifier.testTag("chat_model_${model.name.lowercase()}"),
+                            modifier = Modifier.testTag("chat_role_${role.name.lowercase()}"),
+                        )
+                    }
+                }
+                if (uiState.chatMessages.isNotEmpty()) {
+                    IconButton(
+                        onClick = onClearChat,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("chat_clear_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = "Clear conversation",
+                            tint = SlateInkMuted,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
@@ -197,7 +175,8 @@ fun GeminiChatTab(
                 item {
                     ChatEmptyStateCard(
                         role = uiState.selectedRole,
-                        model = uiState.selectedModel,
+                        primaryModelLabel = primaryTargetLabel,
+                        queueSize = activeQueue.size,
                         onPickSuggestion = { suggestion ->
                             onSendMessage(suggestion)
                         },
@@ -210,7 +189,7 @@ fun GeminiChatTab(
                     message = message,
                     onCopy = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Gemini Response", message.text))
+                        cm?.setPrimaryClip(ClipData.newPlainText("AI Response", message.text))
                         onCopyMessage()
                     },
                 )
@@ -229,7 +208,11 @@ fun GeminiChatTab(
                             color = CobaltPrimary,
                         )
                         Text(
-                            text = "${uiState.selectedModel.modelId} is thinking…",
+                            text = if (activeQueue.size > 1) {
+                                "Thinking via $primaryTargetLabel (+${activeQueue.size - 1} backup models)…"
+                            } else {
+                                "$primaryTargetLabel is thinking…"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = SlateInkMuted,
                         )
@@ -245,12 +228,36 @@ fun GeminiChatTab(
                         border = BorderStroke(1.dp, TargetRed.copy(alpha = 0.3f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = uiState.chatError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TargetRed,
+                        Column(
                             modifier = Modifier.padding(12.dp),
-                        )
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = uiState.chatError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TargetRed,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (uiState.chatMessages.any { it.isUser }) {
+                                    TextButton(
+                                        onClick = onRetryLastMessage,
+                                        modifier = Modifier.testTag("chat_retry_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Refresh,
+                                            contentDescription = null,
+                                            tint = CobaltPrimary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Retry with Next Model", color = CobaltPrimary)
+                                    }
+                                }
+                                TextButton(onClick = onOpenSettings) {
+                                    Text("Manage Keys", color = SlateInk)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -269,7 +276,6 @@ fun GeminiChatTab(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Attached Handwritten Note Page Preview Chip
                 if (uiState.attachedChatBitmap != null) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -319,7 +325,7 @@ fun GeminiChatTab(
                         onClick = onAttachCurrentPage,
                         enabled = !uiState.isSendingChat,
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(48.dp)
                             .testTag("chat_attach_page_button"),
                     ) {
                         Icon(
@@ -385,7 +391,8 @@ fun GeminiChatTab(
 @Composable
 private fun ChatEmptyStateCard(
     role: ChatRolePreset,
-    model: GeminiChatModel,
+    primaryModelLabel: String,
+    queueSize: Int,
     onPickSuggestion: (String) -> Unit,
 ) {
     val suggestions = listOf(
@@ -413,11 +420,20 @@ private fun ChatEmptyStateCard(
                     tint = CobaltPrimary,
                     modifier = Modifier.size(20.dp),
                 )
-                Text(
-                    text = "${role.title} · ${model.modelId}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = SlateInk,
-                )
+                Column {
+                    Text(
+                        text = "${role.title} · $primaryModelLabel",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = SlateInk,
+                    )
+                    if (queueSize > 1) {
+                        Text(
+                            text = "Automatic failover active across $queueSize models — never stuck on busy servers",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldSuccess,
+                        )
+                    }
+                }
             }
             Text(
                 text = role.systemInstruction,
@@ -452,17 +468,32 @@ private fun ChatMessageBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start,
     ) {
+        val bubbleShape = RoundedCornerShape(
+            topStart = 20.dp,
+            topEnd = 20.dp,
+            bottomStart = if (message.isUser) 20.dp else 6.dp,
+            bottomEnd = if (message.isUser) 6.dp else 20.dp,
+        )
         Surface(
-            shape = RoundedCornerShape(
-                topStart = 20.dp,
-                topEnd = 20.dp,
-                bottomStart = if (message.isUser) 20.dp else 6.dp,
-                bottomEnd = if (message.isUser) 6.dp else 20.dp,
-            ),
-            color = if (message.isUser) CobaltPrimary else StudioSurface,
+            shape = bubbleShape,
+            color = if (message.isUser) Color.Transparent else StudioSurface,
             border = if (message.isUser) null else BorderStroke(1.dp, StudioBorder),
-            shadowElevation = if (message.isUser) 2.dp else 1.dp,
-            modifier = Modifier.widthIn(max = 620.dp),
+            shadowElevation = if (message.isUser) 3.dp else 1.dp,
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .then(
+                    if (message.isUser) {
+                        Modifier
+                            .clip(bubbleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(CobaltPrimary, Color(0xFF4F46E5)),
+                                ),
+                            )
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -480,6 +511,20 @@ private fun ChatMessageBubble(
                     )
                 }
 
+                if (!message.isUser && !message.failoverNote.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = EmeraldContainer,
+                    ) {
+                        Text(
+                            text = "Auto-failover: ${message.failoverNote}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldSuccess,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyMedium,
@@ -493,7 +538,11 @@ private fun ChatMessageBubble(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         val meta = buildString {
-                            if (!message.modelUsed.isNullOrBlank()) append(message.modelUsed)
+                            if (!message.providerBadge.isNullOrBlank()) append(message.providerBadge)
+                            if (!message.modelUsed.isNullOrBlank()) {
+                                if (isNotEmpty()) append(" · ")
+                                append(message.modelUsed)
+                            }
                             if (message.latencyMs != null && message.latencyMs > 0L) {
                                 if (isNotEmpty()) append(" · ")
                                 append("${message.latencyMs}ms")
@@ -503,16 +552,19 @@ private fun ChatMessageBubble(
                             text = meta,
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                             color = EmeraldSuccess,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                         IconButton(
                             onClick = onCopy,
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(34.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.ContentCopy,
                                 contentDescription = "Copy response",
                                 tint = SlateInkMuted,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
