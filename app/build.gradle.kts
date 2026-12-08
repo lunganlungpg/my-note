@@ -15,8 +15,8 @@ android {
     applicationId = "com.aistudio.livemathsnote.kxmpzr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10
-    versionName = "5.4"
+    versionCode = 11
+    versionName = "6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

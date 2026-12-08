@@ -91,33 +91,32 @@ class MultiAiRestSolver {
     }
 
     private fun buildModelChain(paired: PairedAiProvider, highAccuracy: Boolean): List<String> {
-        val manual = paired.selectedModelId.trim().takeIf { it.isNotBlank() }
+        val manualPool = paired.effectiveSelectedModels()
         val discovered = paired.availableModels.filter { it.isNotBlank() }
 
         val rawOrder = if (paired.provider == AiProviderType.GOOGLE_GEMINI) {
             val savedFast = paired.fastModelId.takeIf { it.isNotBlank() && !isDeprecatedGeminiModel(it) }
             val savedAcc = paired.accuracyModelId.takeIf { it.isNotBlank() && !isDeprecatedGeminiModel(it) }
             val orderedDiscovered = if (highAccuracy && discovered.size > 1) {
-                // In high-accuracy mode, prefer stronger models (hydrogen/neon/pro/flash) before lite if not manual
                 discovered.sortedBy { modelPriorityForAccuracy(it) }
             } else {
                 discovered
             }
             val defaults = if (highAccuracy) {
-                listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-3.1-flash-lite", "gemini-2.5-flash")
+                listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-3.1-flash-lite", "gemini-3.5-flash")
             } else {
-                listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-2.5-flash")
+                listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-3.5-flash")
             }
-            (listOfNotNull(manual) + orderedDiscovered + listOfNotNull(savedAcc, savedFast) + defaults).distinct()
+            (manualPool + orderedDiscovered + listOfNotNull(savedAcc, savedFast) + defaults).distinct()
         } else {
             val primary = if (highAccuracy) paired.accuracyModelId else paired.fastModelId
             val secondary = if (highAccuracy) paired.fastModelId else paired.accuracyModelId
-            (listOfNotNull(manual) + discovered + listOf(primary, secondary))
+            (manualPool + discovered + listOf(primary, secondary))
                 .filter { it.isNotBlank() }
                 .distinct()
         }
 
-        // Prioritize non-cooled-down models first so exhausted/429 models are bypassed immediately
+        // Prioritize non-cooled-down models first so exhausted/429/503 models are bypassed immediately
         val healthy = rawOrder.filterNot { isModelInCooldown(paired.id, it) }
         val cooling = rawOrder.filter { isModelInCooldown(paired.id, it) }
         return if (healthy.isNotEmpty()) healthy else cooling
@@ -599,13 +598,19 @@ class MultiAiRestSolver {
             AiProviderType.GROQ -> listOf(
                 "meta-llama/llama-4-scout-17b-16e-instruct",
                 "meta-llama/llama-4-maverick-17b-128e-instruct",
+                "llama-3.3-70b-versatile",
+                "qwen/qwen3-32b",
+                "llama-3.1-8b-instant",
             )
             AiProviderType.OPENROUTER -> listOf(
+                "google/gemini-2.5-flash-lite:free",
+                "meta-llama/llama-4-scout:free",
+                "meta-llama/llama-3.3-70b-instruct:free",
+                "deepseek/deepseek-r1:free",
+                "qwen/qwen3-32b:free",
+                "google/gemma-3-27b-it:free",
                 "google/gemini-3.5-flash-lite",
-                "google/gemini-2.5-flash",
                 "openai/gpt-4o-mini",
-                "anthropic/claude-3.5-haiku",
-                "meta-llama/llama-4-scout",
             )
             AiProviderType.XAI -> listOf(
                 "grok-2-vision-1212",
@@ -616,7 +621,7 @@ class MultiAiRestSolver {
         }
 
         if (catalog.isEmpty()) {
-            return preferredOrder.take(8)
+            return preferredOrder.take(9)
         }
 
         // First pick any preferred models present in the live catalog, then append additional discovered models
@@ -626,12 +631,12 @@ class MultiAiRestSolver {
             .filterNot { it in matchedPreferred }
             .sortedWith(
                 compareByDescending<String> { it.contains("4") || it.contains("3.5") || it.contains("3.") }
-                    .thenByDescending { it.contains("flash") || it.contains("mini") || it.contains("vision") }
+                    .thenByDescending { it.contains("flash") || it.contains("mini") || it.contains("vision") || it.contains(":free") }
                     .thenBy { it.length },
             )
         // Always include top preferred defaults in case catalog uses aliases not listed verbatim
-        val combined = (matchedPreferred + extraDiscovered + preferredOrder.take(3)).distinct()
-        return combined.take(9)
+        val combined = (matchedPreferred + extraDiscovered + preferredOrder.take(4)).distinct()
+        return combined.take(10)
     }
 
     private enum class ProbeStatus { OK, RATE_LIMITED, FAILED }

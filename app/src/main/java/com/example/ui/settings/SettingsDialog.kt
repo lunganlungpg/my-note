@@ -98,6 +98,7 @@ fun SettingsDialog(
     onAutoPairKey: (String, AiProviderType?) -> Unit,
     onSelectActiveProvider: (String) -> Unit,
     onSelectModelForProvider: (String, String) -> Unit = { _, _ -> },
+    onSelectAllFreeForProvider: (String) -> Unit = {},
     onScanModelsForProvider: (String) -> Unit = {},
     onRemovePairedProvider: (String) -> Unit,
     onResetConnectionTest: () -> Unit,
@@ -415,10 +416,14 @@ fun SettingsDialog(
                         settings.pairedProviders.forEach { paired ->
                             val isActive = settings.activeProviderId == paired.id
                             val isScanning = scanningProviderId == paired.id
-                            val modelsForKey = remember(paired.availableModels, paired.fastModelId, paired.accuracyModelId) {
-                                paired.availableModels.ifEmpty {
-                                    listOf(paired.fastModelId, paired.accuracyModelId).filter { it.isNotBlank() }.distinct()
-                                }
+                            val modelsForKey = remember(paired.availableModels, paired.fastModelId, paired.accuracyModelId, paired.provider) {
+                                paired.effectiveAllModels()
+                            }
+                            val selectedPool = remember(paired.selectedModels, paired.selectedModelId) {
+                                paired.effectiveSelectedModels()
+                            }
+                            val hasFreeModels = remember(modelsForKey, paired.provider) {
+                                modelsForKey.any { com.example.model.FreeModelCatalog.isFreeModel(paired.provider, it) }
                             }
                             Surface(
                                 onClick = { onSelectActiveProvider(paired.id) },
@@ -472,17 +477,21 @@ fun SettingsDialog(
                                                     color = StudioSurface,
                                                 ) {
                                                     Text(
-                                                        text = if (modelsForKey.size == 1) "1 model" else "${modelsForKey.size} models",
+                                                        text = if (selectedPool.isEmpty()) {
+                                                            "Auto (${modelsForKey.size})"
+                                                        } else {
+                                                            "${selectedPool.size} selected"
+                                                        },
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = SlateInkMuted,
+                                                        color = if (selectedPool.isNotEmpty()) CobaltPrimary else SlateInkMuted,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                                     )
                                                 }
                                             }
-                                            val modeDesc = if (paired.selectedModelId.isBlank()) {
-                                                "Auto (${paired.effectiveFastModel()})"
-                                            } else {
-                                                "Manual: ${paired.selectedModelId}"
+                                            val modeDesc = when {
+                                                selectedPool.isEmpty() -> "Auto (${com.example.model.FreeModelCatalog.friendlyModelName(paired.effectiveFastModel())})"
+                                                selectedPool.size == 1 -> "Pinned: ${com.example.model.FreeModelCatalog.friendlyModelName(selectedPool.first())}"
+                                                else -> "Multi-pool (${selectedPool.size} models)"
                                             }
                                             Text(
                                                 text = "$modeDesc · ${paired.maskedKey()}",
@@ -525,7 +534,7 @@ fun SettingsDialog(
                                         }
                                     }
 
-                                    // Per-Key Auto / Manual Responsive Model Selector Row
+                                    // Multi-Select Model Chips (Auto | All Free | Individual Models)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -535,11 +544,11 @@ fun SettingsDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         FilterChip(
-                                            selected = paired.selectedModelId.isBlank(),
+                                            selected = selectedPool.isEmpty(),
                                             onClick = { onSelectModelForProvider(paired.id, "") },
                                             label = {
                                                 Text(
-                                                    text = "Auto (Best)",
+                                                    text = "Auto (All)",
                                                     style = MaterialTheme.typography.labelSmall,
                                                 )
                                             },
@@ -549,15 +558,52 @@ fun SettingsDialog(
                                             ),
                                             modifier = Modifier.testTag("model_chip_auto_${paired.id}"),
                                         )
-                                        modelsForKey.forEach { modelId ->
+                                        if (hasFreeModels) {
+                                            val allFreeIds = modelsForKey.filter {
+                                                com.example.model.FreeModelCatalog.isFreeModel(paired.provider, it)
+                                            }
+                                            val isAllFreeActive = selectedPool.isNotEmpty() &&
+                                                selectedPool.size == allFreeIds.size &&
+                                                selectedPool.containsAll(allFreeIds)
                                             FilterChip(
-                                                selected = paired.selectedModelId == modelId,
-                                                onClick = { onSelectModelForProvider(paired.id, modelId) },
+                                                selected = isAllFreeActive,
+                                                onClick = { onSelectAllFreeForProvider(paired.id) },
                                                 label = {
                                                     Text(
-                                                        text = modelId.removePrefix("models/").removePrefix("meta-llama/"),
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                        text = "All Free (${allFreeIds.size})",
+                                                        style = MaterialTheme.typography.labelSmall,
                                                     )
+                                                },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = EmeraldSuccess,
+                                                    selectedLabelColor = Color.White,
+                                                ),
+                                                modifier = Modifier.testTag("model_chip_all_free_${paired.id}"),
+                                            )
+                                        }
+                                        modelsForKey.forEach { modelId ->
+                                            val isModelSelected = modelId in selectedPool
+                                            val isFree = com.example.model.FreeModelCatalog.isFreeModel(paired.provider, modelId)
+                                            FilterChip(
+                                                selected = isModelSelected,
+                                                onClick = { onSelectModelForProvider(paired.id, modelId) },
+                                                label = {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = com.example.model.FreeModelCatalog.friendlyModelName(modelId),
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                        )
+                                                        if (isFree) {
+                                                            Text(
+                                                                text = "FREE",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isModelSelected) Color.White.copy(alpha = 0.9f) else EmeraldSuccess,
+                                                            )
+                                                        }
+                                                    }
                                                 },
                                                 colors = FilterChipDefaults.filterChipColors(
                                                     selectedContainerColor = CobaltPrimary,

@@ -1577,10 +1577,51 @@ class CanvasViewModel(
         settingsRepository.updateSettings { current ->
             val updated = current.pairedProviders.map { prov ->
                 if (prov.id == providerId) {
-                    prov.copy(
-                        selectedModelId = cleanModel,
-                        fastModelId = if (cleanModel.isNotBlank()) cleanModel else prov.availableModels.firstOrNull() ?: prov.fastModelId,
-                    )
+                    if (cleanModel.isEmpty()) {
+                        // Reset to Auto (All responsive models)
+                        prov.copy(
+                            selectedModelId = "",
+                            selectedModels = emptyList(),
+                            fastModelId = prov.availableModels.firstOrNull() ?: prov.fastModelId,
+                        )
+                    } else {
+                        val existing = prov.effectiveSelectedModels().toMutableList()
+                        if (cleanModel in existing) {
+                            existing.remove(cleanModel)
+                        } else {
+                            existing.add(cleanModel)
+                        }
+                        val nextPrimary = existing.firstOrNull().orEmpty()
+                        prov.copy(
+                            selectedModelId = nextPrimary,
+                            selectedModels = existing,
+                            fastModelId = nextPrimary.ifBlank { prov.availableModels.firstOrNull() ?: prov.fastModelId },
+                        )
+                    }
+                } else {
+                    prov
+                }
+            }
+            current.copy(pairedProviders = updated)
+        }
+    }
+
+    fun selectAllFreeModelsForProvider(providerId: String) {
+        settingsRepository.updateSettings { current ->
+            val updated = current.pairedProviders.map { prov ->
+                if (prov.id == providerId) {
+                    val freeModels = prov.effectiveAllModels()
+                        .filter { com.example.model.FreeModelCatalog.isFreeModel(prov.provider, it) }
+                        .distinct()
+                    if (freeModels.isNotEmpty()) {
+                        prov.copy(
+                            selectedModelId = freeModels.first(),
+                            selectedModels = freeModels,
+                            fastModelId = freeModels.first(),
+                        )
+                    } else {
+                        prov
+                    }
                 } else {
                     prov
                 }
@@ -1600,16 +1641,14 @@ class CanvasViewModel(
                         settingsRepository.updateSettings { current ->
                             val updated = current.pairedProviders.map { prov ->
                                 if (prov.id == providerId) {
-                                    val keepSelection = if (prov.selectedModelId in scan.responsiveModels) {
-                                        prov.selectedModelId
-                                    } else {
-                                        ""
-                                    }
+                                    val keptSelected = prov.effectiveSelectedModels()
+                                        .filter { it in scan.responsiveModels }
                                     prov.copy(
                                         fastModelId = scan.fastModelId,
                                         accuracyModelId = scan.accuracyModelId,
                                         availableModels = scan.responsiveModels,
-                                        selectedModelId = keepSelection,
+                                        selectedModelId = keptSelected.firstOrNull().orEmpty(),
+                                        selectedModels = keptSelected,
                                         lastLatencyMs = scan.fastestLatencyMs,
                                     )
                                 } else {

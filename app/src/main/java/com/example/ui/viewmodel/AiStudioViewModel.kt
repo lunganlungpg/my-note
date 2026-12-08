@@ -15,18 +15,23 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.ChatHistoryTurn
 import com.example.ai.ChatRolePreset
 import com.example.ai.DeepResearchPollResult
-import com.example.ai.GeminiChatModel
+import com.example.ai.DeepResearchSnapshot
 import com.example.ai.GeminiChatResult
 import com.example.ai.GeminiImageResult
 import com.example.ai.GeminiStudioClient
 import com.example.ai.ResearchCitation
+import com.example.ai.StudioImageEngine
+import com.example.ai.StudioModelTarget
+import com.example.ai.StudioResearchEngine
 import com.example.calligraphy.CalligraphyFontRenderer
 import com.example.data.local.EncryptedSettingsRepository
 import com.example.model.AiProviderType
 import com.example.model.AppSettings
 import com.example.model.BuiltinCalligraphyFont
 import com.example.model.CustomHandwritingFont
+import com.example.model.FreeModelCatalog
 import com.example.model.NotePageData
+import com.example.model.PairedAiProvider
 import com.example.model.SolveState
 import com.example.ui.canvas.PageViewportLayout
 import kotlinx.coroutines.CancellationException
@@ -52,11 +57,19 @@ enum class AiStudioTab(val label: String) {
     RESEARCH("Deep Research"),
 }
 
+enum class StudioModelPoolMode {
+    AUTO_ALL,
+    ALL_FREE,
+    CUSTOM_MULTI,
+}
+
 data class StudioChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val isUser: Boolean,
     val text: String,
     val modelUsed: String? = null,
+    val providerBadge: String? = null,
+    val failoverNote: String? = null,
     val latencyMs: Long? = null,
     val imagePreview: Bitmap? = null,
     val imageBase64Jpeg: String? = null,
@@ -69,6 +82,8 @@ data class GeneratedImageEntry(
     val isEdit: Boolean,
     val bitmap: Bitmap,
     val caption: String,
+    val engineUsed: String,
+    val failoverNote: String? = null,
     val latencyMs: Long,
     val createdAtMs: Long = System.currentTimeMillis(),
 )
@@ -84,28 +99,34 @@ enum class ResearchRunStatus {
 
 data class AiStudioUiState(
     val activeTab: AiStudioTab = AiStudioTab.CHAT,
+    // Universal Multi-Model & Free-Model Pool Selector
+    val modelPoolMode: StudioModelPoolMode = StudioModelPoolMode.ALL_FREE,
+    val selectedTargetIds: Set<String> = emptySet(),
+    val isModelPickerExpanded: Boolean = true,
     // Chat
     val selectedRole: ChatRolePreset = ChatRolePreset.MATH_TUTOR,
-    val selectedModel: GeminiChatModel = GeminiChatModel.HYDROGEN,
     val chatMessages: List<StudioChatMessage> = emptyList(),
     val attachedChatBitmap: Bitmap? = null,
     val attachedChatLabel: String? = null,
     val isSendingChat: Boolean = false,
     val chatError: String? = null,
-    // Image Studio (gemini-nano-banana-2.1)
+    // Image Studio (Multi-Engine + Free Vector Studio)
+    val selectedImageEngine: StudioImageEngine = StudioImageEngine.AUTO_SMART,
     val imageSourceBitmap: Bitmap? = null,
     val imageSourceLabel: String? = null,
     val generatedImages: List<GeneratedImageEntry> = emptyList(),
     val selectedGeneratedImageId: String? = null,
     val isGeneratingImage: Boolean = false,
     val imageError: String? = null,
-    // Deep Research (deep-research-preview-04-2026)
+    // Deep Research (Free 3-Stage Web Search + Multi-AI + Paid Interactions Agent)
+    val selectedResearchEngine: StudioResearchEngine = StudioResearchEngine.AUTO_SMART,
     val researchQuery: String = "",
     val researchInteractionId: String? = null,
     val researchStatus: ResearchRunStatus = ResearchRunStatus.IDLE,
     val researchElapsedSeconds: Int = 0,
     val researchProgressNotes: List<String> = emptyList(),
     val researchReport: String = "",
+    val researchEngineUsed: String = "",
     val researchCitations: List<ResearchCitation> = emptyList(),
     val researchError: String? = null,
     // Transient feedback
@@ -144,37 +165,171 @@ class AiStudioViewModel(
         _uiState.update { it.copy(snackbarMessage = msg) }
     }
 
-    private fun resolveGeminiKeyAndFallback(): Pair<String, String?> {
-        val current = settings.value
-        val geminiProvider = current.pairedProviders.firstOrNull {
-            it.provider == AiProviderType.GOOGLE_GEMINI && it.apiKey.isNotBlank()
-        }
-        if (geminiProvider != null) {
-            return geminiProvider.apiKey.trim() to geminiProvider.accuracyModelId.ifBlank { geminiProvider.fastModelId }
-        }
-        val legacyKey = current.customApiKey.trim()
-        if (legacyKey.startsWith("AIza")) {
-            return legacyKey to current.defaultModel.modelId
-        }
-        return "" to null
+    fun toggleModelPickerExpanded() {
+        _uiState.update { it.copy(isModelPickerExpanded = !it.isModelPickerExpanded) }
     }
 
-    fun hasGeminiKey(): Boolean = resolveGeminiKeyAndFallback().first.isNotEmpty()
-
-    // --- 1. Multi-Turn Gemini Chatbot ---
-
-    fun selectChatRole(role: ChatRolePreset) {
+    fun selectAutoAllModels() {
         _uiState.update {
             it.copy(
-                selectedRole = role,
-                selectedModel = role.suggestedModel,
+                modelPoolMode = StudioModelPoolMode.AUTO_ALL,
+                selectedTargetIds = emptySet(),
                 chatError = null,
             )
         }
     }
 
-    fun selectChatModel(model: GeminiChatModel) {
-        _uiState.update { it.copy(selectedModel = model, chatError = null) }
+    fun selectAllFreeModels() {
+        val allFreeIds = buildAllAvailableTargets(settings.value)
+            .filter { it.isFreeTier }
+            .map { it.uniqueId }
+            .toSet()
+        _uiState.update {
+            it.copy(
+                modelPoolMode = StudioModelPoolMode.ALL_FREE,
+                selectedTargetIds = allFreeIds,
+                chatError = null,
+            )
+        }
+    }
+
+    fun toggleStudioModelTarget(targetId: String) {
+        _uiState.update { current ->
+            val available = buildAllAvailableTargets(settings.value).map { it.uniqueId }.toSet()
+            val seed = when (current.modelPoolMode) {
+                StudioModelPoolMode.CUSTOM_MULTI -> current.selectedTargetIds.intersect(available).toMutableSet()
+                StudioModelPoolMode.ALL_FREE -> current.selectedTargetIds.intersect(available).toMutableSet()
+                StudioModelPoolMode.AUTO_ALL -> mutableSetOf()
+            }
+            if (targetId in seed) {
+                seed.remove(targetId)
+            } else {
+                seed.add(targetId)
+            }
+            if (seed.isEmpty()) {
+                current.copy(
+                    modelPoolMode = StudioModelPoolMode.AUTO_ALL,
+                    selectedTargetIds = emptySet(),
+                    chatError = null,
+                )
+            } else {
+                current.copy(
+                    modelPoolMode = StudioModelPoolMode.CUSTOM_MULTI,
+                    selectedTargetIds = seed,
+                    chatError = null,
+                )
+            }
+        }
+    }
+
+    /**
+     * Builds the full catalog of selectable (API Key + Model) targets across ALL paired providers,
+     * including all discovered responsive models + all Free Tier models for Gemini, Groq, and OpenRouter.
+     */
+    fun buildAllAvailableTargets(currentSettings: AppSettings): List<StudioModelTarget> {
+        val providers = resolveEffectivePairedProviders(currentSettings)
+        if (providers.isEmpty()) return emptyList()
+
+        // Order active provider first, then backups
+        val orderedProviders = buildList {
+            currentSettings.activePairedProvider()?.let { add(it) }
+            providers.filterNot { it.id == currentSettings.activeProviderId }.forEach { add(it) }
+        }.ifEmpty { providers }
+
+        val result = mutableListOf<StudioModelTarget>()
+        val seen = HashSet<String>()
+
+        for (prov in orderedProviders) {
+            val badge = prov.shortBadge(providers)
+            val keyModels = (prov.effectiveSelectedModels() + prov.effectiveAllModels())
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+
+            for (modelId in keyModels) {
+                val target = StudioModelTarget(
+                    keyId = prov.id,
+                    provider = prov.provider,
+                    apiKey = prov.apiKey.trim(),
+                    providerBadge = badge,
+                    modelId = modelId,
+                )
+                if (seen.add(target.uniqueId)) {
+                    result.add(target)
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Resolves the ordered execution queue based on the user's current selection mode
+     * (Auto All | All Free | Custom Multi-Select) with seamless backup failover appended when enabled.
+     */
+    fun resolveActiveExecutionQueue(currentSettings: AppSettings, state: AiStudioUiState): List<StudioModelTarget> {
+        val all = buildAllAvailableTargets(currentSettings)
+        if (all.isEmpty()) return emptyList()
+
+        val primary = when (state.modelPoolMode) {
+            StudioModelPoolMode.AUTO_ALL -> all
+            StudioModelPoolMode.ALL_FREE -> all.filter { it.isFreeTier }.ifEmpty { all }
+            StudioModelPoolMode.CUSTOM_MULTI -> {
+                val chosen = all.filter { it.uniqueId in state.selectedTargetIds }
+                chosen.ifEmpty { all }
+            }
+        }
+
+        return if (currentSettings.autoFailoverEnabled) {
+            val primaryIds = primary.map { it.uniqueId }.toSet()
+            val backupFreeFirst = all
+                .filterNot { it.uniqueId in primaryIds }
+                .sortedByDescending { it.isFreeTier }
+            primary + backupFreeFirst
+        } else {
+            primary
+        }
+    }
+
+    private fun resolveEffectivePairedProviders(current: AppSettings): List<PairedAiProvider> {
+        if (current.pairedProviders.isNotEmpty()) {
+            return current.pairedProviders.filter { it.apiKey.isNotBlank() }
+        }
+        val legacyKey = current.customApiKey.trim()
+        if (legacyKey.startsWith("AIza")) {
+            return listOf(
+                PairedAiProvider(
+                    id = "legacy_gemini",
+                    provider = AiProviderType.GOOGLE_GEMINI,
+                    apiKey = legacyKey,
+                    fastModelId = AiProviderType.GOOGLE_GEMINI.defaultFastModel,
+                    accuracyModelId = AiProviderType.GOOGLE_GEMINI.defaultAccuracyModel,
+                    availableModels = FreeModelCatalog.geminiFreeModels,
+                ),
+            )
+        }
+        return emptyList()
+    }
+
+    private fun resolveAllGeminiKeys(current: AppSettings): List<Pair<String, String>> {
+        val all = resolveEffectivePairedProviders(current)
+        val geminiProviders = all.filter { it.provider == AiProviderType.GOOGLE_GEMINI && it.apiKey.isNotBlank() }
+        // Put active Gemini key first if active
+        val ordered = buildList {
+            geminiProviders.firstOrNull { it.id == current.activeProviderId }?.let { add(it) }
+            geminiProviders.filterNot { it.id == current.activeProviderId }.forEach { add(it) }
+        }
+        return ordered.map { it.shortBadge(all) to it.apiKey.trim() }
+    }
+
+    // --- 1. Multi-Turn Multi-AI Chatbot ---
+
+    fun selectChatRole(role: ChatRolePreset) {
+        _uiState.update {
+            it.copy(
+                selectedRole = role,
+                chatError = null,
+            )
+        }
     }
 
     fun attachNotePageToChat(
@@ -225,16 +380,25 @@ class AiStudioViewModel(
         }
     }
 
+    fun retryLastChatMessage() {
+        val state = _uiState.value
+        if (state.isSendingChat || state.chatMessages.isEmpty()) return
+        val lastUserIdx = state.chatMessages.indexOfLast { it.isUser }
+        if (lastUserIdx < 0) return
+        val trimmedHistory = state.chatMessages.subList(0, lastUserIdx + 1)
+        executeChatHistory(trimmedHistory)
+    }
+
     fun sendChatMessage(rawText: String) {
         val text = rawText.trim()
         val state = _uiState.value
         if (text.isEmpty() && state.attachedChatBitmap == null) return
         if (state.isSendingChat) return
 
-        val (apiKey, fallbackModel) = resolveGeminiKeyAndFallback()
-        if (apiKey.isEmpty()) {
+        val queue = resolveActiveExecutionQueue(settings.value, state)
+        if (queue.isEmpty()) {
             _uiState.update {
-                it.copy(chatError = "Pair a Google Gemini API key in Settings to chat with Gemini.")
+                it.copy(chatError = "Pair at least one AI API key (Gemini, Groq, OpenRouter, OpenAI, Claude, or Grok) in Settings first.")
             }
             return
         }
@@ -267,53 +431,84 @@ class AiStudioViewModel(
                     chatError = null,
                 )
             }
+            runChatRequestInternal(updatedMessages)
+        }
+    }
 
-            // Build full multi-turn history (keep last 20 turns for fast context)
-            val historyTurns = updatedMessages.takeLast(20).map { msg ->
-                ChatHistoryTurn(
-                    isUser = msg.isUser,
-                    text = msg.text,
-                    imageBase64Jpeg = msg.imageBase64Jpeg,
+    private fun executeChatHistory(messages: List<StudioChatMessage>) {
+        chatJob?.cancel()
+        chatJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    chatMessages = messages,
+                    isSendingChat = true,
+                    chatError = null,
                 )
             }
+            runChatRequestInternal(messages)
+        }
+    }
 
-            val activeRole = _uiState.value.selectedRole
-            val activeModel = _uiState.value.selectedModel
+    private suspend fun runChatRequestInternal(messages: List<StudioChatMessage>) {
+        val currentState = _uiState.value
+        val targets = resolveActiveExecutionQueue(settings.value, currentState)
+        if (targets.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    isSendingChat = false,
+                    chatError = "Pair an AI API key in Settings first.",
+                )
+            }
+            return
+        }
 
-            when (val res = studioClient.sendChatTurn(
-                apiKey = apiKey,
-                modelId = activeModel.modelId,
-                fallbackModelId = fallbackModel,
-                systemInstruction = activeRole.systemInstruction,
-                history = historyTurns,
-            )) {
-                is GeminiChatResult.Success -> {
-                    val assistantMsg = StudioChatMessage(
-                        isUser = false,
-                        text = res.replyText,
-                        modelUsed = res.modelUsed,
-                        latencyMs = res.latencyMs,
+        val historyTurns = messages.takeLast(20).map { msg ->
+            ChatHistoryTurn(
+                isUser = msg.isUser,
+                text = msg.text,
+                imageBase64Jpeg = msg.imageBase64Jpeg,
+            )
+        }
+
+        val activeRole = currentState.selectedRole
+
+        when (val res = studioClient.sendChatTurnMultiProvider(
+            targets = targets,
+            systemInstruction = activeRole.systemInstruction,
+            history = historyTurns,
+        )) {
+            is GeminiChatResult.Success -> {
+                val assistantMsg = StudioChatMessage(
+                    isUser = false,
+                    text = res.replyText,
+                    modelUsed = res.modelUsed,
+                    providerBadge = res.providerBadge,
+                    failoverNote = res.failoverNote,
+                    latencyMs = res.latencyMs,
+                )
+                _uiState.update {
+                    it.copy(
+                        chatMessages = it.chatMessages + assistantMsg,
+                        isSendingChat = false,
                     )
-                    _uiState.update {
-                        it.copy(
-                            chatMessages = it.chatMessages + assistantMsg,
-                            isSendingChat = false,
-                        )
-                    }
                 }
-                is GeminiChatResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isSendingChat = false,
-                            chatError = res.message,
-                        )
-                    }
+            }
+            is GeminiChatResult.Error -> {
+                _uiState.update {
+                    it.copy(
+                        isSendingChat = false,
+                        chatError = res.message,
+                    )
                 }
             }
         }
     }
 
-    // --- 2. Image Creation & Editing (gemini-nano-banana-2.1) ---
+    // --- 2. Multi-Engine Image Studio (Auto Smart + Free AI Vector Studio + Gemini Flash Image + Nano Banana) ---
+
+    fun selectImageEngine(engine: StudioImageEngine) {
+        _uiState.update { it.copy(selectedImageEngine = engine, imageError = null) }
+    }
 
     fun loadImageSourceFromUri(uri: Uri) {
         viewModelScope.launch {
@@ -391,27 +586,41 @@ class AiStudioViewModel(
 
     fun generateOrEditImage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
-        if (prompt.isEmpty() || _uiState.value.isGeneratingImage) return
+        val state = _uiState.value
+        if (prompt.isEmpty() || state.isGeneratingImage) return
 
-        val (apiKey, _) = resolveGeminiKeyAndFallback()
-        if (apiKey.isEmpty()) {
+        val geminiKeys = resolveAllGeminiKeys(settings.value)
+        val chatTargets = resolveActiveExecutionQueue(settings.value, state)
+
+        if (geminiKeys.isEmpty() && chatTargets.isEmpty()) {
             _uiState.update {
-                it.copy(imageError = "Pair a Google Gemini API key in Settings to use Image Studio.")
+                it.copy(imageError = "Pair at least one AI API key in Settings to use Image Studio.")
             }
             return
         }
 
-        val inputBmp = _uiState.value.imageSourceBitmap
+        val inputBmp = state.imageSourceBitmap
+        val engine = state.selectedImageEngine
         imageJob?.cancel()
         imageJob = viewModelScope.launch {
             _uiState.update { it.copy(isGeneratingImage = true, imageError = null) }
-            when (val res = studioClient.generateOrEditImage(apiKey, prompt, inputBmp)) {
+            when (
+                val res = studioClient.generateOrEditImageResilient(
+                    engine = engine,
+                    geminiKeys = geminiKeys,
+                    chatTargets = chatTargets,
+                    prompt = prompt,
+                    inputBitmap = inputBmp,
+                )
+            ) {
                 is GeminiImageResult.Success -> {
                     val entry = GeneratedImageEntry(
                         prompt = prompt,
                         isEdit = inputBmp != null,
                         bitmap = res.bitmap,
                         caption = res.captionText,
+                        engineUsed = res.engineUsed,
+                        failoverNote = res.failoverNote,
                         latencyMs = res.latencyMs,
                     )
                     _uiState.update {
@@ -467,21 +676,36 @@ class AiStudioViewModel(
         }
     }
 
-    // --- 3. Autonomous Deep Research (deep-research-preview-04-2026) ---
+    // --- 3. Multi-Engine Deep Research (Free 3-Stage Web Search + All Free Models + Paid Interactions Agent) ---
+
+    fun selectResearchEngine(engine: StudioResearchEngine) {
+        _uiState.update { it.copy(selectedResearchEngine = engine, researchError = null) }
+    }
 
     fun startDeepResearch(rawQuery: String) {
         val query = rawQuery.trim()
         if (query.isEmpty()) return
 
-        val (apiKey, _) = resolveGeminiKeyAndFallback()
-        if (apiKey.isEmpty()) {
+        val state = _uiState.value
+        val engine = state.selectedResearchEngine
+        val targets = resolveActiveExecutionQueue(settings.value, state)
+        val geminiKeys = resolveAllGeminiKeys(settings.value)
+
+        if (targets.isEmpty() && geminiKeys.isEmpty()) {
             _uiState.update {
-                it.copy(researchError = "Pair a Google Gemini API key in Settings to run Autonomous Deep Research.")
+                it.copy(researchError = "Pair at least one AI API key in Settings to run Deep Research.")
             }
             return
         }
 
         cancelDeepResearch(silent = true)
+
+        val initialNote = when (engine) {
+            StudioResearchEngine.FREE_GOOGLE_SEARCH -> "Launching Free Web-Grounded 3-Stage Deep Research…"
+            StudioResearchEngine.FREE_MULTI_AI -> "Launching Free Multi-Model Deep Research…"
+            StudioResearchEngine.INTERACTIONS_AGENT -> "Launching deep-research-preview-04-2026 via Interactions API…"
+            StudioResearchEngine.AUTO_SMART -> "Launching Smart Deep Research (Free Web-Grounded + auto-failover)…"
+        }
 
         _uiState.update {
             it.copy(
@@ -489,8 +713,9 @@ class AiStudioViewModel(
                 researchInteractionId = null,
                 researchStatus = ResearchRunStatus.STARTING,
                 researchElapsedSeconds = 0,
-                researchProgressNotes = listOf("Launching deep-research-preview-04-2026 via Interactions API…"),
+                researchProgressNotes = listOf(initialNote),
                 researchReport = "",
+                researchEngineUsed = "",
                 researchCitations = emptyList(),
                 researchError = null,
             )
@@ -510,69 +735,136 @@ class AiStudioViewModel(
 
         researchJob = viewModelScope.launch {
             try {
-                when (val started = studioClient.startDeepResearch(apiKey, query)) {
-                    is DeepResearchPollResult.Error -> {
-                        researchTimerJob?.cancel()
-                        _uiState.update {
-                            it.copy(
-                                researchStatus = ResearchRunStatus.FAILED,
-                                researchError = started.message,
-                            )
-                        }
-                        return@launch
+                when (engine) {
+                    StudioResearchEngine.FREE_GOOGLE_SEARCH -> {
+                        runFreeResearchPipeline(query, targets, preferSearch = true)
                     }
-                    is DeepResearchPollResult.Success -> {
-                        val initial = started.snapshot
-                        applyResearchSnapshot(initial)
-                        if (isTerminalStatus(initial.status)) {
-                            researchTimerJob?.cancel()
+                    StudioResearchEngine.FREE_MULTI_AI -> {
+                        runFreeResearchPipeline(query, targets, preferSearch = false)
+                    }
+                    StudioResearchEngine.AUTO_SMART -> {
+                        // In AUTO_SMART, run Free 3-Stage Web-Grounded Research immediately (fast, reliable, 0 free-tier limit errors!)
+                        runFreeResearchPipeline(query, targets, preferSearch = geminiKeys.isNotEmpty())
+                    }
+                    StudioResearchEngine.INTERACTIONS_AGENT -> {
+                        val firstGeminiKey = geminiKeys.firstOrNull()?.second.orEmpty()
+                        if (firstGeminiKey.isEmpty()) {
+                            appendResearchProgress("No Gemini key found for Interactions API → switching to Free Multi-Model Research…")
+                            runFreeResearchPipeline(query, targets, preferSearch = false)
                             return@launch
                         }
-
-                        val interactionId = initial.interactionId
-                        if (interactionId.isBlank()) {
-                            researchTimerJob?.cancel()
-                            _uiState.update {
-                                it.copy(
-                                    researchStatus = ResearchRunStatus.FAILED,
-                                    researchError = "Interactions API did not return a research session ID.",
-                                )
-                            }
-                            return@launch
-                        }
-
-                        var consecutiveErrors = 0
-                        while (isActive) {
-                            delay(3000L)
-                            when (val polled = studioClient.pollDeepResearch(apiKey, interactionId)) {
-                                is DeepResearchPollResult.Success -> {
-                                    consecutiveErrors = 0
-                                    applyResearchSnapshot(polled.snapshot)
-                                    if (isTerminalStatus(polled.snapshot.status)) {
-                                        researchTimerJob?.cancel()
-                                        break
-                                    }
-                                }
-                                is DeepResearchPollResult.Error -> {
-                                    consecutiveErrors++
-                                    if (consecutiveErrors >= 4) {
-                                        researchTimerJob?.cancel()
-                                        _uiState.update {
-                                            it.copy(
-                                                researchStatus = ResearchRunStatus.FAILED,
-                                                researchError = polled.message,
-                                            )
-                                        }
-                                        break
-                                    }
-                                }
-                            }
-                        }
+                        runPaidInteractionsAgentWithFallback(firstGeminiKey, query, targets)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             }
+        }
+    }
+
+    private suspend fun runFreeResearchPipeline(
+        query: String,
+        targets: List<StudioModelTarget>,
+        preferSearch: Boolean,
+    ) {
+        _uiState.update { it.copy(researchStatus = ResearchRunStatus.IN_PROGRESS) }
+        val result = studioClient.runFreeMultiStepResearch(
+            topic = query,
+            targets = targets,
+            preferGoogleSearchGrounding = preferSearch,
+            onProgress = { step -> appendResearchProgress(step) },
+        )
+        researchTimerJob?.cancel()
+        when (result) {
+            is DeepResearchPollResult.Success -> applyResearchSnapshot(result.snapshot)
+            is DeepResearchPollResult.Error -> {
+                _uiState.update {
+                    it.copy(
+                        researchStatus = ResearchRunStatus.FAILED,
+                        researchError = result.message,
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun runPaidInteractionsAgentWithFallback(
+        apiKey: String,
+        query: String,
+        fallbackTargets: List<StudioModelTarget>,
+    ) {
+        when (val started = studioClient.startDeepResearch(apiKey, query)) {
+            is DeepResearchPollResult.Error -> {
+                if (started.isFreeTierLimitZero && fallbackTargets.isNotEmpty()) {
+                    appendResearchProgress("Paid Interactions Agent unavailable on Free Tier → auto-switching to Free Web-Grounded Research…")
+                    runFreeResearchPipeline(query, fallbackTargets, preferSearch = true)
+                    return
+                }
+                researchTimerJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        researchStatus = ResearchRunStatus.FAILED,
+                        researchError = started.message,
+                    )
+                }
+            }
+            is DeepResearchPollResult.Success -> {
+                val initial = started.snapshot
+                applyResearchSnapshot(initial)
+                if (isTerminalStatus(initial.status)) {
+                    researchTimerJob?.cancel()
+                    return
+                }
+                val interactionId = initial.interactionId
+                if (interactionId.isBlank()) {
+                    researchTimerJob?.cancel()
+                    _uiState.update {
+                        it.copy(
+                            researchStatus = ResearchRunStatus.FAILED,
+                            researchError = "Interactions API did not return a research session ID.",
+                        )
+                    }
+                    return
+                }
+
+                var consecutiveErrors = 0
+                while (viewModelScope.isActive) {
+                    delay(3000L)
+                    when (val polled = studioClient.pollDeepResearch(apiKey, interactionId)) {
+                        is DeepResearchPollResult.Success -> {
+                            consecutiveErrors = 0
+                            applyResearchSnapshot(polled.snapshot)
+                            if (isTerminalStatus(polled.snapshot.status)) {
+                                researchTimerJob?.cancel()
+                                break
+                            }
+                        }
+                        is DeepResearchPollResult.Error -> {
+                            consecutiveErrors++
+                            if (consecutiveErrors >= 4) {
+                                researchTimerJob?.cancel()
+                                _uiState.update {
+                                    it.copy(
+                                        researchStatus = ResearchRunStatus.FAILED,
+                                        researchError = polled.message,
+                                    )
+                                }
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun appendResearchProgress(note: String) {
+        _uiState.update { current ->
+            val updated = (current.researchProgressNotes + note).distinct().takeLast(6)
+            current.copy(
+                researchStatus = ResearchRunStatus.IN_PROGRESS,
+                researchProgressNotes = updated,
+            )
         }
     }
 
@@ -596,7 +888,7 @@ class AiStudioViewModel(
         return status in setOf("completed", "failed", "cancelled", "canceled")
     }
 
-    private fun applyResearchSnapshot(snapshot: com.example.ai.DeepResearchSnapshot) {
+    private fun applyResearchSnapshot(snapshot: DeepResearchSnapshot) {
         val mappedStatus = when (snapshot.status) {
             "completed" -> ResearchRunStatus.COMPLETED
             "failed" -> ResearchRunStatus.FAILED
@@ -606,7 +898,7 @@ class AiStudioViewModel(
         val mergedProgress = if (snapshot.progressNotes.isNotEmpty()) {
             snapshot.progressNotes
         } else if (mappedStatus == ResearchRunStatus.IN_PROGRESS) {
-            listOf("Research agent is autonomously searching sources and synthesizing cited findings…")
+            listOf("Research agent is searching sources and synthesizing cited findings…")
         } else {
             _uiState.value.researchProgressNotes
         }
@@ -617,6 +909,7 @@ class AiStudioViewModel(
                 researchStatus = mappedStatus,
                 researchProgressNotes = mergedProgress,
                 researchReport = snapshot.reportText.ifBlank { it.researchReport },
+                researchEngineUsed = snapshot.engineUsed.ifBlank { it.researchEngineUsed },
                 researchCitations = if (snapshot.citations.isNotEmpty()) snapshot.citations else it.researchCitations,
                 researchError = snapshot.errorMessage,
             )
@@ -632,10 +925,6 @@ class AiStudioViewModel(
     }
 
     companion object {
-        /**
-         * Renders the current note page's handwritten strokes, calligraphy, and solved math/matrices
-         * into a clean crisp white JPEG-ready Bitmap so users can send their page to Gemini Chat or Image Studio.
-         */
         fun renderNotePageSnapshot(
             context: Context,
             page: NotePageData,

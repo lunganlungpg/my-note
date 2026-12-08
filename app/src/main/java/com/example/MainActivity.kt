@@ -196,6 +196,7 @@ private fun LiveMathsAppRoot(
             onAutoPairKey = canvasViewModel::autoPairApiKey,
             onSelectActiveProvider = canvasViewModel::selectActiveProvider,
             onSelectModelForProvider = canvasViewModel::selectModelForProvider,
+            onSelectAllFreeForProvider = canvasViewModel::selectAllFreeModelsForProvider,
             onScanModelsForProvider = canvasViewModel::scanModelsForProvider,
             onRemovePairedProvider = canvasViewModel::removePairedProvider,
             onResetConnectionTest = canvasViewModel::resetConnectionTestState,

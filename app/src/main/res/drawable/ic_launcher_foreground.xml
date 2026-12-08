@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_livemaths_art"
+        android:drawable="@drawable/ic_livemaths_logo_v6_1796740900823"
         android:gravity="center" />
 </layer-list>

@@ -68,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
@@ -306,15 +307,20 @@ fun CanvasTopToolbar(
                         onOpenAiStudio()
                     },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
+                        .padding(3.dp)
                         .clip(CircleShape)
-                        .background(CobaltContainer)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(CobaltPrimary, Color(0xFF4F46E5)),
+                            ),
+                        )
                         .testTag("open_ai_studio_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AutoAwesome,
                         contentDescription = stringResource(R.string.cd_open_ai_studio),
-                        tint = CobaltPrimary,
+                        tint = Color.White,
                         modifier = Modifier.size(19.dp),
                     )
                 }
@@ -325,7 +331,7 @@ fun CanvasTopToolbar(
                         onExportPdf()
                     },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .testTag("export_pdf_button"),
                 ) {
                     Icon(
@@ -342,7 +348,7 @@ fun CanvasTopToolbar(
                         onOpenSettings()
                     },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .testTag("settings_button"),
                 ) {
                     Icon(

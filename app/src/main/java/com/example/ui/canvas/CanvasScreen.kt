@@ -497,6 +497,7 @@ fun CanvasScreen(
             onAutoPairKey = viewModel::autoPairApiKey,
             onSelectActiveProvider = viewModel::selectActiveProvider,
             onSelectModelForProvider = viewModel::selectModelForProvider,
+            onSelectAllFreeForProvider = viewModel::selectAllFreeModelsForProvider,
             onScanModelsForProvider = viewModel::scanModelsForProvider,
             onRemovePairedProvider = viewModel::removePairedProvider,
             onResetConnectionTest = viewModel::resetConnectionTestState,

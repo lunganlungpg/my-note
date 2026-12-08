@@ -118,9 +118,9 @@
     <string name="settings_snap_shapes_title">Hold-to-Snap Lines &amp; Shapes</string>
     <string name="settings_snap_shapes_desc">Pause pen briefly at stroke end to snap straight lines, circles, or boxes</string>
 
-    <!-- Gemini AI Studio -->
-    <string name="title_ai_studio">Gemini AI Studio</string>
-    <string name="cd_open_ai_studio">Open Gemini AI Studio</string>
+    <!-- Multi-AI Studio -->
+    <string name="title_ai_studio">Multi-AI Studio</string>
+    <string name="cd_open_ai_studio">Open Multi-AI Studio</string>
     <string name="cd_back_to_canvas">Back to note</string>
     <string name="action_solve_all_equals">Solve =</string>
     <string name="cd_solve_all_equals">Scan and solve all equations on this page</string>
