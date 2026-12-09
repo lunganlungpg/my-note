@@ -84,9 +84,9 @@ fun CanvasScreen(
     val customFonts by viewModel.customFonts.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
 
-    // Page size is fixed cleanly at 100% zoom so Gemini results and calligraphy stay in view
-    val zoom = 1f
-    val panOffset = Offset.Zero
+    // Live pinch-to-zoom & pan state (defaults to clean 100%, works on phones & tablets)
+    var zoom by remember { mutableFloatStateOf(ViewportTransformMath.DEFAULT_ZOOM) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
     var canvasWidthPx by remember { mutableFloatStateOf(0f) }
     var canvasHeightPx by remember { mutableFloatStateOf(0f) }
     var dismissPopoversSignal by remember { mutableIntStateOf(0) }
@@ -186,7 +186,10 @@ fun CanvasScreen(
             selectedCalligraphyIds = uiState.selectedCalligraphyIds,
             zoom = zoom,
             panOffset = panOffset,
-            onViewportChange = { _, _ -> },
+            onViewportChange = { nextZoom, nextPan ->
+                zoom = ViewportTransformMath.clampZoom(nextZoom)
+                panOffset = ViewportTransformMath.clampPan(nextPan)
+            },
             onCanvasTouchDown = { dismissPopoversSignal++ },
             onStrokeStarted = viewModel::onStrokeStarted,
             onStrokeCompleted = viewModel::onStrokeCompleted,
@@ -351,11 +354,27 @@ fun CanvasScreen(
                 onPreviousPage = viewModel::goToPreviousPage,
                 onNextPage = viewModel::goToNextPage,
                 onAddPage = viewModel::addNewPage,
-                onResetZoom = {},
-                onStepZoom = {},
+                onResetZoom = {
+                    zoom = ViewportTransformMath.DEFAULT_ZOOM
+                    panOffset = Offset.Zero
+                },
+                onStepZoom = { factor ->
+                    val pivot = Offset(
+                        x = if (canvasWidthPx > 0f) canvasWidthPx * 0.5f else 0f,
+                        y = if (canvasHeightPx > 0f) canvasHeightPx * 0.5f else 0f,
+                    )
+                    val (nextZoom, nextPan) = ViewportTransformMath.stepZoomAroundPoint(
+                        currentZoom = zoom,
+                        currentPan = panOffset,
+                        factor = factor,
+                        pivotScreen = pivot,
+                    )
+                    zoom = nextZoom
+                    panOffset = nextPan
+                },
                 onAcceptAllPreviews = viewModel::acceptAllPreviewRegions,
-                onSolveAllEquals = { viewModel.solveAllEqualsOnPage(density, 1f) },
-                onReSolveLasso = { viewModel.reSolveLassoSelection(density, 1f) },
+                onSolveAllEquals = { viewModel.solveAllEqualsOnPage(density, zoom) },
+                onReSolveLasso = { viewModel.reSolveLassoSelection(density, zoom) },
                 onConvertLassoToCalligraphy = viewModel::convertLassoToCalligraphy,
                 onDeleteLasso = viewModel::deleteLassoSelection,
                 onClearLasso = viewModel::clearLassoSelection,

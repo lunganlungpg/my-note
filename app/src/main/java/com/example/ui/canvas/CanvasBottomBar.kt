@@ -187,44 +187,119 @@ fun CanvasBottomBar(
             }
         }
 
-        // 1-Tap Batch Accept-All Chip when unaccepted math previews exist (Apple Math Notes / Nebo UX)
-        AnimatedVisibility(
-            visible = previewCount > 0 && !hasLassoSelection && !isSolving,
-            enter = fadeIn(spring()) + slideInVertically(spring()) { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
+        // Zoom Controls Pill + 1-Tap Batch Accept-All Chip (compact 1-handed access on Android phones)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         ) {
+            AnimatedVisibility(
+                visible = previewCount > 0 && !hasLassoSelection && !isSolving,
+                enter = fadeIn(spring()) + slideInVertically(spring()) { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
+            ) {
+                Surface(
+                    onClick = onAcceptAllPreviews,
+                    shape = RoundedCornerShape(22.dp),
+                    color = EmeraldSuccess,
+                    shadowElevation = 5.dp,
+                    modifier = Modifier.testTag("accept_all_previews_chip"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DoneAll,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (previewCount == 1) {
+                                "Accept 1"
+                            } else {
+                                "${stringResource(R.string.action_accept_all)} ($previewCount)"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+
+            val safeZoom = ViewportTransformMath.clampZoom(zoom)
+            val zoomPercent = (safeZoom * 100f).roundToInt()
+            val isZoomed = abs(safeZoom - ViewportTransformMath.DEFAULT_ZOOM) > 0.02f
             Surface(
-                onClick = onAcceptAllPreviews,
                 shape = RoundedCornerShape(22.dp),
-                color = EmeraldSuccess,
+                color = StudioSurface.copy(alpha = 0.96f),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isZoomed) CobaltPrimary.copy(alpha = 0.55f) else StudioBorder,
+                ),
                 shadowElevation = 5.dp,
-                modifier = Modifier.testTag("accept_all_previews_chip"),
+                modifier = Modifier.testTag("zoom_controls_pill"),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.DoneAll,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = if (previewCount == 1) {
-                            "Accept 1 answer"
-                        } else {
-                            "${stringResource(R.string.action_accept_all)} ($previewCount)"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                    )
+                    IconButton(
+                        onClick = { onStepZoom(0.8f) },
+                        enabled = safeZoom > ViewportTransformMath.MIN_ZOOM + 0.01f,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("zoom_out_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Remove,
+                            contentDescription = stringResource(R.string.cd_zoom_out),
+                            tint = if (safeZoom > ViewportTransformMath.MIN_ZOOM + 0.01f) {
+                                SlateInk
+                            } else {
+                                SlateInkMuted.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+
+                    Surface(
+                        onClick = onResetZoom,
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isZoomed) CobaltContainer else Color.Transparent,
+                        modifier = Modifier.testTag("zoom_reset_button"),
+                    ) {
+                        Text(
+                            text = "$zoomPercent%",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                            color = if (isZoomed) CobaltOnContainer else SlateInk,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { onStepZoom(1.25f) },
+                        enabled = safeZoom < ViewportTransformMath.MAX_ZOOM - 0.01f,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("zoom_in_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.cd_zoom_in),
+                            tint = if (safeZoom < ViewportTransformMath.MAX_ZOOM - 0.01f) {
+                                SlateInk
+                            } else {
+                                SlateInkMuted.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
-
-        // Page size is fixed cleanly at 100% zoom so Gemini results stay inside the viewport
 
         // Bottom Row: Dark Live Status Pill (with real-time latency badge) + Page Switcher
         Row(
@@ -269,6 +344,7 @@ fun CanvasBottomBar(
                         )
                     }
 
+                    val zoomPctLabel = "${(ViewportTransformMath.clampZoom(zoom) * 100f).roundToInt()}%"
                     val bannerText = when {
                         !hasPairedAi -> "Tap to pair an AI key (Gemini, OpenAI, Claude, Groq…)"
                         isConvertingCalligraphy -> stringResource(R.string.calligraphy_converting_banner)
@@ -276,8 +352,8 @@ fun CanvasBottomBar(
                         isSolving -> "$activeProviderLabel solving…"
                         activeTool == DrawingTool.CALLIGRAPHY -> stringResource(R.string.calligraphy_live_banner)
                         !autoSolveEnabled -> stringResource(R.string.live_maths_banner_paused)
-                        stylusOnlyMode -> "$activeProviderLabel ready · Stylus-only palm lock · 100% page"
-                        else -> "$activeProviderLabel ready · write = to solve · 100% page"
+                        stylusOnlyMode -> "$activeProviderLabel ready · Finger pans · $zoomPctLabel"
+                        else -> "$activeProviderLabel ready · write = or || · $zoomPctLabel"
                     }
 
                     Text(

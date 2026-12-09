@@ -60,6 +60,35 @@ object PageViewportLayout {
         return RectF(left, top, right, bottom)
     }
 
+    /**
+     * Keeps math answers and calligraphy inside readable page-sized columns without pulling
+     * strokes written while zoomed out or panned past the initial viewport back to tile (0, 0).
+     */
+    fun safePageRectForAnchor(
+        anchorX: Float,
+        anchorY: Float,
+        pageWidthPx: Float,
+        pageHeightPx: Float,
+        density: Float,
+    ): RectF? {
+        val base = safePageRect(pageWidthPx, pageHeightPx, density) ?: return null
+        val tileCol = kotlin.math.floor(anchorX / pageWidthPx)
+        val tileRow = when {
+            anchorY < 0f -> kotlin.math.floor(anchorY / pageHeightPx)
+            anchorY > pageHeightPx -> kotlin.math.floor(anchorY / pageHeightPx)
+            else -> 0f
+        }
+        if (tileCol == 0f && tileRow == 0f) return base
+        val offsetX = tileCol * pageWidthPx
+        val offsetY = tileRow * pageHeightPx
+        return RectF(
+            base.left + offsetX,
+            base.top + offsetY,
+            base.right + offsetX,
+            base.bottom + offsetY,
+        )
+    }
+
     fun computeCalligraphyLayout(
         context: Context,
         item: CalligraphyItem,
@@ -68,7 +97,13 @@ object PageViewportLayout {
         pageHeightPx: Float,
         density: Float,
     ): CalligraphyRenderLayout {
-        val pageRect = safePageRect(pageWidthPx, pageHeightPx, density)
+        val pageRect = safePageRectForAnchor(
+            anchorX = item.anchorPoint.x,
+            anchorY = item.anchorPoint.y,
+            pageWidthPx = pageWidthPx,
+            pageHeightPx = pageHeightPx,
+            density = density,
+        )
         if (pageRect == null) {
             val measured = CalligraphyFontRenderer.measureStyledTextBounds(
                 context = context,
@@ -138,7 +173,13 @@ object PageViewportLayout {
         density: Float,
     ): MathRegionRenderLayout {
         val safeLine = region.lineHeight.coerceIn(32f, 140f)
-        val pageRect = safePageRect(pageWidthPx, pageHeightPx, density)
+        val pageRect = safePageRectForAnchor(
+            anchorX = region.anchorPoint.x,
+            anchorY = region.anchorPoint.y,
+            pageWidthPx = pageWidthPx,
+            pageHeightPx = pageHeightPx,
+            density = density,
+        )
         val isPreview = region.state == SolveState.PREVIEW
 
         val badgeRadius = when (region.state) {
