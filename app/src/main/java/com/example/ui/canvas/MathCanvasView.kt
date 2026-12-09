@@ -62,6 +62,7 @@ import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.StudioGridAccent
 import com.example.ui.theme.StudioGridLine
 import com.example.ui.theme.StudioPaper
+import androidx.compose.runtime.rememberUpdatedState
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -166,13 +167,24 @@ fun MathCanvasView(
     var isDraggingLassoSelection by remember { mutableStateOf(false) }
     var lastLassoDragCanvas by remember { mutableStateOf(Offset.Zero) }
     var prevPinchSpan by remember { mutableFloatStateOf(0f) }
+    var prevPinchFocus by remember { mutableStateOf(Offset.Zero) }
+    var gestureZoom by remember { mutableFloatStateOf(1f) }
+    var gesturePan by remember { mutableStateOf(Offset.Zero) }
+    var lastFingerPanPos by remember { mutableStateOf(Offset.Zero) }
     var downScreenPos by remember { mutableStateOf(Offset.Zero) }
     var downTimeMs by remember { mutableLongStateOf(0L) }
     var movedBeyondTapSlop by remember { mutableStateOf(false) }
     var ignoreCurrentPointer by remember { mutableStateOf(false) }
 
-    val fixedZoom = 1f
-    val fixedPan = Offset.Zero
+    val currentZoom by rememberUpdatedState(ViewportTransformMath.clampZoom(zoom))
+    val currentPanOffset by rememberUpdatedState(ViewportTransformMath.clampPan(panOffset))
+    val currentActiveTool by rememberUpdatedState(activeTool)
+    val currentStylusOnly by rememberUpdatedState(stylusOnlyMode)
+    val currentHoldToSnap by rememberUpdatedState(holdToSnapShapes)
+    val currentEraserSizeDp by rememberUpdatedState(eraserSizeDp)
+    val currentOnViewportChange by rememberUpdatedState(onViewportChange)
+    val currentMathRegions by rememberUpdatedState(mathRegions)
+    val currentCalligraphyItems by rememberUpdatedState(calligraphyItems)
 
     val selectionBounds = remember(
         strokes,
@@ -201,9 +213,15 @@ fun MathCanvasView(
             density = density,
         )
     }
+    val currentSelectionBounds by rememberUpdatedState(selectionBounds)
 
     fun screenToCanvas(sx: Float, sy: Float): Offset {
-        return Offset(x = sx, y = sy)
+        return ViewportTransformMath.screenToCanvas(
+            sx = sx,
+            sy = sy,
+            zoom = currentZoom,
+            panOffset = currentPanOffset,
+        )
     }
 
     fun appendLivePoint(pt: Point, force: Boolean = false) {
@@ -239,12 +257,12 @@ fun MathCanvasView(
 
     fun scheduleHoldToSnapCheck(tool: DrawingTool) {
         shapeSnapJob?.cancel()
-        if (!holdToSnapShapes || isCurrentStrokeSnapped) return
+        if (!currentHoldToSnap || isCurrentStrokeSnapped) return
         if (tool != DrawingTool.PEN && tool != DrawingTool.HIGHLIGHTER) return
         shapeSnapJob = coroutineScope.launch {
             delay(420L)
             if (livePoints.size < 6 || isCurrentStrokeSnapped) return@launch
-            val snapped = ShapeSnapper.trySnap(livePoints.toList(), density, zoom) ?: return@launch
+            val snapped = ShapeSnapper.trySnap(livePoints.toList(), density, currentZoom) ?: return@launch
             livePoints.clear()
             livePoints.addAll(snapped.snappedPoints)
             rebuildLivePathFromPoints()
@@ -255,9 +273,10 @@ fun MathCanvasView(
     }
 
     fun tryHandleTapHit(canvasPt: Offset): Boolean {
-        val badgeHitRadius = (28f * density).coerceAtLeast(24f)
-        // 1. Check '?' badges first using exact 100%-clamped viewport coordinates
-        for (region in mathRegions.asReversed()) {
+        val safeZoom = currentZoom
+        val badgeHitRadius = (28f * density / safeZoom).coerceIn(14f, 68f)
+        // 1. Check '?' badges first using active viewport layout coordinates
+        for (region in currentMathRegions.asReversed()) {
             if (region.state == SolveState.PREVIEW || region.state == SolveState.ERROR) {
                 val layout = PageViewportLayout.computeMathRegionLayout(
                     context = context,
@@ -276,8 +295,8 @@ fun MathCanvasView(
             }
         }
         // 2. Check PREVIEW math answers to accept into dark ink
-        val tapPad = 14f * density
-        for (region in mathRegions.asReversed()) {
+        val tapPad = (14f * density / safeZoom).coerceIn(6f, 38f)
+        for (region in currentMathRegions.asReversed()) {
             if (region.state == SolveState.PREVIEW) {
                 val layout = PageViewportLayout.computeMathRegionLayout(
                     context = context,
@@ -298,7 +317,7 @@ fun MathCanvasView(
             }
         }
         // 3. Check converted Calligraphy items to open quick style/font editor
-        for (item in calligraphyItems.asReversed()) {
+        for (item in currentCalligraphyItems.asReversed()) {
             val layout = PageViewportLayout.computeCalligraphyLayout(
                 context = context,
                 item = item,
@@ -344,8 +363,7 @@ fun MathCanvasView(
                     lastStylusEventMs = now
                 }
 
-                // Multi-touch: Page size is fixed at 100% zoom (no pinch/pan drift);
-                // keep Two-Finger Tap Undo & Three-Finger Tap Redo active.
+                // Multi-touch: Smooth pinch-to-zoom + 2-finger pan, plus quick 2-finger Undo / 3-finger Redo taps.
                 if (pointerCount >= 2) {
                     if (!isMultiTouchGesture) {
                         isMultiTouchGesture = true
@@ -364,12 +382,16 @@ fun MathCanvasView(
                             isDraggingLassoSelection = false
                             onEndLassoDrag()
                         }
+                        gestureZoom = currentZoom
+                        gesturePan = currentPanOffset
                         val x0 = event.getX(0)
                         val y0 = event.getY(0)
                         val x1 = event.getX(1)
                         val y1 = event.getY(1)
                         prevPinchSpan = hypot(x1 - x0, y1 - y0).coerceAtLeast(1f)
-                        multiTouchStartFocus = Offset((x0 + x1) / 2f, (y0 + y1) / 2f)
+                        val focus = Offset((x0 + x1) / 2f, (y0 + y1) / 2f)
+                        multiTouchStartFocus = focus
+                        prevPinchFocus = focus
                     } else {
                         if (pointerCount > multiTouchMaxPointers) {
                             multiTouchMaxPointers = pointerCount
@@ -383,12 +405,34 @@ fun MathCanvasView(
                             val currentFocus = Offset((x0 + x1) / 2f, (y0 + y1) / 2f)
 
                             if (!multiTouchMoved &&
-                                (hypot(currentFocus.x - multiTouchStartFocus.x, currentFocus.y - multiTouchStartFocus.y) > 16f * density ||
-                                    kotlin.math.abs(currentSpan - prevPinchSpan) > 14f * density)
+                                (hypot(currentFocus.x - multiTouchStartFocus.x, currentFocus.y - multiTouchStartFocus.y) > 10f * density ||
+                                    kotlin.math.abs(currentSpan - prevPinchSpan) > 8f * density)
                             ) {
                                 multiTouchMoved = true
                             }
+
+                            if (multiTouchMoved) {
+                                val (newZoom, newPan) = ViewportTransformMath.applyPinchGesture(
+                                    currentZoom = gestureZoom,
+                                    currentPan = gesturePan,
+                                    prevFocus = prevPinchFocus,
+                                    currentFocus = currentFocus,
+                                    prevSpan = prevPinchSpan,
+                                    currentSpan = currentSpan,
+                                )
+                                gestureZoom = newZoom
+                                gesturePan = newPan
+                                currentOnViewportChange(newZoom, newPan)
+                            }
                             prevPinchSpan = currentSpan
+                            prevPinchFocus = currentFocus
+                        } else if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
+                            val x0 = event.getX(0)
+                            val y0 = event.getY(0)
+                            val x1 = event.getX(1)
+                            val y1 = event.getY(1)
+                            prevPinchSpan = hypot(x1 - x0, y1 - y0).coerceAtLeast(1f)
+                            prevPinchFocus = Offset((x0 + x1) / 2f, (y0 + y1) / 2f)
                         }
                     }
                     return@pointerInteropFilter true
@@ -420,7 +464,7 @@ fun MathCanvasView(
                 val effectiveTool = if (primaryToolType == MotionEvent.TOOL_TYPE_ERASER) {
                     DrawingTool.ERASER
                 } else {
-                    activeTool
+                    currentActiveTool
                 }
 
                 val sx = event.x
@@ -439,9 +483,12 @@ fun MathCanvasView(
                         isCurrentStrokeSnapped = false
                         shapeSnapJob?.cancel()
 
-                        // Stylus-Only Mode: ignore finger ink strokes (palm lock), allow quick taps on previews/badges
-                        if (stylusOnlyMode && isFinger) {
+                        // Stylus-Only Mode: finger drags smoothly pan the page; quick taps still accept/retry answers
+                        if (currentStylusOnly && isFinger) {
                             isFingerPalmBlocked = true
+                            gestureZoom = currentZoom
+                            gesturePan = currentPanOffset
+                            lastFingerPanPos = Offset(sx, sy)
                             return@pointerInteropFilter true
                         }
                         isFingerPalmBlocked = false
@@ -458,15 +505,16 @@ fun MathCanvasView(
                             DrawingTool.ERASER -> {
                                 onEraserStarted()
                                 eraserCursorCanvas = canvasPt
-                                onEraseAt(canvasPt.x, canvasPt.y, eraserSizeDp * density / zoom)
+                                onEraseAt(canvasPt.x, canvasPt.y, currentEraserSizeDp * density / currentZoom)
                             }
                             DrawingTool.LASSO -> {
-                                val pad = 16f * density / zoom
-                                val hitExistingSelection = selectionBounds != null && RectF(
-                                    selectionBounds.left - pad,
-                                    selectionBounds.top - pad,
-                                    selectionBounds.right + pad,
-                                    selectionBounds.bottom + pad,
+                                val activeSelection = currentSelectionBounds
+                                val pad = 16f * density / currentZoom
+                                val hitExistingSelection = activeSelection != null && RectF(
+                                    activeSelection.left - pad,
+                                    activeSelection.top - pad,
+                                    activeSelection.right + pad,
+                                    activeSelection.bottom + pad,
                                 ).contains(canvasPt.x, canvasPt.y)
 
                                 if (hitExistingSelection) {
@@ -492,6 +540,15 @@ fun MathCanvasView(
                         }
 
                         if (isFingerPalmBlocked) {
+                            if (movedBeyondTapSlop) {
+                                val dx = sx - lastFingerPanPos.x
+                                val dy = sy - lastFingerPanPos.y
+                                lastFingerPanPos = Offset(sx, sy)
+                                gesturePan = ViewportTransformMath.clampPan(gesturePan + Offset(dx, dy))
+                                currentOnViewportChange(gestureZoom, gesturePan)
+                            } else {
+                                lastFingerPanPos = Offset(sx, sy)
+                            }
                             return@pointerInteropFilter true
                         }
 
@@ -512,7 +569,7 @@ fun MathCanvasView(
                             }
                             DrawingTool.ERASER -> {
                                 eraserCursorCanvas = canvasPt
-                                onEraseAt(canvasPt.x, canvasPt.y, eraserSizeDp * density / zoom)
+                                onEraseAt(canvasPt.x, canvasPt.y, currentEraserSizeDp * density / currentZoom)
                             }
                             DrawingTool.LASSO -> {
                                 if (isDraggingLassoSelection) {
@@ -567,7 +624,7 @@ fun MathCanvasView(
                                     return@pointerInteropFilter true
                                 }
                                 if (captured.isNotEmpty()) {
-                                    onStrokeCompleted(captured, density, zoom)
+                                    onStrokeCompleted(captured, density, currentZoom)
                                 }
                             }
                             DrawingTool.ERASER -> {
@@ -615,18 +672,20 @@ fun MathCanvasView(
             // Read liveRenderTick so live stroke updates invalidate Canvas with zero extra recomposition
             @Suppress("UNUSED_VARIABLE")
             val tick = liveRenderTick
+            val safeZoom = ViewportTransformMath.clampZoom(zoom)
+            val safePan = ViewportTransformMath.clampPan(panOffset)
 
-            // 1. Crisp Studio Paper pattern fixed at 100% zoom
+            // 1. Crisp Studio Paper pattern transformed seamlessly with live zoom & pan
             drawPaperPattern(
                 paperStyle = paperStyle,
                 density = density,
-                zoom = fixedZoom,
-                panOffset = fixedPan,
+                zoom = safeZoom,
+                panOffset = safePan,
             )
 
             withTransform({
-                translate(left = fixedPan.x, top = fixedPan.y)
-                scale(scaleX = fixedZoom, scaleY = fixedZoom, pivot = Offset.Zero)
+                translate(left = safePan.x, top = safePan.y)
+                scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
             }) {
                 // 2. Highlighter strokes beneath crisp ink
                 for (stroke in strokes) {
@@ -746,8 +805,8 @@ fun MathCanvasView(
                         topLeft = Offset(selectionBounds.left - pad, selectionBounds.top - pad),
                         size = Size(selectionBounds.width() + pad * 2f, selectionBounds.height() + pad * 2f),
                         style = ComposeStroke(
-                            width = 2f / zoom,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f / zoom, 8f / zoom)),
+                            width = 2f / safeZoom,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f / safeZoom, 8f / safeZoom)),
                         ),
                     )
                 }
@@ -764,16 +823,16 @@ fun MathCanvasView(
                         path = path,
                         color = CobaltPrimary,
                         style = ComposeStroke(
-                            width = 2.5f / zoom,
+                            width = 2.5f / safeZoom,
                             cap = StrokeCap.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f / zoom, 10f / zoom)),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f / safeZoom, 10f / safeZoom)),
                         ),
                     )
                 }
 
                 // 9. Eraser live circular cursor
                 eraserCursorCanvas?.let { cursor ->
-                    val r = eraserSizeDp * density / zoom
+                    val r = eraserSizeDp * density / safeZoom
                     drawCircle(
                         color = CobaltPrimary.copy(alpha = 0.12f),
                         radius = r,
@@ -783,7 +842,7 @@ fun MathCanvasView(
                         color = CobaltPrimary.copy(alpha = 0.65f),
                         radius = r,
                         center = cursor,
-                        style = ComposeStroke(width = 1.8f / zoom),
+                        style = ComposeStroke(width = 1.8f / safeZoom),
                     )
                 }
             }

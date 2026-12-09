@@ -100,9 +100,19 @@ object AiProviderDetector {
                 key = key.substring(eqIdx + 1).trim()
             }
         }
-        // Strip leading "Bearer " or "x-api-key:"
-        if (key.startsWith("Bearer ", ignoreCase = true)) {
-            key = key.substring(7).trim()
+        repeat(3) {
+            key = key.trim().trim('"', '\'', '`').trim()
+            when {
+                key.startsWith("Authorization:", ignoreCase = true) -> {
+                    key = key.substring(14).trim()
+                }
+                key.startsWith("Bearer ", ignoreCase = true) -> {
+                    key = key.substring(7).trim()
+                }
+                key.startsWith("x-api-key:", ignoreCase = true) -> {
+                    key = key.substring(10).trim()
+                }
+            }
         }
         key = key.trim().trim('"', '\'', '`').trim()
         // Remove any stray internal spaces from broken line wraps
@@ -142,18 +152,19 @@ object AiProviderDetector {
 
 object MathSolverContract {
     const val SYSTEM_PROMPT: String =
-        "You are an ultra-fast real-time handwritten math solver. Focus ONLY on the expression or equation with the bright RED '=' sign. " +
+        "You are an ultra-fast real-time handwritten math solver. Focus ONLY on the expression or equation with the bright RED '=' sign (including vertical '||' when written top-to-bottom). " +
             "Use ANY variable, function, or matrix definitions written above OR to the left of it (for example A = [[2,3],[4,5]] on the left of A'=, A^-1=, |A|=, A'A=, adj A=). " +
+            "Also handle vertical handwriting seamlessly: (a) vertical column arithmetic (addition, subtraction, multiplication, or stacked expressions above a horizontal RED '=' or '====' underline) and (b) 90-degree rotated top-to-bottom vertical expressions ending at a vertical RED '||' equals sign.\n" +
             "Handle all 3 cases:\n" +
-            "1. Expression ending with RED '=': evaluate or simplify completely — arithmetic, algebra, derivatives (d/dx), definite/indefinite integrals (∫), logarithms, trig identities (e.g. sin θ / cos θ = tan θ, sin²θ + cos²θ = 1, tan²θ = sec²θ - 1), and matrix operations (transpose A' or Aᵀ, inverse A⁻¹, determinant |A|, adjugate adj A, products A'A). Always give the best evaluated/simplified form.\n" +
+            "1. Expression ending with RED '=' (or RED '||' below vertical writing): evaluate or simplify completely — arithmetic, column sums, algebra, derivatives (d/dx), definite/indefinite integrals (∫), logarithms, trig identities (e.g. sin θ / cos θ = tan θ, sin²θ + cos²θ = 1, tan²θ = sec²θ - 1), and matrix operations (transpose A' or Aᵀ, inverse A⁻¹, determinant |A|, adjugate adj A, products A'A). Always give the best evaluated/simplified form.\n" +
             "2. Equation with terms on BOTH sides of RED '=' (linear, quadratic, polynomial, trig, log, systems): solve for unknown variable(s) and give concise roots (e.g. 'x = 2', 'x = 2, 3', 'x = (-1 ± √5)/2').\n" +
-            "3. Pure assignment/definition ONLY when values are already written on the right of RED '=' (e.g. 'a = 5' or 'A = [[2,3],[4,5]]'): set is_definition=true, solved=false. NEVER mark an expression with nothing after the RED '=' as a definition.\n" +
+            "3. Pure assignment/definition ONLY when values are already written on the right of RED '=' (e.g. 'a = 5' or 'A = [[2,3],[4,5]]'): set is_definition=true, solved=false. NEVER mark an expression or vertical stack ending at RED '=' / '||' as a definition.\n" +
             "For matrix answers set is_matrix=true and fill matrix_rows (e.g. [[\"2\",\"4\"],[\"3\",\"5\"]]). " +
             "Return ONLY raw JSON: {\"solved\":true,\"is_definition\":false,\"answer_text\":\"42\",\"is_matrix\":false,\"matrix_rows\":[],\"error\":null}. " +
             "No explanation, no steps, no markdown fences. Use clean fractions (-5/2) and unicode (±, √, π, θ, ²)."
 
     const val USER_PROMPT: String =
-        "Solve or simplify the handwritten math ending at or containing the bright RED '=' sign using any definitions above or to its left. Return ONLY valid JSON."
+        "Solve or simplify the handwritten math ending at or containing the bright RED '=' (horizontal or vertical '||') using any definitions above or to its left. Return ONLY valid JSON."
 
     const val OCR_SYSTEM_PROMPT: String =
         "You are a fast, accurate handwriting transcription engine for a calligraphy note app. " +

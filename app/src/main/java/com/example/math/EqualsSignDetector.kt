@@ -5,43 +5,60 @@ import android.graphics.RectF
 import com.example.model.Point
 import com.example.model.Stroke
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
 data class EqualsDetectionResult(
     val equalsStrokeIds: Pair<String, String>,
     val equalsBounds: RectF,
     val anchorPoint: PointF,
     val estimatedLineHeight: Float,
+    val isVerticalOrientation: Boolean = false,
 )
 
 /**
  * Algorithm A: Resilient Geometric '=' Sign Detector.
  *
  * Uses true stroke orientation angle, chord linearity, inter-bar parallelism, and perpendicular
- * spacing rather than brittle axis-aligned bounding-box ratios. Reliably detects compact (~5dp)
- * and naturally slanted (up to ~38 deg) '=' signs across fast handwriting, calculus, trig, and
- * matrix notations while rejecting crosses (+ / x), loops, arcs, and interfered strokes.
+ * spacing rather than brittle axis-aligned bounding-box ratios. Supports both horizontal/slanted
+ * '=' signs (up to ~38 deg) AND 90-degree vertical '||' equals signs used when writing
+ * top-to-bottom down a narrow phone screen, while rejecting 'x', '+', loops, and digit '11'.
  */
 object EqualsSignDetector {
 
     private const val RECENT_CANDIDATE_WINDOW = 10
     private const val MAX_BAR_SLANT_DEG = 38.0
+    private const val MIN_VERTICAL_BAR_ANGLE_DEG = 56.0
     private const val MAX_ANGLE_DIFF_DEG = 26.0
 
     private data class BarMetrics(
         val length: Float,
         val angleRad: Double,
         val angleDeg: Double,
+        val tx: Float,
+        val ty: Float,
         val cx: Float,
         val cy: Float,
         val width: Float,
         val height: Float,
+        val isVertical: Boolean,
     )
+
+    fun areVerticalBars(
+        s1: Stroke,
+        s2: Stroke,
+        density: Float = 2f,
+        zoom: Float = 1f,
+    ): Boolean {
+        val safeZoom = zoom.coerceIn(0.45f, 4.0f)
+        val unitScale = density / safeZoom
+        val b1 = measureBar(s1, unitScale, density) ?: return false
+        val b2 = measureBar(s2, unitScale, density) ?: return false
+        return b1.isVertical && b2.isVertical
+    }
 
     fun detect(
         allStrokes: List<Stroke>,
@@ -75,7 +92,7 @@ object EqualsSignDetector {
 
     /**
      * Scans the entire page and returns all valid unsolved '=' pairs in reading order
-     * (top-to-bottom, left-to-right). Used by the 1-tap "Solve All =" action.
+     * (top-to-bottom, left-to-right). Used by the 1-tap "Solve =" action.
      */
     fun findAllEquals(
         allStrokes: List<Stroke>,
@@ -86,10 +103,9 @@ object EqualsSignDetector {
         val inkStrokes = allStrokes.filter { !it.isHighlighter && !it.isSolvedInk }
         if (inkStrokes.size < 2) return emptyList()
 
-        val safeZoom = zoom.coerceIn(0.45f, 3.0f)
+        val safeZoom = zoom.coerceIn(0.45f, 4.0f)
         val unitScale = density / safeZoom
 
-        // Pre-filter to strokes that look like straight horizontal/slanted bars for O(K^2) speed
         val barIndices = mutableListOf<Int>()
         for (idx in inkStrokes.indices) {
             val st = inkStrokes[idx]
@@ -115,9 +131,15 @@ object EqualsSignDetector {
                 val idx2 = barIndices[b]
                 val s2 = inkStrokes[idx2]
                 val res = detectPair(s1, s2, inkStrokes, density, zoom) ?: continue
-                // Prefer temporally adjacent bars (drawn right after each other) & tight geometry
+                // Prefer horizontal '=' pairs ahead of vertical '||' pairs and temporally adjacent strokes
                 val indexGap = abs(idx2 - idx1).toFloat()
-                val score = indexGap * 12f + abs(s1.bounds.centerX() - s2.bounds.centerX()) * 0.2f
+                val orientPenalty = if (res.isVerticalOrientation) 60f else 0f
+                val geomSpread = if (res.isVerticalOrientation) {
+                    abs(s1.bounds.centerY() - s2.bounds.centerY()) * 0.2f
+                } else {
+                    abs(s1.bounds.centerX() - s2.bounds.centerX()) * 0.2f
+                }
+                val score = orientPenalty + indexGap * 12f + geomSpread
                 candidates.add(ScoredCandidate(idx1, idx2, score, res))
             }
         }
@@ -149,26 +171,32 @@ object EqualsSignDetector {
         density: Float,
         zoom: Float = 1f,
     ): EqualsDetectionResult? {
-        val safeZoom = zoom.coerceIn(0.45f, 3.0f)
+        val safeZoom = zoom.coerceIn(0.45f, 4.0f)
         val unitScale = density / safeZoom
         val anchorOffsetPx = (12f * unitScale).coerceIn(8f * density, 22f * density)
 
-        // 1. Angle- & linearity-aware bar check (tolerates compact & slanted bars up to ~38 deg)
+        // 1. Angle- & linearity-aware bar check (horizontal <= 38 deg OR vertical >= 56 deg)
         val b1 = measureBar(s1, unitScale, density) ?: return null
         val b2 = measureBar(s2, unitScale, density) ?: return null
+        if (b1.isVertical != b2.isVertical) return null
 
-        // 2. Parallelism check: the two bars of '=' must share a similar slope
-        if (abs(b1.angleDeg - b2.angleDeg) > MAX_ANGLE_DIFF_DEG) return null
+        // 2. Orientation-wraparound-safe parallelism check via unit vector dot product
+        val dot = (b1.tx * b2.tx + b1.ty * b2.ty).coerceIn(-1f, 1f)
+        val acuteDiffDeg = Math.toDegrees(acos(abs(dot).toDouble()))
+        if (acuteDiffDeg > MAX_ANGLE_DIFF_DEG) return null
 
-        // 3. Length similarity (measured along true bar length, not axis-aligned width)
+        // 3. Length similarity (measured along true bar length)
         val maxLen = max(b1.length, b2.length)
         val minLen = min(b1.length, b2.length)
         if (minLen / maxLen < 0.30f) return null
 
-        // 4. Perpendicular separation & parallel alignment along the bars' shared axis
-        val avgRad = (b1.angleRad + b2.angleRad) * 0.5
-        val tx = cos(avgRad).toFloat()
-        val ty = sin(avgRad).toFloat()
+        // 4. Shared bar tangent (polarity-aligned) and perpendicular normal
+        val polarity = if (dot >= 0f) 1f else -1f
+        val sumTx = b1.tx + polarity * b2.tx
+        val sumTy = b1.ty + polarity * b2.ty
+        val normLen = hypot(sumTx, sumTy).coerceAtLeast(0.001f)
+        val tx = sumTx / normLen
+        val ty = sumTy / normLen
         val nx = -ty
         val ny = tx
 
@@ -181,13 +209,18 @@ object EqualsSignDetector {
         val maxPerpGap = max(1.90f * maxLen, 36f * unitScale)
         if (perpGap < minPerpGap || perpGap > maxPerpGap) return null
 
-        // Allow slightly staggered slanted bars while ensuring clear horizontal pairing
         val maxParShift = max(0.76f * maxLen, 10f * unitScale)
         if (parShift > maxParShift) return null
 
-        val minW = min(b1.width, b2.width).coerceAtLeast(1f)
-        val overlapX = min(s1.bounds.right, s2.bounds.right) - max(s1.bounds.left, s2.bounds.left)
-        if (overlapX < 0.12f * minW && parShift > 0.52f * maxLen) return null
+        if (b1.isVertical) {
+            val minH = b1.height.coerceAtMost(b2.height).coerceAtLeast(1f)
+            val overlapY = min(s1.bounds.bottom, s2.bounds.bottom) - max(s1.bounds.top, s2.bounds.top)
+            if (overlapY < 0.12f * minH && parShift > 0.52f * maxLen) return null
+        } else {
+            val minW = min(b1.width, b2.width).coerceAtLeast(1f)
+            val overlapX = min(s1.bounds.right, s2.bounds.right) - max(s1.bounds.left, s2.bounds.left)
+            if (overlapX < 0.12f * minW && parShift > 0.52f * maxLen) return null
+        }
 
         // Reject strokes that cross each other (like 'x' or '+')
         if (strokesIntersect(s1.points, s2.points)) return null
@@ -195,14 +228,13 @@ object EqualsSignDetector {
         // 5. Actual Ink Interference Check in the narrow corridor directly between the two bar centers
         val midX = (b1.cx + b2.cx) * 0.5f
         val midY = (b1.cy + b2.cy) * 0.5f
-        val corridorHalfW = max(minLen * 0.24f, 2.5f * unitScale)
-        val corridorHalfH = max(perpGap * 0.22f, 1.5f * unitScale)
-        val gapRect = RectF(
-            midX - corridorHalfW,
-            midY - corridorHalfH,
-            midX + corridorHalfW,
-            midY + corridorHalfH,
-        )
+        val parHalf = max(minLen * 0.24f, 2.5f * unitScale)
+        val perpHalf = max(perpGap * 0.22f, 1.5f * unitScale)
+        val gapRect = if (b1.isVertical) {
+            RectF(midX - perpHalf, midY - parHalf, midX + perpHalf, midY + parHalf)
+        } else {
+            RectF(midX - parHalf, midY - perpHalf, midX + parHalf, midY + perpHalf)
+        }
         val hasInterference = allInkStrokes.any { other ->
             other.id != s1.id &&
                 other.id != s2.id &&
@@ -211,29 +243,111 @@ object EqualsSignDetector {
         }
         if (hasInterference) return null
 
-        // 6. Trigger anchor point & zoom-aware lineHeight estimation from left-side equation strokes
         val eqBounds = RectF(
             min(s1.bounds.left, s2.bounds.left),
             min(s1.bounds.top, s2.bounds.top),
             max(s1.bounds.right, s2.bounds.right),
             max(s1.bounds.bottom, s2.bounds.bottom),
         )
-        val anchorX = eqBounds.right + anchorOffsetPx
-        val anchorY = midY
 
-        val baseLineHeight = max(max(eqBounds.height(), perpGap) * 2.3f, 34f * unitScale)
+        val baseLineHeight = if (b1.isVertical) {
+            max(maxLen * 1.15f, 34f * unitScale)
+        } else {
+            max(max(eqBounds.height(), perpGap) * 2.3f, 34f * unitScale)
+        }
+
+        // 6. Strict Anti-False-Positive Guard for vertical '||' bars (e.g. must have an expression stacked
+        //    directly above in its column, and NO flanking horizontal expression strokes on the same row like '11 + 5')
+        if (b1.isVertical) {
+            val rowFlankHalfH = max(maxLen * 0.95f, 22f * unitScale)
+            val rowFlankReachX = max(baseLineHeight * 2.4f, 52f * unitScale)
+            val hasHorizontalFlank = allInkStrokes.any { other ->
+                other.id != s1.id &&
+                    other.id != s2.id &&
+                    abs(other.bounds.centerY() - midY) <= rowFlankHalfH &&
+                    (
+                        (other.bounds.left > eqBounds.right - 4f * unitScale && other.bounds.left <= eqBounds.right + rowFlankReachX) ||
+                            (other.bounds.right < eqBounds.left + 4f * unitScale && other.bounds.right >= eqBounds.left - rowFlankReachX)
+                        )
+            }
+            if (hasHorizontalFlank) return null
+
+            val colRadiusX = max(baseLineHeight * 1.65f, eqBounds.width() * 1.4f)
+            val maxAboveReachY = max(baseLineHeight * 2.8f, 96f * unitScale)
+            val immediateAbove = allInkStrokes.filter { other ->
+                other.id != s1.id &&
+                    other.id != s2.id &&
+                    other.bounds.bottom <= eqBounds.top + 8f * unitScale &&
+                    other.bounds.bottom >= eqBounds.top - maxAboveReachY &&
+                    other.bounds.right >= eqBounds.centerX() - colRadiusX &&
+                    other.bounds.left <= eqBounds.centerX() + colRadiusX
+            }
+            if (immediateAbove.isEmpty()) return null
+
+            // Distinguish a multi-tier vertical expression ('2' / '+' / '3' / '||') from writing '11' beneath
+            // an unrelated horizontal row ('2 + 3 =').
+            val columnStack = allInkStrokes.filter { other ->
+                other.id != s1.id &&
+                    other.id != s2.id &&
+                    other.bounds.bottom <= eqBounds.top + 8f * unitScale &&
+                    other.bounds.bottom >= eqBounds.top - baseLineHeight * 6.0f &&
+                    other.bounds.right >= eqBounds.centerX() - colRadiusX &&
+                    other.bounds.left <= eqBounds.centerX() + colRadiusX
+            }
+            val stackSpanY = (columnStack.maxOf { it.bounds.bottom } - columnStack.minOf { it.bounds.top })
+            if (stackSpanY < baseLineHeight * 1.25f) {
+                val nearestAboveY = immediateAbove.maxOf { it.bounds.centerY() }
+                val sameRowStrokes = allInkStrokes.filter { other ->
+                    other.id != s1.id &&
+                        other.id != s2.id &&
+                        abs(other.bounds.centerY() - nearestAboveY) <= baseLineHeight * 0.9f
+                }
+                if (sameRowStrokes.size >= 2) {
+                    val rowSpanX = sameRowStrokes.maxOf { it.bounds.right } - sameRowStrokes.minOf { it.bounds.left }
+                    if (rowSpanX > max(baseLineHeight * 2.2f, eqBounds.width() * 3.0f)) {
+                        return null
+                    }
+                }
+            }
+        }
+
+        // 7. Trigger anchor point & zoom-aware lineHeight estimation (horizontal left OR vertical above)
+        val anchorX = if (b1.isVertical) eqBounds.left else eqBounds.right + anchorOffsetPx
+        val anchorY = if (b1.isVertical) eqBounds.bottom + anchorOffsetPx * 1.6f else midY
+
         val nearbySearchRadiusY = baseLineHeight * 1.45f
         val nearbySearchMaxDistX = max(baseLineHeight * 5.5f, 200f * unitScale)
-        val nearbyHeights = allInkStrokes
-            .filter { stroke ->
-                stroke.id != s1.id &&
-                    stroke.id != s2.id &&
-                    stroke.bounds.right < eqBounds.left + 12f * unitScale &&
-                    stroke.bounds.right >= eqBounds.left - nearbySearchMaxDistX &&
-                    abs(stroke.bounds.centerY() - anchorY) <= nearbySearchRadiusY
-            }
-            .map { it.bounds.height() }
-            .filter { it >= 10f * unitScale }
+        val horizontalNearbyHeights = if (b1.isVertical) {
+            emptyList()
+        } else {
+            allInkStrokes
+                .filter { stroke ->
+                    stroke.id != s1.id &&
+                        stroke.id != s2.id &&
+                        stroke.bounds.right < eqBounds.left + 12f * unitScale &&
+                        stroke.bounds.right >= eqBounds.left - nearbySearchMaxDistX &&
+                        abs(stroke.bounds.centerY() - midY) <= nearbySearchRadiusY
+                }
+                .map { it.bounds.height() }
+                .filter { it >= 10f * unitScale }
+        }
+
+        val nearbyHeights = if (horizontalNearbyHeights.isNotEmpty()) {
+            horizontalNearbyHeights
+        } else {
+            val colMarginX = max(baseLineHeight * 1.8f, eqBounds.width() * 0.5f)
+            allInkStrokes
+                .filter { stroke ->
+                    stroke.id != s1.id &&
+                        stroke.id != s2.id &&
+                        stroke.bounds.bottom <= eqBounds.top + 10f * unitScale &&
+                        stroke.bounds.bottom >= eqBounds.top - baseLineHeight * 4.2f &&
+                        stroke.bounds.right >= eqBounds.left - colMarginX &&
+                        stroke.bounds.left <= eqBounds.right + colMarginX
+                }
+                .map { it.bounds.height() }
+                .filter { it >= 10f * unitScale }
+        }
 
         val minLineH = (26f * unitScale).coerceAtLeast(24f)
         val maxLineH = (128f * unitScale).coerceAtLeast(108f)
@@ -249,11 +363,12 @@ object EqualsSignDetector {
             equalsBounds = eqBounds,
             anchorPoint = PointF(anchorX, anchorY),
             estimatedLineHeight = estimatedLineHeight,
+            isVerticalOrientation = b1.isVertical,
         )
     }
 
     /**
-     * Scans a subset of strokes (e.g., Lasso selection) to find the right-most valid '=' pair.
+     * Scans a subset of strokes (e.g., Lasso selection) to find the bottom/right-most valid '=' pair.
      */
     fun findEqualsInSubset(
         subset: List<Stroke>,
@@ -270,7 +385,12 @@ object EqualsSignDetector {
             for (j in i + 1 until inkSubset.size) {
                 val candidate = detectPair(inkSubset[i], inkSubset[j], allInk, density, zoom)
                 if (candidate != null) {
-                    if (best == null || candidate.equalsBounds.right > best.equalsBounds.right) {
+                    val beatsBest = best == null ||
+                        (!candidate.isVerticalOrientation && best.isVerticalOrientation) ||
+                        (candidate.equalsBounds.right > best.equalsBounds.right &&
+                            candidate.equalsBounds.bottom >= best.equalsBounds.top) ||
+                        (candidate.isVerticalOrientation && candidate.equalsBounds.bottom > best.equalsBounds.bottom)
+                    if (beatsBest) {
                         best = candidate
                     }
                 }
@@ -293,10 +413,10 @@ object EqualsSignDetector {
         val maxDim = max(w, h)
         if (maxDim < minLenPx) return null
 
-        // Normalize chord direction left -> right so angleDeg is in [-90, 90]
+        // Normalize chord direction left -> right (and top -> bottom if dx == 0) so angleDeg in [-90, 90]
         val first = pts.first()
         val last = pts.last()
-        val (sx, sy, ex, ey) = if (last.x >= first.x) {
+        val (sx, sy, ex, ey) = if (last.x > first.x || (last.x == first.x && last.y >= first.y)) {
             floatArrayOf(first.x, first.y, last.x, last.y)
         } else {
             floatArrayOf(last.x, last.y, first.x, first.y)
@@ -316,10 +436,14 @@ object EqualsSignDetector {
         }
         if (pathLen > straightDist * 1.72f + 6f * unitScale) return null
 
-        // True orientation angle (allows up to ~38 deg natural handwriting slant)
+        // Support both horizontal bars (|angle| <= 38 deg) AND near-vertical bars (|angle| >= 56 deg)
         val angleRad = atan2(dy.toDouble(), dx.toDouble())
         val angleDeg = Math.toDegrees(angleRad)
-        if (abs(angleDeg) > MAX_BAR_SLANT_DEG) return null
+        val isVertical = when {
+            abs(angleDeg) <= MAX_BAR_SLANT_DEG -> false
+            abs(angleDeg) >= MIN_VERTICAL_BAR_ANGLE_DEG -> true
+            else -> return null
+        }
 
         // Check max perpendicular deviation from chord to reject sharp arcs / '<' / '>' / '(' / ')'
         val invLen = 1f / straightDist
@@ -338,10 +462,13 @@ object EqualsSignDetector {
             length = straightDist,
             angleRad = angleRad,
             angleDeg = angleDeg,
+            tx = dx * invLen,
+            ty = dy * invLen,
             cx = (sx + ex) * 0.5f,
             cy = (sy + ey) * 0.5f,
             width = w,
             height = max(h, 1f),
+            isVertical = isVertical,
         )
     }
 
