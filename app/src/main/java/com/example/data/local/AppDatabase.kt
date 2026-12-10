@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [NoteEntity::class, PageEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -37,6 +37,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private fun ensureDailyDateColumn(db: SupportSQLiteDatabase) {
+            var hasColumn = false
+            db.query("PRAGMA table_info(notes)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0 && cursor.getString(nameIdx) == "dailyDateKey") {
+                        hasColumn = true
+                        break
+                    }
+                }
+            }
+            if (!hasColumn) {
+                db.execSQL(
+                    "ALTER TABLE notes ADD COLUMN dailyDateKey TEXT",
+                )
+            }
+        }
+
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 ensureCalligraphyColumn(db)
@@ -55,6 +73,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureDailyDateColumn(db)
+            }
+        }
+
+        private val MIGRATION_2_4 = object : Migration(2, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureCalligraphyColumn(db)
+                ensureDailyDateColumn(db)
+            }
+        }
+
+        private val MIGRATION_1_4 = object : Migration(1, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureCalligraphyColumn(db)
+                ensureDailyDateColumn(db)
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -62,7 +100,14 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "livemaths_notes.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_1_3,
+                        MIGRATION_3_4,
+                        MIGRATION_2_4,
+                        MIGRATION_1_4,
+                    )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

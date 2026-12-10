@@ -468,6 +468,7 @@ data class NoteDocument(
     val updatedAt: Long,
     val paperStyle: PaperStyle,
     val pages: List<NotePageData>,
+    val dailyDateKey: String? = null,
 )
 
 data class NoteLibraryCardData(
@@ -480,6 +481,7 @@ data class NoteLibraryCardData(
     val previewStrokes: List<Stroke>,
     val previewRegions: List<MathRegion>,
     val previewCalligraphy: List<CalligraphyItem> = emptyList(),
+    val dailyDateKey: String? = null,
 )
 
 fun computeBounds(points: List<Point>): RectF {

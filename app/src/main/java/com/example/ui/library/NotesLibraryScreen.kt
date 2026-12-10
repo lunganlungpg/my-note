@@ -35,10 +35,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -125,6 +127,8 @@ fun NotesLibraryScreen(
     onCreateNote: () -> Unit,
     onBackToCanvas: () -> Unit,
     onOpenAiStudio: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
+    onOpenTodayDailyNote: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -356,7 +360,71 @@ fun NotesLibraryScreen(
                     .testTag("library_search_input"),
             )
 
-            // Paper Template Filter Chips (Goodnotes / Samsung Notes shelf feel)
+            // Quick Access Row: Today's Daily Note + Interactive Calendar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    onClick = onOpenTodayDailyNote,
+                    shape = RoundedCornerShape(16.dp),
+                    color = CobaltContainer,
+                    border = BorderStroke(1.dp, CobaltPrimary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("library_today_daily_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.EditNote,
+                            contentDescription = null,
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.action_todays_daily_note),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CobaltOnContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onOpenCalendar,
+                    shape = RoundedCornerShape(16.dp),
+                    color = StudioSurface,
+                    border = BorderStroke(1.dp, StudioBorder),
+                    modifier = Modifier.testTag("library_calendar_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CalendarMonth,
+                            contentDescription = stringResource(R.string.cd_open_calendar),
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Calendar",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SlateInk,
+                        )
+                    }
+                }
+            }
+
+            // Paper Template & Daily Filter Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -365,13 +433,26 @@ fun NotesLibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
-                    selected = uiState.paperFilter == null,
-                    onClick = { viewModel.setPaperFilter(null) },
+                    selected = uiState.paperFilter == null && !uiState.dailyOnlyFilter,
+                    onClick = viewModel::clearFilters,
                     label = { Text("All") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = CobaltContainer,
                         selectedLabelColor = CobaltOnContainer,
                     ),
+                )
+                FilterChip(
+                    selected = uiState.dailyOnlyFilter,
+                    onClick = viewModel::toggleDailyOnlyFilter,
+                    label = {
+                        val suffix = if (uiState.dailyNoteCount > 0) " (${uiState.dailyNoteCount})" else ""
+                        Text("${stringResource(R.string.badge_daily)}$suffix")
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = CobaltContainer,
+                        selectedLabelColor = CobaltOnContainer,
+                    ),
+                    modifier = Modifier.testTag("library_filter_daily_chip"),
                 )
                 PaperStyle.entries.forEach { style ->
                     FilterChip(
@@ -713,6 +794,24 @@ private fun NoteLibraryCard(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Daily Note Badge (TopStart)
+                if (!card.dailyDateKey.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CobaltPrimary,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.badge_daily),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
                     }
                 }
 

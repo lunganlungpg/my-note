@@ -14,6 +14,9 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE id = :noteId LIMIT 1")
     suspend fun getNoteById(noteId: String): NoteEntity?
 
+    @Query("SELECT * FROM notes WHERE dailyDateKey = :dateKey ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun getDailyNoteByDateKey(dateKey: String): NoteEntity?
+
     @Query("SELECT * FROM notes ORDER BY updatedAt DESC LIMIT 1")
     suspend fun getLatestNote(): NoteEntity?
 

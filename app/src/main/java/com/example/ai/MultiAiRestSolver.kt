@@ -291,6 +291,58 @@ class MultiAiRestSolver {
         }
     }
 
+    suspend fun extractGraphEquationsWithProvider(
+        bitmap: Bitmap,
+        paired: PairedAiProvider,
+        keyDisplayBadge: String = paired.provider.badgeShort,
+    ): GraphEquationsOcrResult = withContext(Dispatchers.IO) {
+        val startMs = SystemClock.elapsedRealtime()
+        val base64Jpeg = ContextBitmapRenderer.bitmapToBase64Jpeg(bitmap, quality = 86)
+        val modelChain = buildModelChain(paired, highAccuracy = false)
+
+        var textResult: RawTextResult = RawTextResult.Error("No responsive model available for $keyDisplayBadge")
+        var winningModelId = modelChain.firstOrNull().orEmpty()
+
+        for ((idx, modelId) in modelChain.withIndex()) {
+            val attempt = executeVisionRequestWithRecovery(
+                provider = paired.provider,
+                apiKey = paired.apiKey,
+                modelId = modelId,
+                systemPrompt = MathSolverContract.GRAPH_OCR_SYSTEM_PROMPT,
+                userPrompt = MathSolverContract.GRAPH_OCR_USER_PROMPT,
+                base64Jpeg = base64Jpeg,
+            )
+            textResult = attempt
+            if (attempt is RawTextResult.Success) {
+                winningModelId = modelId
+                break
+            }
+            val err = attempt as RawTextResult.Error
+            recordFailureCooldown(paired.id, modelId, err.httpCode)
+            if (err.httpCode in listOf(401, 402, 403) || !err.retryableWithAlternateModel || idx == modelChain.lastIndex) {
+                break
+            }
+        }
+
+        val providerTag = if (winningModelId.isNotBlank()) {
+            "$keyDisplayBadge · ${shortModelLabel(winningModelId)}"
+        } else {
+            keyDisplayBadge
+        }
+
+        when (val finalResult = textResult) {
+            is RawTextResult.Success -> {
+                val elapsed = SystemClock.elapsedRealtime() - startMs
+                MathSolverContract.parseGraphEquationsJson(
+                    rawJson = finalResult.text,
+                    latencyMs = elapsed,
+                    providerName = providerTag,
+                )
+            }
+            is RawTextResult.Error -> GraphEquationsOcrResult.Error(finalResult.message)
+        }
+    }
+
     /**
      * Automatically detects which AI provider owns the given key, discovers ALL live responsive
      * vision/math models for that key in parallel, measures latency, and returns them fastest-first.
