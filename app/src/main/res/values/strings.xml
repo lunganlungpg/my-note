@@ -125,4 +125,33 @@
     <string name="action_solve_all_equals">Solve =</string>
     <string name="cd_solve_all_equals">Scan and solve all equations on this page</string>
     <string name="cd_scan_models">Scan responsive models for this API key</string>
+
+    <!-- 2D Graphing Calculator -->
+    <string name="cd_open_graph">Open 2D graphing calculator</string>
+    <string name="action_plot_graph">Graph</string>
+
+    <!-- Unit Converter & Compact Toolbar Bubble -->
+    <string name="unit_converter_title">Unit Converter</string>
+    <string name="action_units">Units</string>
+    <string name="cd_open_unit_converter">Open quick unit converter</string>
+    <string name="cd_close_unit_converter">Close unit converter</string>
+    <string name="cd_swap_units">Swap source and target units</string>
+    <string name="cd_refresh_rates">Refresh live exchange rates</string>
+    <string name="cd_collapse_toolbar_bubble">Converge toolbar to bubble button</string>
+    <string name="cd_expand_toolbar_bubble">Expand canvas toolbar</string>
+
+    <!-- Calendar & Daily Notes -->
+    <string name="title_calendar_notes">Calendar &amp; Daily Notes</string>
+    <string name="cd_open_calendar">Open calendar and daily notes</string>
+    <string name="cd_prev_month">Previous month</string>
+    <string name="cd_next_month">Next month</string>
+    <string name="action_today">Today</string>
+    <string name="action_daily_note">Daily Note</string>
+    <string name="action_open_daily_note">Open Daily Note</string>
+    <string name="action_start_daily_note">Start Daily Note</string>
+    <string name="action_todays_daily_note">Today\'s Daily Note</string>
+    <string name="badge_daily">Daily</string>
+    <string name="calendar_notes_on_day">Notes on this day</string>
+    <string name="calendar_no_notes_on_day">No extra notebooks on this date yet.</string>
+    <string name="calendar_daily_empty_subtitle">Capture today\'s equations, scratchpad calculations, and study journal in one dedicated sheet.</string>
 </resources>

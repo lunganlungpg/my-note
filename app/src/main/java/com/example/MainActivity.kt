@@ -23,11 +23,13 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.EncryptedSettingsRepository
 import com.example.data.local.NoteRepository
 import com.example.ui.aistudio.AiStudioScreen
+import com.example.ui.calendar.CalendarNotesScreen
 import com.example.ui.canvas.CanvasScreen
 import com.example.ui.library.NotesLibraryScreen
 import com.example.ui.settings.SettingsDialog
 import com.example.ui.theme.LiveMathsNoteTheme
 import com.example.ui.viewmodel.AiStudioViewModel
+import com.example.ui.viewmodel.CalendarNotesViewModel
 import com.example.ui.viewmodel.CanvasViewModel
 import com.example.ui.viewmodel.NotesLibraryViewModel
 
@@ -35,6 +37,7 @@ private enum class AppScreen {
     CANVAS,
     LIBRARY,
     AI_STUDIO,
+    CALENDAR,
 }
 
 class MainActivity : ComponentActivity() {
@@ -42,6 +45,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var canvasViewModel: CanvasViewModel
     private lateinit var libraryViewModel: NotesLibraryViewModel
     private lateinit var aiStudioViewModel: AiStudioViewModel
+    private lateinit var calendarViewModel: CalendarNotesViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +97,16 @@ class MainActivity : ComponentActivity() {
             },
         )[AiStudioViewModel::class.java]
 
+        calendarViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return CalendarNotesViewModel(noteRepository) as T
+                }
+            },
+        )[CalendarNotesViewModel::class.java]
+
         setContent {
             LiveMathsNoteTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -100,6 +114,7 @@ class MainActivity : ComponentActivity() {
                         canvasViewModel = canvasViewModel,
                         libraryViewModel = libraryViewModel,
                         aiStudioViewModel = aiStudioViewModel,
+                        calendarViewModel = calendarViewModel,
                     )
                 }
             }
@@ -119,10 +134,12 @@ private fun LiveMathsAppRoot(
     canvasViewModel: CanvasViewModel,
     libraryViewModel: NotesLibraryViewModel,
     aiStudioViewModel: AiStudioViewModel,
+    calendarViewModel: CalendarNotesViewModel,
 ) {
-    // Canvas-first launch; Back button opens Notes Library; Sparkle opens Gemini AI Studio
+    // Canvas-first launch; Back button opens Notes Library; Sparkle opens AI Studio; Calendar opens Daily Notes
     var currentScreen by rememberSaveable { mutableStateOf(AppScreen.CANVAS) }
     var aiReturnScreen by rememberSaveable { mutableStateOf(AppScreen.CANVAS) }
+    var calendarReturnScreen by rememberSaveable { mutableStateOf(AppScreen.CANVAS) }
     var showStudioSettings by remember { mutableStateOf(false) }
 
     val canvasUiState by canvasViewModel.uiState.collectAsStateWithLifecycle()
@@ -141,6 +158,10 @@ private fun LiveMathsAppRoot(
                     onOpenAiStudio = {
                         aiReturnScreen = AppScreen.CANVAS
                         currentScreen = AppScreen.AI_STUDIO
+                    },
+                    onOpenCalendar = {
+                        calendarReturnScreen = AppScreen.CANVAS
+                        currentScreen = AppScreen.CALENDAR
                     },
                 )
             }
@@ -170,6 +191,14 @@ private fun LiveMathsAppRoot(
                         aiReturnScreen = AppScreen.LIBRARY
                         currentScreen = AppScreen.AI_STUDIO
                     },
+                    onOpenCalendar = {
+                        calendarReturnScreen = AppScreen.LIBRARY
+                        currentScreen = AppScreen.CALENDAR
+                    },
+                    onOpenTodayDailyNote = {
+                        canvasViewModel.openDailyNote()
+                        currentScreen = AppScreen.CANVAS
+                    },
                 )
             }
             AppScreen.AI_STUDIO -> {
@@ -179,6 +208,24 @@ private fun LiveMathsAppRoot(
                     customFonts = customFonts,
                     onBack = { currentScreen = aiReturnScreen },
                     onOpenSettings = { showStudioSettings = true },
+                )
+            }
+            AppScreen.CALENDAR -> {
+                CalendarNotesScreen(
+                    viewModel = calendarViewModel,
+                    onBack = { currentScreen = calendarReturnScreen },
+                    onOpenDailyNote = { dateKey ->
+                        canvasViewModel.openDailyNote(dateKey)
+                        currentScreen = AppScreen.CANVAS
+                    },
+                    onOpenNote = { noteId ->
+                        canvasViewModel.loadNote(noteId)
+                        currentScreen = AppScreen.CANVAS
+                    },
+                    onCreateNoteForDate = { dateKey ->
+                        canvasViewModel.createAndOpenNoteForDate(dateKey)
+                        currentScreen = AppScreen.CANVAS
+                    },
                 )
             }
         }

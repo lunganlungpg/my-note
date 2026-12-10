@@ -31,6 +31,16 @@ sealed interface HandwritingOcrResult {
     data class Error(val message: String) : HandwritingOcrResult
 }
 
+sealed interface GraphEquationsOcrResult {
+    data class Success(
+        val equations: List<String>,
+        val latencyMs: Long = 0L,
+        val providerName: String = "Gemini",
+    ) : GraphEquationsOcrResult
+
+    data class Error(val message: String) : GraphEquationsOcrResult
+}
+
 sealed interface AutoPairResult {
     data class Success(
         val provider: AiProviderType,
@@ -69,6 +79,11 @@ interface MathSolverEngine {
         bitmap: Bitmap,
         settings: AppSettings,
     ): HandwritingOcrResult
+
+    suspend fun extractGraphEquations(
+        bitmap: Bitmap,
+        settings: AppSettings,
+    ): GraphEquationsOcrResult = GraphEquationsOcrResult.Error("Graph recognition not configured")
 
     suspend fun autoDetectAndPairKey(
         apiKey: String,
@@ -174,6 +189,17 @@ object MathSolverContract {
 
     const val OCR_USER_PROMPT: String =
         "Transcribe the handwritten text in this image for calligraphy conversion. Return only JSON."
+
+    const val GRAPH_OCR_SYSTEM_PROMPT: String =
+        "You are a fast, exact mathematical OCR engine for a 2D xy graphing calculator. " +
+            "Read ALL handwritten mathematical equations, functions, or inequalities-as-curves in the image and output each one in clean ASCII calculator syntax suitable for plotting (using x and y, +, -, *, /, ^, sqrt(), cbrt(), abs(), sin(), cos(), tan(), asin(), acos(), atan(), ln(), log(), exp(), pi, e). " +
+            "Examples: 'y = x^2 - 3*x + 2', 'x^2 + y^2 = 9', 'y = sin(2*x)', 'f(x) = sqrt(x + 4)', 'y = a*sin(k*x)'. " +
+            "If an expression has no '=' sign (e.g. 'x^3 - x'), keep it as 'x^3 - x'. Ignore pure non-math doodles. " +
+            "Return ONLY valid JSON: {\"readable\":true,\"equations\":[\"y = x^2\"]}. " +
+            "If unreadable or empty, set readable=false and equations=[]."
+
+    const val GRAPH_OCR_USER_PROMPT: String =
+        "Transcribe the handwritten equation(s) in this image into clean plottable math strings. Return ONLY valid JSON."
 
     fun extractJsonObject(raw: String): String {
         val trimmed = raw.trim()
@@ -332,5 +358,63 @@ object MathSolverContract {
                 HandwritingOcrResult.Error("Could not recognize handwriting")
             }
         }
+    }
+
+    fun parseGraphEquationsJson(
+        rawJson: String,
+        latencyMs: Long = 0L,
+        providerName: String = "Gemini",
+    ): GraphEquationsOcrResult {
+        val cleaned = extractJsonObject(rawJson)
+        if (cleaned.isEmpty()) {
+            return GraphEquationsOcrResult.Error("Could not read handwritten equation")
+        }
+        return try {
+            val json = JSONObject(cleaned)
+            val readable = json.optBoolean("readable", true)
+            val arr = json.optJSONArray("equations")
+            val out = mutableListOf<String>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val eq = cleanPlottableEquationText(arr.optString(i, ""))
+                    if (eq.isNotBlank()) out.add(eq)
+                }
+            } else {
+                val single = cleanPlottableEquationText(json.optString("equation", ""))
+                if (single.isNotBlank()) out.add(single)
+            }
+            val unique = out.distinct()
+            if (!readable || unique.isEmpty()) {
+                GraphEquationsOcrResult.Error("Write a clear equation like y = x² or x² + y² = 9")
+            } else {
+                GraphEquationsOcrResult.Success(
+                    equations = unique,
+                    latencyMs = latencyMs,
+                    providerName = providerName,
+                )
+            }
+        } catch (e: Exception) {
+            val lines = rawJson.trim()
+                .removePrefix("```")
+                .removeSuffix("```")
+                .lines()
+                .map { cleanPlottableEquationText(it) }
+                .filter { it.isNotBlank() && !it.startsWith("{") && !it.startsWith("}") && it.length <= 96 }
+                .distinct()
+            if (lines.isNotEmpty()) {
+                GraphEquationsOcrResult.Success(lines, latencyMs, providerName)
+            } else {
+                GraphEquationsOcrResult.Error("Could not read handwritten equation")
+            }
+        }
+    }
+
+    private fun cleanPlottableEquationText(raw: String): String {
+        return raw.trim()
+            .removeSurrounding("\"")
+            .removeSurrounding("`")
+            .removePrefix("$")
+            .removeSuffix("$")
+            .trim()
     }
 }

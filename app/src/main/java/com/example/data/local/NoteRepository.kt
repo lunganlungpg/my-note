@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import com.example.calendar.CalendarDateUtil
 import com.example.model.NoteDocument
 import com.example.model.NoteLibraryCardData
 import com.example.model.NotePageData
@@ -34,6 +35,7 @@ class NoteRepository(
                     previewStrokes = firstPage?.let { serializer.decodeStrokes(it.strokesJson) }.orEmpty(),
                     previewRegions = firstPage?.let { serializer.decodeRegions(it.mathRegionsJson) }.orEmpty(),
                     previewCalligraphy = firstPage?.let { serializer.decodeCalligraphy(it.calligraphyJson) }.orEmpty(),
+                    dailyDateKey = note.dailyDateKey,
                 )
             }
         }.flowOn(Dispatchers.Default)
@@ -80,6 +82,83 @@ class NoteRepository(
             updatedAt = note.updatedAt,
             paperStyle = parsePaperStyle(note.paperStyle),
             pages = pages,
+            dailyDateKey = note.dailyDateKey,
+        )
+    }
+
+    suspend fun openOrCreateDailyNote(
+        dateKey: String = CalendarDateUtil.todayKey(),
+        paperStyle: PaperStyle = PaperStyle.GRID,
+    ): NoteDocument {
+        val existing = noteDao.getDailyNoteByDateKey(dateKey)
+        if (existing != null) {
+            loadNoteDocument(existing.id)?.let { return it }
+        }
+        val createdTs = CalendarDateUtil.dateKeyToTimestamp(dateKey)
+        val now = System.currentTimeMillis()
+        val noteId = UUID.randomUUID().toString()
+        val title = CalendarDateUtil.formatDailyNoteTitle(dateKey)
+        val noteEntity = NoteEntity(
+            id = noteId,
+            title = title,
+            createdAt = createdTs,
+            updatedAt = now,
+            paperStyle = paperStyle.name,
+            dailyDateKey = dateKey,
+        )
+        noteDao.upsertNote(noteEntity)
+
+        val firstPage = NotePageData(
+            id = UUID.randomUUID().toString(),
+            noteId = noteId,
+            pageIndex = 0,
+        )
+        savePage(firstPage)
+
+        return NoteDocument(
+            id = noteId,
+            title = title,
+            createdAt = createdTs,
+            updatedAt = now,
+            paperStyle = paperStyle,
+            pages = listOf(firstPage),
+            dailyDateKey = dateKey,
+        )
+    }
+
+    suspend fun createNoteForDate(
+        dateKey: String,
+        paperStyle: PaperStyle = PaperStyle.GRID,
+    ): NoteDocument {
+        val createdTs = CalendarDateUtil.dateKeyToTimestamp(dateKey)
+        val now = System.currentTimeMillis()
+        val noteId = UUID.randomUUID().toString()
+        val title = formatDefaultNoteTitle(createdTs)
+        val noteEntity = NoteEntity(
+            id = noteId,
+            title = title,
+            createdAt = createdTs,
+            updatedAt = now,
+            paperStyle = paperStyle.name,
+            dailyDateKey = null,
+        )
+        noteDao.upsertNote(noteEntity)
+
+        val firstPage = NotePageData(
+            id = UUID.randomUUID().toString(),
+            noteId = noteId,
+            pageIndex = 0,
+        )
+        savePage(firstPage)
+
+        return NoteDocument(
+            id = noteId,
+            title = title,
+            createdAt = createdTs,
+            updatedAt = now,
+            paperStyle = paperStyle,
+            pages = listOf(firstPage),
+            dailyDateKey = null,
         )
     }
 
@@ -93,6 +172,7 @@ class NoteRepository(
             createdAt = now,
             updatedAt = now,
             paperStyle = paperStyle.name,
+            dailyDateKey = null,
         )
         noteDao.upsertNote(noteEntity)
 
@@ -110,6 +190,7 @@ class NoteRepository(
             updatedAt = now,
             paperStyle = paperStyle,
             pages = listOf(firstPage),
+            dailyDateKey = null,
         )
     }
 

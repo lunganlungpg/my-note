@@ -21,8 +21,10 @@ enum class LibrarySortOrder(val label: String) {
 data class NotesLibraryUiState(
     val searchQuery: String = "",
     val paperFilter: PaperStyle? = null,
+    val dailyOnlyFilter: Boolean = false,
     val sortOrder: LibrarySortOrder = LibrarySortOrder.RECENT,
     val totalNoteCount: Int = 0,
+    val dailyNoteCount: Int = 0,
     val notes: List<NoteLibraryCardData> = emptyList(),
 )
 
@@ -32,19 +34,22 @@ class NotesLibraryViewModel(
 
     private val searchQuery = MutableStateFlow("")
     private val paperFilter = MutableStateFlow<PaperStyle?>(null)
+    private val dailyOnlyFilter = MutableStateFlow(false)
     private val sortOrder = MutableStateFlow(LibrarySortOrder.RECENT)
 
     val uiState: StateFlow<NotesLibraryUiState> = combine(
         noteRepository.observeLibraryCards(),
         searchQuery,
         paperFilter,
+        dailyOnlyFilter,
         sortOrder,
-    ) { allNotes, query, paper, sort ->
+    ) { allNotes, query, paper, dailyOnly, sort ->
         val trimmed = query.trim()
         val filtered = allNotes.filter { card ->
             val matchesQuery = trimmed.isEmpty() || card.title.contains(trimmed, ignoreCase = true)
             val matchesPaper = paper == null || card.paperStyle == paper
-            matchesQuery && matchesPaper
+            val matchesDaily = !dailyOnly || !card.dailyDateKey.isNullOrBlank()
+            matchesQuery && matchesPaper && matchesDaily
         }
         val sorted = when (sort) {
             LibrarySortOrder.RECENT -> filtered.sortedByDescending { it.updatedAt }
@@ -53,8 +58,10 @@ class NotesLibraryViewModel(
         NotesLibraryUiState(
             searchQuery = query,
             paperFilter = paper,
+            dailyOnlyFilter = dailyOnly,
             sortOrder = sort,
             totalNoteCount = allNotes.size,
+            dailyNoteCount = allNotes.count { !it.dailyDateKey.isNullOrBlank() },
             notes = sorted,
         )
     }.stateIn(
@@ -69,6 +76,15 @@ class NotesLibraryViewModel(
 
     fun setPaperFilter(style: PaperStyle?) {
         paperFilter.value = style
+    }
+
+    fun toggleDailyOnlyFilter() {
+        dailyOnlyFilter.value = !dailyOnlyFilter.value
+    }
+
+    fun clearFilters() {
+        paperFilter.value = null
+        dailyOnlyFilter.value = false
     }
 
     fun toggleSortOrder() {

@@ -211,7 +211,11 @@ object ContextBitmapRenderer {
     /**
      * Compact high-contrast crop of handwritten doodle strokes for real-time Calligraphy OCR.
      */
-    fun renderStrokesForHandwriting(strokes: List<Stroke>): Bitmap? {
+    fun renderStrokesForHandwriting(
+        strokes: List<Stroke>,
+        maxWidthPx: Int = OCR_MAX_WIDTH_PX,
+        maxHeightPx: Int = OCR_MAX_HEIGHT_PX,
+    ): Bitmap? {
         if (strokes.isEmpty()) return null
         val contentBounds = RectF(strokes.first().bounds)
         for (stroke in strokes) {
@@ -220,12 +224,14 @@ object ContextBitmapRenderer {
         val contentW = max(contentBounds.width(), 32f)
         val contentH = max(contentBounds.height(), 32f)
 
-        val availableW = OCR_MAX_WIDTH_PX - 2f * PADDING_PX
-        val availableH = OCR_MAX_HEIGHT_PX - 2f * PADDING_PX
+        val safeMaxW = maxWidthPx.coerceAtLeast(160)
+        val safeMaxH = maxHeightPx.coerceAtLeast(120)
+        val availableW = safeMaxW - 2f * PADDING_PX
+        val availableH = safeMaxH - 2f * PADDING_PX
         val scale = min(1f, min(availableW / contentW, availableH / contentH))
 
-        val bmpW = (contentW * scale + 2f * PADDING_PX).toInt().coerceIn(80, OCR_MAX_WIDTH_PX)
-        val bmpH = (contentH * scale + 2f * PADDING_PX).toInt().coerceIn(64, OCR_MAX_HEIGHT_PX)
+        val bmpW = (contentW * scale + 2f * PADDING_PX).toInt().coerceIn(80, safeMaxW)
+        val bmpH = (contentH * scale + 2f * PADDING_PX).toInt().coerceIn(64, safeMaxH)
 
         val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
         val canvas = Canvas(bitmap)

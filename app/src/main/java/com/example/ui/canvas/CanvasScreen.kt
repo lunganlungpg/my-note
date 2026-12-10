@@ -54,9 +54,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.converter.UnitConverterPanel
 import com.example.export.ExportPdfDialog
 import com.example.export.NotePdfExporter
 import com.example.export.PdfExportOptions
+import com.example.graphing.GraphingCalculatorOverlay
 import com.example.model.NoteDocument
 import com.example.ui.calligraphy.CalligraphyItemEditorDialog
 import com.example.ui.calligraphy.HandwritingFontStudioDialog
@@ -75,6 +77,7 @@ fun CanvasScreen(
     viewModel: CanvasViewModel,
     onOpenLibrary: () -> Unit,
     onOpenAiStudio: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -269,6 +272,12 @@ fun CanvasScreen(
                 onClearPageClick = { showClearConfirm = true },
                 onSelectPaperStyle = viewModel::setPaperStyle,
                 onOpenAiStudio = onOpenAiStudio,
+                onOpenGraphOverlay = { viewModel.openGraphOverlay() },
+                onOpenUnitConverter = { viewModel.openUnitConverter() },
+                onOpenCalendar = onOpenCalendar,
+                dailyDateKey = uiState.dailyDateKey,
+                isCollapsedToBubble = uiState.isToolbarCollapsed,
+                onToggleCollapseBubble = viewModel::toggleToolbarCollapsed,
                 onExportPdf = { showExportPdfDialog = true },
                 onOpenSettings = { showSettingsDialog = true },
             )
@@ -375,11 +384,58 @@ fun CanvasScreen(
                 onAcceptAllPreviews = viewModel::acceptAllPreviewRegions,
                 onSolveAllEquals = { viewModel.solveAllEqualsOnPage(density, zoom) },
                 onReSolveLasso = { viewModel.reSolveLassoSelection(density, zoom) },
+                onPlotLassoToGraph = { viewModel.plotFromCanvasPage(lassoOnly = true) },
                 onConvertLassoToCalligraphy = viewModel::convertLassoToCalligraphy,
                 onDeleteLasso = viewModel::deleteLassoSelection,
                 onClearLasso = viewModel::clearLassoSelection,
+                onOpenUnitConverter = { viewModel.openUnitConverter() },
             )
         }
+
+        // Interactive 2D Function Graphing Calculator Overlay (live handwriting & equation plotting)
+        GraphingCalculatorOverlay(
+            uiState = uiState.graphing,
+            hasPairedAi = hasPairedAi,
+            hasCanvasInk = uiState.hasInkStrokes,
+            onClose = viewModel::closeGraphOverlay,
+            onToggleExpanded = viewModel::toggleGraphExpanded,
+            onSelectTab = viewModel::selectGraphTab,
+            onViewportChange = viewModel::updateGraphViewport,
+            onStepZoom = viewModel::stepGraphZoom,
+            onResetView = viewModel::resetGraphViewport,
+            onToggleTrace = viewModel::toggleGraphTrace,
+            onToggleKeyPoints = viewModel::toggleGraphKeyPoints,
+            onSelectEquation = viewModel::selectGraphEquation,
+            onAddEquation = { initial -> viewModel.addGraphEquation(initial) },
+            onUpdateEquationText = viewModel::updateGraphEquationText,
+            onToggleEquationVisibility = viewModel::toggleGraphEquationVisibility,
+            onCycleEquationColor = viewModel::cycleGraphEquationColor,
+            onRemoveEquation = viewModel::removeGraphEquation,
+            onSetParameter = viewModel::setGraphParameter,
+            onApplyPreset = viewModel::applyGraphPreset,
+            onScheduleInkRecognition = { strokes -> viewModel.scheduleHandwrittenGraphRecognition(strokes) },
+            onRecognizeInkNow = viewModel::recognizeHandwrittenGraphNow,
+            onPlotFromCanvasPage = { viewModel.plotFromCanvasPage(lassoOnly = false) },
+            onOpenSettings = {
+                viewModel.closeGraphOverlay()
+                showSettingsDialog = true
+            },
+        )
+
+        // Quick-Access Unit & Currency Converter Panel
+        UnitConverterPanel(
+            uiState = uiState.unitConverter,
+            onClose = viewModel::closeUnitConverter,
+            onSelectCategory = viewModel::selectUnitCategory,
+            onUpdateInput = viewModel::updateUnitInput,
+            onNegateInput = viewModel::negateUnitInput,
+            onSelectFromUnit = viewModel::selectFromUnit,
+            onSelectToUnit = viewModel::selectToUnit,
+            onSwapUnits = viewModel::swapUnits,
+            onRefreshRates = { viewModel.refreshCurrencyRates(silent = false) },
+            onInsertToCanvas = viewModel::insertUnitConversionToCanvas,
+            onCopiedMessage = viewModel::showToast,
+        )
 
         SnackbarHost(
             hostState = snackbarHostState,

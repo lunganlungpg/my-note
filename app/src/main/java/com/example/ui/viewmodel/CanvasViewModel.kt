@@ -10,13 +10,27 @@ import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AutoPairResult
+import com.example.ai.GraphEquationsOcrResult
 import com.example.ai.HandwritingOcrResult
 import com.example.ai.MathSolveResult
 import com.example.ai.MathSolverEngine
+import com.example.calendar.CalendarDateUtil
 import com.example.calligraphy.CalligraphyFontRenderer
 import com.example.calligraphy.CustomHandwritingFontRepository
+import com.example.converter.CurrencyRatesRepository
+import com.example.converter.UnitCategory
+import com.example.converter.UnitConversionEngine
+import com.example.converter.UnitConverterUiState
 import com.example.data.local.EncryptedSettingsRepository
 import com.example.data.local.NoteRepository
+import com.example.graphing.GraphCurvePalette
+import com.example.graphing.GraphPreset
+import com.example.graphing.GraphViewport
+import com.example.graphing.GraphViewportMath
+import com.example.graphing.GraphingInputTab
+import com.example.graphing.GraphingUiState
+import com.example.graphing.MathExpressionEvaluator
+import com.example.graphing.PlottedEquationEntry
 import com.example.math.ContextBitmapRenderer
 import com.example.math.EqualsSignDetector
 import com.example.math.StrokeClusterer
@@ -73,6 +87,7 @@ data class CanvasUiState(
     val noteId: String = "",
     val title: String = "",
     val createdAt: Long = System.currentTimeMillis(),
+    val dailyDateKey: String? = null,
     val paperStyle: PaperStyle = PaperStyle.GRID,
     val pages: List<NotePageData> = emptyList(),
     val currentPageIndex: Int = 0,
@@ -98,6 +113,9 @@ data class CanvasUiState(
     val toastMessage: String? = null,
     val connectionTestState: ConnectionTestUiState = ConnectionTestUiState.Idle,
     val scanningProviderId: String? = null,
+    val isToolbarCollapsed: Boolean = false,
+    val graphing: GraphingUiState = GraphingUiState(),
+    val unitConverter: UnitConverterUiState = UnitConverterUiState(),
 ) {
     val currentPage: NotePageData?
         get() = pages.getOrNull(currentPageIndex)
@@ -149,6 +167,7 @@ class CanvasViewModel(
     private val pendingCalligraphyStrokeIds = mutableListOf<String>()
     private val activeSolveJobs = mutableMapOf<String, Job>()
     private val pendingSaveJobs = mutableMapOf<String, Job>()
+    private var graphRecognizeJob: Job? = null
     private var eraserSnapshotPushed = false
     private var lassoMoveSnapshotPushed = false
     private var lastDensity: Float = 2f
@@ -157,7 +176,22 @@ class CanvasViewModel(
     private var canvasHeightPx: Float = 0f
     private var lastErrorToastMs: Long = 0L
 
+    private val currencyRatesRepository = CurrencyRatesRepository(appContext)
+    private var currencyFetchJob: Job? = null
+    private var hasAttemptedLiveFetch = false
+
     init {
+        val snapshot = currencyRatesRepository.loadCachedOrDefault()
+        _uiState.update {
+            it.copy(
+                unitConverter = it.unitConverter.copy(
+                    usdRates = snapshot.usdRates,
+                    ratesAreLive = snapshot.isLive,
+                    ratesStatusLabel = snapshot.sourceLabel,
+                    ratesUpdatedAtMs = snapshot.updatedAtMillis,
+                ),
+            )
+        }
         loadOrCreateLatestNote()
     }
 
@@ -241,6 +275,42 @@ class CanvasViewModel(
         }
     }
 
+    fun openDailyNote(dateKey: String = CalendarDateUtil.todayKey()) {
+        viewModelScope.launch {
+            try {
+                cancelPendingMathJobs()
+                val doc = noteRepository.openOrCreateDailyNote(
+                    dateKey = dateKey,
+                    paperStyle = settings.value.defaultPaperStyle,
+                )
+                applyDocument(doc)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed opening daily note for $dateKey", e)
+                showToast("Could not open daily note")
+            }
+        }
+    }
+
+    fun createAndOpenNoteForDate(dateKey: String) {
+        viewModelScope.launch {
+            try {
+                cancelPendingMathJobs()
+                val doc = noteRepository.createNoteForDate(
+                    dateKey = dateKey,
+                    paperStyle = settings.value.defaultPaperStyle,
+                )
+                applyDocument(doc)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed creating note for $dateKey", e)
+                showToast("Could not create note")
+            }
+        }
+    }
+
     private fun applyDocument(doc: NoteDocument) {
         undoStacks.clear()
         redoStacks.clear()
@@ -252,6 +322,7 @@ class CanvasViewModel(
                 noteId = doc.id,
                 title = doc.title,
                 createdAt = doc.createdAt,
+                dailyDateKey = doc.dailyDateKey,
                 paperStyle = doc.paperStyle,
                 pages = doc.pages,
                 currentPageIndex = 0,
@@ -1752,6 +1823,659 @@ class CanvasViewModel(
             }
             showToast("Removed custom font")
         }
+    }
+
+    // --- Interactive 2D Function Graphing Calculator Overlay ---
+
+    fun openGraphOverlay(initialTab: GraphingInputTab? = null) {
+        _uiState.update { state ->
+            state.copy(
+                graphing = state.graphing.copy(
+                    isOpen = true,
+                    activeTab = initialTab ?: state.graphing.activeTab,
+                    statusMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun closeGraphOverlay() {
+        graphRecognizeJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                graphing = state.graphing.copy(
+                    isOpen = false,
+                    isRecognizingHandwriting = false,
+                ),
+            )
+        }
+    }
+
+    fun toggleGraphExpanded() {
+        _uiState.update { state ->
+            state.copy(graphing = state.graphing.copy(isExpanded = !state.graphing.isExpanded))
+        }
+    }
+
+    fun selectGraphTab(tab: GraphingInputTab) {
+        _uiState.update { state ->
+            state.copy(graphing = state.graphing.copy(activeTab = tab))
+        }
+    }
+
+    fun updateGraphViewport(viewport: GraphViewport) {
+        _uiState.update { state ->
+            state.copy(graphing = state.graphing.copy(viewport = viewport))
+        }
+    }
+
+    fun resetGraphViewport() {
+        _uiState.update { state ->
+            state.copy(graphing = state.graphing.copy(viewport = GraphViewport()))
+        }
+    }
+
+    fun stepGraphZoom(factor: Double, plotWidthPx: Float, plotHeightPx: Float) {
+        _uiState.update { state ->
+            val currentVp = state.graphing.viewport
+            val nextVp = GraphViewportMath.zoomViewportAroundScreenPoint(
+                viewport = currentVp,
+                zoomFactor = factor,
+                pivotScreenX = if (plotWidthPx > 0f) plotWidthPx * 0.5f else 0f,
+                pivotScreenY = if (plotHeightPx > 0f) plotHeightPx * 0.5f else 0f,
+                canvasWidthPx = if (plotWidthPx > 0f) plotWidthPx else 600f,
+                canvasHeightPx = if (plotHeightPx > 0f) plotHeightPx else 400f,
+            )
+            state.copy(graphing = state.graphing.copy(viewport = nextVp))
+        }
+    }
+
+    fun toggleGraphTrace() {
+        _uiState.update { state ->
+            state.copy(graphing = state.graphing.copy(traceEnabled = !state.graphing.traceEnabled))
+        }
+    }
+
+    fun toggleGraphKeyPoints() {
+        _uiState.update { state ->
+            state.copy(graphing = state.graphing.copy(showKeyPoints = !state.graphing.showKeyPoints))
+        }
+    }
+
+    fun selectGraphEquation(equationId: String) {
+        _uiState.update { state ->
+            state.copy(graphing = state.graphing.copy(selectedEquationId = equationId))
+        }
+    }
+
+    fun addGraphEquation(initialText: String = "", fromHandwriting: Boolean = false) {
+        _uiState.update { state ->
+            val g = state.graphing
+            val colorIdx = g.equations.size % GraphCurvePalette.size
+            val argb = android.graphics.Color.argb(
+                255,
+                (GraphCurvePalette[colorIdx].red * 255).toInt(),
+                (GraphCurvePalette[colorIdx].green * 255).toInt(),
+                (GraphCurvePalette[colorIdx].blue * 255).toInt(),
+            )
+            val newEntry = PlottedEquationEntry(
+                expressionText = initialText,
+                colorArgb = argb,
+                visible = true,
+                fromHandwriting = fromHandwriting,
+            )
+            val updatedList = g.equations + newEntry
+            state.copy(
+                graphing = syncGraphParameters(
+                    g.copy(
+                        equations = updatedList,
+                        selectedEquationId = newEntry.id,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun updateGraphEquationText(equationId: String, newText: String) {
+        _uiState.update { state ->
+            val g = state.graphing
+            val updated = g.equations.map {
+                if (it.id == equationId) it.copy(expressionText = newText) else it
+            }
+            state.copy(
+                graphing = syncGraphParameters(
+                    g.copy(
+                        equations = updated,
+                        selectedEquationId = equationId,
+                        statusMessage = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun toggleGraphEquationVisibility(equationId: String) {
+        _uiState.update { state ->
+            val g = state.graphing
+            val updated = g.equations.map {
+                if (it.id == equationId) it.copy(visible = !it.visible) else it
+            }
+            state.copy(graphing = g.copy(equations = updated))
+        }
+    }
+
+    fun cycleGraphEquationColor(equationId: String) {
+        _uiState.update { state ->
+            val g = state.graphing
+            val updated = g.equations.map { eq ->
+                if (eq.id != equationId) {
+                    eq
+                } else {
+                    val paletteArgb = GraphCurvePalette.map { c ->
+                        android.graphics.Color.argb(
+                            255,
+                            (c.red * 255).toInt(),
+                            (c.green * 255).toInt(),
+                            (c.blue * 255).toInt(),
+                        )
+                    }
+                    val curIdx = paletteArgb.indexOf(eq.colorArgb)
+                    val nextColor = paletteArgb[(curIdx + 1) % paletteArgb.size]
+                    eq.copy(colorArgb = nextColor)
+                }
+            }
+            state.copy(graphing = g.copy(equations = updated))
+        }
+    }
+
+    fun removeGraphEquation(equationId: String) {
+        _uiState.update { state ->
+            val g = state.graphing
+            val remaining = g.equations.filterNot { it.id == equationId }
+            val nextSelected = if (g.selectedEquationId == equationId) {
+                remaining.lastOrNull()?.id
+            } else {
+                g.selectedEquationId
+            }
+            state.copy(
+                graphing = syncGraphParameters(
+                    g.copy(
+                        equations = remaining,
+                        selectedEquationId = nextSelected,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun setGraphParameter(paramName: String, value: Float) {
+        _uiState.update { state ->
+            val nextParams = state.graphing.parameters.toMutableMap().apply {
+                put(paramName, value.coerceIn(-10f, 10f))
+            }
+            state.copy(graphing = state.graphing.copy(parameters = nextParams))
+        }
+    }
+
+    fun applyGraphPreset(preset: GraphPreset) {
+        _uiState.update { state ->
+            val g = state.graphing
+            val selectedId = g.selectedEquationId
+            val targetBlank = g.equations.firstOrNull { it.expressionText.isBlank() }
+            val updated = when {
+                targetBlank != null -> g.equations.map {
+                    if (it.id == targetBlank.id) it.copy(expressionText = preset.equation, visible = true) else it
+                }
+                g.equations.size == 1 && g.equations.first().id == "default_parabola" -> {
+                    listOf(g.equations.first().copy(expressionText = preset.equation, visible = true))
+                }
+                selectedId != null && g.equations.any { it.id == selectedId && it.expressionText == preset.equation } -> g.equations
+                else -> {
+                    val c = GraphCurvePalette[g.equations.size % GraphCurvePalette.size]
+                    val argb = android.graphics.Color.argb(
+                        255,
+                        (c.red * 255).toInt(),
+                        (c.green * 255).toInt(),
+                        (c.blue * 255).toInt(),
+                    )
+                    g.equations + PlottedEquationEntry(
+                        expressionText = preset.equation,
+                        colorArgb = argb,
+                        visible = true,
+                    )
+                }
+            }
+            val nextSelected = updated.lastOrNull()?.id ?: selectedId
+            state.copy(
+                graphing = syncGraphParameters(
+                    g.copy(
+                        equations = updated,
+                        selectedEquationId = nextSelected,
+                        statusMessage = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun scheduleHandwrittenGraphRecognition(strokes: List<Stroke>, debounceMs: Long = 520L) {
+        graphRecognizeJob?.cancel()
+        if (strokes.isEmpty()) return
+        graphRecognizeJob = viewModelScope.launch {
+            delay(debounceMs.coerceIn(250L, 1200L))
+            recognizeHandwrittenStrokesInternal(strokes, replaceBlankOrDefault = true)
+        }
+    }
+
+    fun recognizeHandwrittenGraphNow(strokes: List<Stroke>) {
+        graphRecognizeJob?.cancel()
+        if (strokes.isEmpty()) {
+            _uiState.update {
+                it.copy(graphing = it.graphing.copy(statusMessage = "Write an equation in the pad first (e.g. y = x²)"))
+            }
+            return
+        }
+        graphRecognizeJob = viewModelScope.launch {
+            recognizeHandwrittenStrokesInternal(strokes, replaceBlankOrDefault = true)
+        }
+    }
+
+    fun plotFromCanvasPage(lassoOnly: Boolean = false) {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val strokesToPlot = if (lassoOnly && state.selectedStrokeIds.isNotEmpty()) {
+            clearLassoSelection()
+            page.strokes.filter { it.id in state.selectedStrokeIds && !it.isHighlighter }
+        } else {
+            page.strokes.filter { !it.isHighlighter }
+        }
+        openGraphOverlay(initialTab = GraphingInputTab.EQUATIONS)
+        if (strokesToPlot.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    graphing = it.graphing.copy(
+                        statusMessage = "No handwritten strokes on this page yet — write in the Ink Pad or type below",
+                    ),
+                )
+            }
+            return
+        }
+        graphRecognizeJob?.cancel()
+        graphRecognizeJob = viewModelScope.launch {
+            recognizeHandwrittenStrokesInternal(strokesToPlot, replaceBlankOrDefault = true)
+        }
+    }
+
+    private suspend fun recognizeHandwrittenStrokesInternal(
+        strokes: List<Stroke>,
+        replaceBlankOrDefault: Boolean,
+    ) {
+        if (strokes.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                graphing = it.graphing.copy(
+                    isRecognizingHandwriting = true,
+                    statusMessage = "Reading handwritten equation…",
+                ),
+            )
+        }
+        try {
+            val bitmap = withContext(Dispatchers.Default) {
+                ContextBitmapRenderer.renderStrokesForHandwriting(
+                    strokes = strokes,
+                    maxWidthPx = 960,
+                    maxHeightPx = 960,
+                )
+            }
+            if (bitmap == null) {
+                _uiState.update {
+                    it.copy(
+                        graphing = it.graphing.copy(
+                            isRecognizingHandwriting = false,
+                            statusMessage = "Draw clearer strokes to plot",
+                        ),
+                    )
+                }
+                return
+            }
+
+            val result = try {
+                mathSolver.extractGraphEquations(bitmap, settings.value)
+            } finally {
+                bitmap.recycle()
+            }
+
+            when (result) {
+                is GraphEquationsOcrResult.Success -> {
+                    mergeRecognizedEquationsIntoGraph(
+                        recognized = result.equations,
+                        providerName = result.providerName,
+                        latencyMs = result.latencyMs,
+                        replaceBlankOrDefault = replaceBlankOrDefault,
+                    )
+                }
+                is GraphEquationsOcrResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            graphing = it.graphing.copy(
+                                isRecognizingHandwriting = false,
+                                statusMessage = result.message,
+                            ),
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Graph handwriting recognition failed", e)
+            _uiState.update {
+                it.copy(
+                    graphing = it.graphing.copy(
+                        isRecognizingHandwriting = false,
+                        statusMessage = "Could not recognize equation — edit manually below",
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun mergeRecognizedEquationsIntoGraph(
+        recognized: List<String>,
+        providerName: String,
+        latencyMs: Long,
+        replaceBlankOrDefault: Boolean,
+    ) {
+        _uiState.update { state ->
+            val g = state.graphing
+            var working = if (replaceBlankOrDefault) {
+                g.equations.filterNot {
+                    it.id == "default_parabola" || it.expressionText.isBlank()
+                }.toMutableList()
+            } else {
+                g.equations.toMutableList()
+            }
+
+            var lastAddedId: String? = g.selectedEquationId
+            for (rawEq in recognized) {
+                val clean = rawEq.trim()
+                if (clean.isEmpty()) continue
+                val existingIdx = working.indexOfFirst {
+                    MathExpressionEvaluator.normalizeInput(it.expressionText) ==
+                        MathExpressionEvaluator.normalizeInput(clean)
+                }
+                if (existingIdx >= 0) {
+                    val existing = working[existingIdx]
+                    working[existingIdx] = existing.copy(visible = true, fromHandwriting = true)
+                    lastAddedId = existing.id
+                } else {
+                    val color = GraphCurvePalette[working.size % GraphCurvePalette.size]
+                    val argb = android.graphics.Color.argb(
+                        255,
+                        (color.red * 255).toInt(),
+                        (color.green * 255).toInt(),
+                        (color.blue * 255).toInt(),
+                    )
+                    val entry = PlottedEquationEntry(
+                        expressionText = clean,
+                        colorArgb = argb,
+                        visible = true,
+                        fromHandwriting = true,
+                    )
+                    working.add(entry)
+                    lastAddedId = entry.id
+                }
+            }
+
+            val finalList = working.ifEmpty { g.equations }
+            val countLabel = if (recognized.size == 1) recognized.first() else "${recognized.size} equations plotted"
+            state.copy(
+                lastSolveLatencyMs = latencyMs,
+                lastSolveProvider = providerName,
+                graphing = syncGraphParameters(
+                    g.copy(
+                        equations = finalList,
+                        selectedEquationId = lastAddedId,
+                        isRecognizingHandwriting = false,
+                        lastRecognitionProvider = providerName,
+                        lastRecognitionLatencyMs = latencyMs,
+                        statusMessage = "Plotted: $countLabel",
+                    ),
+                ),
+            )
+        }
+    }
+
+    private fun syncGraphParameters(graphing: GraphingUiState): GraphingUiState {
+        val neededParams = linkedSetOf<String>()
+        for (eq in graphing.equations) {
+            val parsed = eq.parsedEquation ?: continue
+            neededParams.addAll(parsed.parameters)
+        }
+        val nextParams = LinkedHashMap<String, Float>()
+        for (p in neededParams) {
+            nextParams[p] = graphing.parameters[p] ?: 1.0f
+        }
+        return graphing.copy(parameters = nextParams)
+    }
+
+    // -------------------------------------------------------------------------
+    // Compact Bubble Toolbar & Quick-Access Unit Converter
+    // -------------------------------------------------------------------------
+
+    fun toggleToolbarCollapsed() {
+        _uiState.update { it.copy(isToolbarCollapsed = !it.isToolbarCollapsed) }
+    }
+
+    fun setToolbarCollapsed(collapsed: Boolean) {
+        _uiState.update { it.copy(isToolbarCollapsed = collapsed) }
+    }
+
+    fun openUnitConverter(initialCategory: UnitCategory? = null) {
+        var shouldFetchLive = false
+        _uiState.update { state ->
+            val current = state.unitConverter
+            val targetCategory = initialCategory ?: current.category
+            val categoryChanged = targetCategory != current.category
+            val (defaultFrom, defaultTo) = UnitConversionEngine.defaultUnitPair(targetCategory)
+            val nextConverter = current.copy(
+                isOpen = true,
+                category = targetCategory,
+                fromUnitId = if (categoryChanged) defaultFrom else current.fromUnitId,
+                toUnitId = if (categoryChanged) defaultTo else current.toUnitId,
+            )
+            shouldFetchLive = targetCategory == UnitCategory.CURRENCY && !nextConverter.ratesAreLive && !hasAttemptedLiveFetch
+            state.copy(unitConverter = nextConverter)
+        }
+        if (shouldFetchLive) {
+            refreshCurrencyRates(silent = true)
+        }
+    }
+
+    fun closeUnitConverter() {
+        _uiState.update { it.copy(unitConverter = it.unitConverter.copy(isOpen = false)) }
+    }
+
+    fun selectUnitCategory(category: UnitCategory) {
+        var shouldFetchLive = false
+        _uiState.update { state ->
+            val current = state.unitConverter
+            if (current.category == category) return@update state
+            val (defaultFrom, defaultTo) = UnitConversionEngine.defaultUnitPair(category)
+            val next = current.copy(
+                category = category,
+                fromUnitId = defaultFrom,
+                toUnitId = defaultTo,
+            )
+            shouldFetchLive = category == UnitCategory.CURRENCY && !next.ratesAreLive && !hasAttemptedLiveFetch
+            state.copy(unitConverter = next)
+        }
+        if (shouldFetchLive) {
+            refreshCurrencyRates(silent = true)
+        }
+    }
+
+    fun updateUnitInput(rawText: String) {
+        val cleaned = buildString {
+            var hasDot = false
+            rawText.forEachIndexed { index, ch ->
+                when {
+                    ch in '0'..'9' -> append(ch)
+                    ch == '.' && !hasDot -> {
+                        hasDot = true
+                        append(ch)
+                    }
+                    ch == '-' && index == 0 -> append(ch)
+                }
+            }
+        }.take(18)
+        _uiState.update { it.copy(unitConverter = it.unitConverter.copy(inputText = cleaned)) }
+    }
+
+    fun negateUnitInput() {
+        _uiState.update { state ->
+            val current = state.unitConverter.inputText
+            val next = when {
+                current.startsWith("-") -> current.removePrefix("-")
+                current == "0" || current == "0." -> current
+                current.isBlank() -> "-"
+                else -> "-$current"
+            }
+            state.copy(unitConverter = state.unitConverter.copy(inputText = next))
+        }
+    }
+
+    fun selectFromUnit(unitId: String) {
+        _uiState.update { state ->
+            val uc = state.unitConverter
+            val validUnit = UnitConversionEngine.findUnit(uc.category, unitId).id
+            val nextTo = if (validUnit == uc.toUnitId && uc.fromUnitId != validUnit) uc.fromUnitId else uc.toUnitId
+            state.copy(
+                unitConverter = uc.copy(
+                    fromUnitId = validUnit,
+                    toUnitId = nextTo,
+                ),
+            )
+        }
+    }
+
+    fun selectToUnit(unitId: String) {
+        _uiState.update { state ->
+            val uc = state.unitConverter
+            val validUnit = UnitConversionEngine.findUnit(uc.category, unitId).id
+            val nextFrom = if (validUnit == uc.fromUnitId && uc.toUnitId != validUnit) uc.toUnitId else uc.fromUnitId
+            state.copy(
+                unitConverter = uc.copy(
+                    fromUnitId = nextFrom,
+                    toUnitId = validUnit,
+                ),
+            )
+        }
+    }
+
+    fun swapUnits() {
+        _uiState.update { state ->
+            val uc = state.unitConverter
+            state.copy(
+                unitConverter = uc.copy(
+                    fromUnitId = uc.toUnitId,
+                    toUnitId = uc.fromUnitId,
+                ),
+            )
+        }
+    }
+
+    fun refreshCurrencyRates(silent: Boolean = false) {
+        hasAttemptedLiveFetch = true
+        currencyFetchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                unitConverter = it.unitConverter.copy(
+                    isRefreshingRates = true,
+                    ratesStatusLabel = "Updating exchange rates…",
+                ),
+            )
+        }
+        currencyFetchJob = viewModelScope.launch {
+            val result = currencyRatesRepository.fetchLiveRates()
+            result.onSuccess { snapshot ->
+                _uiState.update { state ->
+                    state.copy(
+                        unitConverter = state.unitConverter.copy(
+                            usdRates = snapshot.usdRates,
+                            isRefreshingRates = false,
+                            ratesAreLive = snapshot.isLive,
+                            ratesStatusLabel = snapshot.sourceLabel,
+                            ratesUpdatedAtMs = snapshot.updatedAtMillis,
+                        ),
+                    )
+                }
+                if (!silent) {
+                    showToast("Updated live exchange rates")
+                }
+            }.onFailure {
+                _uiState.update { state ->
+                    val uc = state.unitConverter
+                    state.copy(
+                        unitConverter = uc.copy(
+                            isRefreshingRates = false,
+                            ratesStatusLabel = if (uc.ratesAreLive) {
+                                "Cached exchange rates"
+                            } else {
+                                "Offline reference rates"
+                            },
+                        ),
+                    )
+                }
+                if (!silent) {
+                    showToast("Offline — using reference exchange rates")
+                }
+            }
+        }
+    }
+
+    fun insertUnitConversionToCanvas() {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val equation = state.unitConverter.summaryEquation() ?: return
+        val w = if (canvasWidthPx > 0f) canvasWidthPx else 1080f
+        val h = if (canvasHeightPx > 0f) canvasHeightPx else 1920f
+        val scaleFactor = (lastDensity / 2f).coerceAtLeast(1f)
+        val anchorX = w * 0.12f
+        val anchorY = (h * 0.26f) + (page.calligraphyItems.size % 6) * (64f * scaleFactor)
+        val fontSizePx = (24f * lastDensity).coerceIn(42f, 84f)
+        val draft = CalligraphyItem(
+            id = UUID.randomUUID().toString(),
+            text = equation,
+            anchorPoint = PointF(anchorX, anchorY),
+            fontSizePx = fontSizePx,
+            colorArgb = state.penColorArgb,
+            fontId = settings.value.activeCalligraphyFontId,
+            bounds = RectF(anchorX, anchorY - fontSizePx, w * 0.88f, anchorY + fontSizePx * 0.35f),
+        )
+        val fitted = PageViewportLayout.computeCalligraphyLayout(
+            context = appContext,
+            item = draft,
+            customFonts = customFonts.value,
+            pageWidthPx = canvasWidthPx,
+            pageHeightPx = canvasHeightPx,
+            density = lastDensity,
+        )
+        val finalItem = draft.copy(
+            anchorPoint = PointF(fitted.anchorX, fitted.anchorY),
+            bounds = fitted.bounds,
+        )
+        pushUndoSnapshot(page)
+        updateCurrentPage(
+            page.copy(calligraphyItems = page.calligraphyItems + finalItem),
+            persist = true,
+        )
+        _uiState.update {
+            it.copy(
+                unitConverter = it.unitConverter.copy(isOpen = false),
+            )
+        }
+        showToast("Added conversion to note")
     }
 
     fun showToast(message: String) {

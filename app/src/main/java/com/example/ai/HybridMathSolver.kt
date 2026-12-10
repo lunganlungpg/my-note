@@ -91,6 +91,30 @@ class HybridMathSolver(
         return firstError ?: HandwritingOcrResult.Error("All paired AI keys failed")
     }
 
+    override suspend fun extractGraphEquations(
+        bitmap: Bitmap,
+        settings: AppSettings,
+    ): GraphEquationsOcrResult {
+        val keyChain = buildOrderedKeyChain(settings)
+        if (keyChain.isEmpty()) {
+            return GraphEquationsOcrResult.Error(
+                "Pair an AI API key in Settings to plot handwritten equations automatically",
+            )
+        }
+
+        var firstError: GraphEquationsOcrResult.Error? = null
+        for ((idx, keyEntry) in keyChain.withIndex()) {
+            val badge = keyEntry.shortBadge(settings.pairedProviders)
+            val res = multiRestSolver.extractGraphEquationsWithProvider(bitmap, keyEntry, badge)
+            if (res !is GraphEquationsOcrResult.Error) return res
+            if (firstError == null) firstError = res
+            if (idx < keyChain.lastIndex) {
+                Log.w(TAG, "$badge Graph OCR failed; failing over to next paired key")
+            }
+        }
+        return firstError ?: GraphEquationsOcrResult.Error("All paired AI keys failed")
+    }
+
     override suspend fun autoDetectAndPairKey(
         apiKey: String,
         preferredProvider: AiProviderType?,

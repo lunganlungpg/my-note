@@ -12,6 +12,7 @@ data class NoteEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val paperStyle: String,
+    val dailyDateKey: String? = null,
 )
 
 @Entity(

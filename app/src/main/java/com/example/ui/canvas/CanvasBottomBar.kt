@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,9 +93,11 @@ fun CanvasBottomBar(
     onAcceptAllPreviews: () -> Unit = {},
     onSolveAllEquals: () -> Unit = {},
     onReSolveLasso: () -> Unit,
+    onPlotLassoToGraph: () -> Unit = {},
     onConvertLassoToCalligraphy: () -> Unit,
     onDeleteLasso: () -> Unit,
     onClearLasso: () -> Unit,
+    onOpenUnitConverter: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -157,6 +161,22 @@ fun CanvasBottomBar(
                         )
                     }
                     TextButton(
+                        onClick = onPlotLassoToGraph,
+                        modifier = Modifier.testTag("lasso_graph_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ShowChart,
+                            contentDescription = null,
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_plot_graph),
+                            color = CobaltPrimary,
+                        )
+                    }
+                    TextButton(
                         onClick = onDeleteLasso,
                         modifier = Modifier.testTag("lasso_delete_button"),
                     ) {
@@ -187,12 +207,43 @@ fun CanvasBottomBar(
             }
         }
 
-        // Zoom Controls Pill + 1-Tap Batch Accept-All Chip (compact 1-handed access on Android phones)
+        // Quick Unit Converter Chip + Zoom Controls Pill + 1-Tap Batch Accept-All Chip (compact 1-handed access)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            Surface(
+                onClick = onOpenUnitConverter,
+                shape = RoundedCornerShape(20.dp),
+                color = StudioSurface.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, StudioBorder),
+                shadowElevation = 4.dp,
+                modifier = Modifier.testTag("quick_unit_converter_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SwapHoriz,
+                        contentDescription = stringResource(R.string.cd_open_unit_converter),
+                        tint = CobaltPrimary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.action_units),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SlateInk,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
             AnimatedVisibility(
                 visible = previewCount > 0 && !hasLassoSelection && !isSolving,
                 enter = fadeIn(spring()) + slideInVertically(spring()) { it / 2 },
@@ -206,15 +257,15 @@ fun CanvasBottomBar(
                     modifier = Modifier.testTag("accept_all_previews_chip"),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.DoneAll,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                         Text(
                             text = if (previewCount == 1) {
@@ -224,6 +275,8 @@ fun CanvasBottomBar(
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }

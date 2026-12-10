@@ -31,12 +31,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Gesture
@@ -145,6 +149,12 @@ fun CanvasTopToolbar(
     onClearPageClick: () -> Unit,
     onSelectPaperStyle: (PaperStyle) -> Unit,
     onOpenAiStudio: () -> Unit = {},
+    onOpenGraphOverlay: () -> Unit = {},
+    onOpenUnitConverter: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
+    dailyDateKey: String? = null,
+    isCollapsedToBubble: Boolean = false,
+    onToggleCollapseBubble: () -> Unit = {},
     onExportPdf: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -169,20 +179,93 @@ fun CanvasTopToolbar(
         }
     }
 
+    if (isCollapsedToBubble) {
+        val activeRingColor = when (activeTool) {
+            DrawingTool.PEN -> Color(penColorArgb)
+            DrawingTool.CALLIGRAPHY -> Color(calligraphyColorArgb)
+            DrawingTool.HIGHLIGHTER -> Color(highlighterColorArgb).copy(alpha = 1f)
+            DrawingTool.ERASER, DrawingTool.LASSO -> CobaltPrimary
+        }
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            Surface(
+                onClick = onToggleCollapseBubble,
+                shape = CircleShape,
+                color = StudioSurface.copy(alpha = 0.96f),
+                border = BorderStroke(2.dp, activeRingColor),
+                shadowElevation = 8.dp,
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .size(50.dp)
+                    .testTag("canvas_toolbar_bubble"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    when (activeTool) {
+                        DrawingTool.PEN -> Icon(
+                            imageVector = Icons.Filled.Create,
+                            contentDescription = stringResource(R.string.cd_expand_toolbar_bubble),
+                            tint = SlateInk,
+                            modifier = Modifier.size(21.dp),
+                        )
+                        DrawingTool.CALLIGRAPHY -> Icon(
+                            painter = painterResource(id = R.drawable.ic_calligraphy),
+                            contentDescription = stringResource(R.string.cd_expand_toolbar_bubble),
+                            tint = SlateInk,
+                            modifier = Modifier.size(21.dp),
+                        )
+                        DrawingTool.HIGHLIGHTER -> Icon(
+                            imageVector = Icons.Filled.BorderColor,
+                            contentDescription = stringResource(R.string.cd_expand_toolbar_bubble),
+                            tint = SlateInk,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        DrawingTool.ERASER -> Icon(
+                            painter = painterResource(id = R.drawable.ic_eraser),
+                            contentDescription = stringResource(R.string.cd_expand_toolbar_bubble),
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        DrawingTool.LASSO -> Icon(
+                            imageVector = Icons.Outlined.Gesture,
+                            contentDescription = stringResource(R.string.cd_expand_toolbar_bubble),
+                            tint = CobaltPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(7.dp)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(CobaltPrimary)
+                            .border(1.5.dp, Color.White, CircleShape),
+                    )
+                }
+            }
+        }
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        // Tier 1: Top Header Pill
+        // Tier 1: Compact Top Header Pill
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(22.dp),
             color = StudioSurface.copy(alpha = 0.96f),
             border = BorderStroke(1.dp, StudioBorder),
-            shadowElevation = 5.dp,
+            shadowElevation = 4.dp,
             tonalElevation = 1.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -192,7 +275,7 @@ fun CanvasTopToolbar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                    .padding(horizontal = 2.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
@@ -201,13 +284,14 @@ fun CanvasTopToolbar(
                         onBackClick()
                     },
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(40.dp)
                         .testTag("back_to_library_button"),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.cd_back_to_library),
                         tint = SlateInk,
+                        modifier = Modifier.size(19.dp),
                     )
                 }
 
@@ -229,25 +313,45 @@ fun CanvasTopToolbar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = NoteRepository.formatShortDate(createdAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SlateInkMuted,
-                        maxLines = 1,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (!dailyDateKey.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = CobaltContainer,
+                                modifier = Modifier.testTag("toolbar_daily_badge"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.badge_daily),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = CobaltOnContainer,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = NoteRepository.formatShortDate(createdAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateInkMuted,
+                            maxLines = 1,
+                        )
+                    }
                 }
 
                 IconButton(
                     onClick = onUndo,
                     enabled = canUndo,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(36.dp)
                         .testTag("undo_button"),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Undo,
                         contentDescription = stringResource(R.string.cd_undo),
                         tint = if (canUndo) SlateInk else SlateInkMuted.copy(alpha = 0.35f),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
 
@@ -255,49 +359,14 @@ fun CanvasTopToolbar(
                     onClick = onRedo,
                     enabled = canRedo,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(36.dp)
                         .testTag("redo_button"),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Redo,
                         contentDescription = stringResource(R.string.cd_redo),
                         tint = if (canRedo) SlateInk else SlateInkMuted.copy(alpha = 0.35f),
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        closeAllPopovers()
-                        onToggleStylusOnly()
-                    },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (stylusOnlyMode) CobaltContainer else Color.Transparent)
-                        .testTag("stylus_only_toggle_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.TouchApp,
-                        contentDescription = stringResource(R.string.cd_stylus_only_mode),
-                        tint = if (stylusOnlyMode) CobaltPrimary else SlateInkMuted,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        closeAllPopovers()
-                        onEnterFocusMode()
-                    },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("focus_mode_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Fullscreen,
-                        contentDescription = stringResource(R.string.cd_focus_mode),
-                        tint = SlateInk,
-                        modifier = Modifier.size(21.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
 
@@ -307,7 +376,7 @@ fun CanvasTopToolbar(
                         onOpenAiStudio()
                     },
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(36.dp)
                         .padding(3.dp)
                         .clip(CircleShape)
                         .background(
@@ -321,24 +390,7 @@ fun CanvasTopToolbar(
                         imageVector = Icons.Filled.AutoAwesome,
                         contentDescription = stringResource(R.string.cd_open_ai_studio),
                         tint = Color.White,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        closeAllPopovers()
-                        onExportPdf()
-                    },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("export_pdf_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PictureAsPdf,
-                        contentDescription = stringResource(R.string.cd_export_pdf),
-                        tint = SlateInk,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
 
@@ -348,32 +400,51 @@ fun CanvasTopToolbar(
                         onOpenSettings()
                     },
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(36.dp)
                         .testTag("settings_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Settings,
                         contentDescription = stringResource(R.string.cd_settings),
                         tint = SlateInk,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        closeAllPopovers()
+                        onToggleCollapseBubble()
+                    },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(StudioSurfaceVariant)
+                        .testTag("toolbar_collapse_bubble_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.UnfoldLess,
+                        contentDescription = stringResource(R.string.cd_collapse_toolbar_bubble),
+                        tint = CobaltPrimary,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
         }
 
-        // Tier 2: Always-Visible Studio Dock (Pen, Calligraphy, Highlighter, Eraser, Lasso, Paper, Clear)
+        // Tier 2: Compact Always-Visible Studio Dock
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(22.dp),
             color = StudioSurface.copy(alpha = 0.96f),
             border = BorderStroke(1.dp, StudioBorder),
-            shadowElevation = 6.dp,
+            shadowElevation = 5.dp,
             tonalElevation = 1.dp,
             modifier = Modifier.testTag("canvas_tool_dock"),
         ) {
             Row(
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -465,6 +536,42 @@ fun CanvasTopToolbar(
                     },
                 )
 
+                ToolVectorButton(
+                    icon = Icons.AutoMirrored.Filled.ShowChart,
+                    contentDescription = stringResource(R.string.cd_open_graph),
+                    selected = false,
+                    swatchColor = null,
+                    testTag = "graph_calculator_button",
+                    onClick = {
+                        closeAllPopovers()
+                        onOpenGraphOverlay()
+                    },
+                )
+
+                ToolVectorButton(
+                    icon = Icons.Filled.SwapHoriz,
+                    contentDescription = stringResource(R.string.cd_open_unit_converter),
+                    selected = false,
+                    swatchColor = null,
+                    testTag = "unit_converter_button",
+                    onClick = {
+                        closeAllPopovers()
+                        onOpenUnitConverter()
+                    },
+                )
+
+                ToolVectorButton(
+                    icon = Icons.Outlined.CalendarMonth,
+                    contentDescription = stringResource(R.string.cd_open_calendar),
+                    selected = !dailyDateKey.isNullOrBlank(),
+                    swatchColor = null,
+                    testTag = "calendar_button",
+                    onClick = {
+                        closeAllPopovers()
+                        onOpenCalendar()
+                    },
+                )
+
                 // Quick 1-tap favorite ink swatches (Goodnotes 6 / Samsung Notes dock ergonomics)
                 if (activeTool == DrawingTool.PEN ||
                     activeTool == DrawingTool.CALLIGRAPHY ||
@@ -535,13 +642,14 @@ fun CanvasTopToolbar(
                             showPaperMenu = true
                         },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .testTag("paper_style_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.GridOn,
                             contentDescription = stringResource(R.string.cd_paper_style),
                             tint = SlateInk,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                     DropdownMenu(
@@ -568,16 +676,70 @@ fun CanvasTopToolbar(
                 IconButton(
                     onClick = {
                         closeAllPopovers()
+                        onToggleStylusOnly()
+                    },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (stylusOnlyMode) CobaltContainer else Color.Transparent)
+                        .testTag("stylus_only_toggle_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.TouchApp,
+                        contentDescription = stringResource(R.string.cd_stylus_only_mode),
+                        tint = if (stylusOnlyMode) CobaltPrimary else SlateInkMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        closeAllPopovers()
+                        onEnterFocusMode()
+                    },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("focus_mode_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fullscreen,
+                        contentDescription = stringResource(R.string.cd_focus_mode),
+                        tint = SlateInk,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        closeAllPopovers()
+                        onExportPdf()
+                    },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("export_pdf_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PictureAsPdf,
+                        contentDescription = stringResource(R.string.cd_export_pdf),
+                        tint = SlateInk,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        closeAllPopovers()
                         onClearPageClick()
                     },
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .testTag("clear_page_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DeleteSweep,
                         contentDescription = stringResource(R.string.cd_clear_page),
                         tint = SlateInk,
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
@@ -934,7 +1096,7 @@ private fun ToolVectorButton(
 
     Box(
         modifier = Modifier
-            .size(46.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .background(bgColor)
             .clickable(onClick = onClick)
@@ -945,14 +1107,14 @@ private fun ToolVectorButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tintColor,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(19.dp),
         )
         if (swatchColor != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 6.dp)
-                    .size(width = 16.dp, height = 3.dp)
+                    .padding(bottom = 5.dp)
+                    .size(width = 14.dp, height = 2.5.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(swatchColor),
             )
@@ -982,7 +1144,7 @@ private fun ToolPainterButton(
 
     Box(
         modifier = Modifier
-            .size(46.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .background(bgColor)
             .clickable(onClick = onClick)
@@ -993,14 +1155,14 @@ private fun ToolPainterButton(
             painter = painter,
             contentDescription = contentDescription,
             tint = tintColor,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(19.dp),
         )
         if (swatchColor != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 6.dp)
-                    .size(width = 16.dp, height = 3.dp)
+                    .padding(bottom = 5.dp)
+                    .size(width = 14.dp, height = 2.5.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(swatchColor),
             )
@@ -1008,8 +1170,8 @@ private fun ToolPainterButton(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 6.dp)
-                    .size(width = 14.dp, height = 3.dp)
+                    .padding(bottom = 5.dp)
+                    .size(width = 12.dp, height = 2.5.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(CobaltPrimary),
             )
