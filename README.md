@@ -1,22 +1,22 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# LiveMaths Note
 
-# Run and deploy your AI Studio app
+LiveMaths Note is an Android notebook for handwritten mathematics, with on-page math solving and an optional AI Studio for chat, image tools, and research.
 
-This contains everything you need to run your app locally.
+## At a glance
 
-View your app in AI Studio: https://ai.studio/apps/870111e8-bbf7-4e47-9b1e-a51f4819ef82
+- **Write and organize:** draw with a finger or stylus, keep notes in searchable multi-page notebooks, and use pen, highlighter, eraser, lasso, undo, and redo tools.
+- **Work through math:** automatically detect handwritten equations and place solutions on the page. Supports vertical equals signs and column-style working.
+- **Make it yours:** choose paper styles and add calligraphy using built-in or custom handwriting fonts.
+- **Use AI when you need it:** open Chat, Image Studio, or Deep Research. Connect a provider API key in Settings; supported providers include Gemini, Groq, OpenRouter, OpenAI, Claude, and Grok.
+- **Take your work with you:** export the current page or a whole notebook as a PDF, preserving handwriting and page layout.
+- **Keep notes on-device:** notebooks are stored locally. Internet access and a provider API key are needed for online AI features; provider usage charges may apply.
 
-## Run Locally
+## Download
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+Get the **LiveMaths Note 6.3 APK** from the [v6.3.0 release](https://github.com/lunganlungpg/my-note/releases/tag/v6.3.0). Download `app-release.apk` for normal installation. Android may ask you to allow installation from your browser or file manager.
 
+**Requirements:** Android 7.0 (API 24) or newer. AI features require an internet connection and your own API key.
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+## Build from source
+
+Open this project in [Android Studio](https://developer.android.com/studio), allow Gradle sync to finish, then build and run the `app` configuration on an Android device or emulator. Keep API keys out of source control; use the repository's `.env.example` as a reference for local configuration.
