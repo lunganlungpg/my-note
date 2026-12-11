@@ -31,6 +31,14 @@ val ErrorOnContainer = Color(0xFF991B1B)
 val EmeraldSuccess = Color(0xFF059669)
 val EmeraldContainer = Color(0xFFD1FAE5)
 
+val AmberWarning = Color(0xFFD97706)
+val AmberContainer = Color(0xFFFEF3C7)
+val AmberOnContainer = Color(0xFF92400E)
+
+val VioletAccent = Color(0xFF7C3AED)
+val VioletContainer = Color(0xFFEDE9FE)
+val VioletOnContainer = Color(0xFF5B21B6)
+
 // Curated studio pen palette (ARGB ints for Stroke serialization)
 val PenColorSwatches: List<Color> = listOf(
     Color(0xFF1A1D23), // Slate Black (default)

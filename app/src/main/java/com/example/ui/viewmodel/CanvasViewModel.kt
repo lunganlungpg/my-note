@@ -311,6 +311,30 @@ class CanvasViewModel(
         }
     }
 
+    fun createAndOpenLinkedNote(
+        title: String,
+        dateKey: String,
+        onCreated: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            try {
+                cancelPendingMathJobs()
+                val doc = noteRepository.createNoteForDate(
+                    dateKey = dateKey,
+                    paperStyle = settings.value.defaultPaperStyle,
+                    customTitle = title,
+                )
+                applyDocument(doc)
+                onCreated(doc.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed creating linked note for $dateKey", e)
+                showToast("Could not create linked note")
+            }
+        }
+    }
+
     private fun applyDocument(doc: NoteDocument) {
         undoStacks.clear()
         redoStacks.clear()

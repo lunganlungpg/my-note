@@ -223,4 +223,138 @@ object CalendarDateUtil {
         }
         return streak
     }
+
+    /**
+     * Builds the 7-day Sunday-to-Saturday week containing [anchorDateKey].
+     */
+    fun buildWeekDays(
+        anchorDateKey: String,
+        todayKey: String = todayKey(),
+    ): List<CalendarGridCell> {
+        val anchor = parseDateKey(anchorDateKey) ?: today()
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, anchor.year)
+            set(Calendar.MONTH, anchor.month - 1)
+            set(Calendar.DAY_OF_MONTH, anchor.day)
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val offsetFromSunday = cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY
+        cal.add(Calendar.DAY_OF_MONTH, -offsetFromSunday)
+
+        val cells = ArrayList<CalendarGridCell>(7)
+        repeat(7) {
+            val y = cal.get(Calendar.YEAR)
+            val m = cal.get(Calendar.MONTH) + 1
+            val d = cal.get(Calendar.DAY_OF_MONTH)
+            val dayObj = CalendarDay(y, m, d)
+            cells.add(
+                CalendarGridCell(
+                    day = dayObj,
+                    isCurrentMonth = (y == anchor.year && m == anchor.month),
+                    isToday = dayObj.dateKey == todayKey,
+                ),
+            )
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+        }
+        return cells
+    }
+
+    fun shiftWeek(dateKey: String, deltaWeeks: Int): String = shiftDays(dateKey, deltaWeeks * 7)
+
+    fun formatWeekRange(weekDays: List<CalendarGridCell>): String {
+        if (weekDays.isEmpty()) return ""
+        val first = weekDays.first().day
+        val last = weekDays.last().day
+        val firstCal = Calendar.getInstance().apply {
+            set(first.year, first.month - 1, first.day, 12, 0, 0)
+        }
+        val lastCal = Calendar.getInstance().apply {
+            set(last.year, last.month - 1, last.day, 12, 0, 0)
+        }
+        return when {
+            first.year == last.year && first.month == last.month -> {
+                val startDay = first.day
+                val endPart = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(lastCal.time)
+                "$startDay – $endPart"
+            }
+            first.year == last.year -> {
+                val startPart = SimpleDateFormat("d MMM", Locale.getDefault()).format(firstCal.time)
+                val endPart = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(lastCal.time)
+                "$startPart – $endPart"
+            }
+            else -> {
+                val fmt = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+                "${fmt.format(firstCal.time)} – ${fmt.format(lastCal.time)}"
+            }
+        }
+    }
+
+    fun formatTimeMinutes(minutes: Int): String {
+        val clamped = minutes.coerceIn(0, 1439)
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, clamped / 60)
+            set(Calendar.MINUTE, clamped % 60)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return SimpleDateFormat("h:mm a", Locale.getDefault()).format(cal.time)
+    }
+
+    fun formatTimeRange(startMinutes: Int?, endMinutes: Int?): String {
+        if (startMinutes == null) return "All day"
+        val start = formatTimeMinutes(startMinutes)
+        return if (endMinutes != null && endMinutes > startMinutes) {
+            "$start – ${formatTimeMinutes(endMinutes)}"
+        } else {
+            start
+        }
+    }
+
+    /**
+     * Computes local trigger timestamp in epoch millis for a calendar reminder.
+     * All-day items default to 9:00 AM local time before applying [minutesBefore].
+     */
+    fun computeReminderTimestamp(
+        dateKey: String,
+        timeMinutes: Int?,
+        minutesBefore: Int = 0,
+    ): Long? {
+        val parsed = parseDateKey(dateKey) ?: return null
+        val targetMinutes = (timeMinutes ?: (9 * 60)).coerceIn(0, 1439)
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, parsed.year)
+            set(Calendar.MONTH, parsed.month - 1)
+            set(Calendar.DAY_OF_MONTH, parsed.day)
+            set(Calendar.HOUR_OF_DAY, targetMinutes / 60)
+            set(Calendar.MINUTE, targetMinutes % 60)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return cal.timeInMillis - minutesBefore.coerceAtLeast(0) * 60_000L
+    }
+
+    fun formatShortTimestamp(epochMillis: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = epochMillis }
+        return SimpleDateFormat("EEE, d MMM · h:mm a", Locale.getDefault()).format(cal.time)
+    }
+
+    fun formatDueBadge(dateKey: String, todayKey: String = todayKey()): String {
+        val tomorrowKey = shiftDays(todayKey, 1)
+        val yesterdayKey = shiftDays(todayKey, -1)
+        return when (dateKey) {
+            todayKey -> "Today"
+            tomorrowKey -> "Tomorrow"
+            yesterdayKey -> "Yesterday"
+            else -> formatShortDisplayDate(dateKey)
+        }
+    }
+
+    fun isOverdueDate(dateKey: String, todayKey: String = todayKey()): Boolean {
+        val parsedDate = parseDateKey(dateKey) ?: return false
+        val parsedToday = parseDateKey(todayKey) ?: return false
+        return parsedDate.dateKey < parsedToday.dateKey
+    }
 }

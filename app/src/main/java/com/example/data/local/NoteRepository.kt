@@ -129,11 +129,12 @@ class NoteRepository(
     suspend fun createNoteForDate(
         dateKey: String,
         paperStyle: PaperStyle = PaperStyle.GRID,
+        customTitle: String? = null,
     ): NoteDocument {
         val createdTs = CalendarDateUtil.dateKeyToTimestamp(dateKey)
         val now = System.currentTimeMillis()
         val noteId = UUID.randomUUID().toString()
-        val title = formatDefaultNoteTitle(createdTs)
+        val title = customTitle?.trim()?.takeIf { it.isNotEmpty() } ?: formatDefaultNoteTitle(createdTs)
         val noteEntity = NoteEntity(
             id = noteId,
             title = title,

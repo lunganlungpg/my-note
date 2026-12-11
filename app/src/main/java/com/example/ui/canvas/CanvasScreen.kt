@@ -78,6 +78,7 @@ fun CanvasScreen(
     onOpenLibrary: () -> Unit,
     onOpenAiStudio: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
+    pendingCalendarCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -276,6 +277,7 @@ fun CanvasScreen(
                 onOpenUnitConverter = { viewModel.openUnitConverter() },
                 onOpenCalendar = onOpenCalendar,
                 dailyDateKey = uiState.dailyDateKey,
+                pendingCalendarCount = pendingCalendarCount,
                 isCollapsedToBubble = uiState.isToolbarCollapsed,
                 onToggleCollapseBubble = viewModel::toggleToolbarCollapsed,
                 onExportPdf = { showExportPdfDialog = true },

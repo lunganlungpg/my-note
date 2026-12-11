@@ -140,11 +140,13 @@
     <string name="cd_collapse_toolbar_bubble">Converge toolbar to bubble button</string>
     <string name="cd_expand_toolbar_bubble">Expand canvas toolbar</string>
 
-    <!-- Calendar & Daily Notes -->
-    <string name="title_calendar_notes">Calendar &amp; Daily Notes</string>
-    <string name="cd_open_calendar">Open calendar and daily notes</string>
+    <!-- Calendar, Timeline, Reminders & Work Problems -->
+    <string name="title_calendar_notes">Calendar &amp; Timeline</string>
+    <string name="cd_open_calendar">Open calendar, timeline, and reminders</string>
     <string name="cd_prev_month">Previous month</string>
     <string name="cd_next_month">Next month</string>
+    <string name="cd_prev_week">Previous week</string>
+    <string name="cd_next_week">Next week</string>
     <string name="action_today">Today</string>
     <string name="action_daily_note">Daily Note</string>
     <string name="action_open_daily_note">Open Daily Note</string>
@@ -154,4 +156,23 @@
     <string name="calendar_notes_on_day">Notes on this day</string>
     <string name="calendar_no_notes_on_day">No extra notebooks on this date yet.</string>
     <string name="calendar_daily_empty_subtitle">Capture today\'s equations, scratchpad calculations, and study journal in one dedicated sheet.</string>
+    <string name="calendar_add_timeline">Timeline</string>
+    <string name="calendar_add_work_problem">Work Problem</string>
+    <string name="calendar_add_reminder">Reminder</string>
+    <string name="calendar_section_timeline">Chronological Timeline</string>
+    <string name="calendar_section_work_problems">Work-Related Problems</string>
+    <string name="calendar_empty_timeline">No timeline slots or reminders on this date yet.</string>
+    <string name="calendar_empty_work_problems">No work-related problems logged for this date.</string>
+    <string name="calendar_weekly_schedule">Weekly Schedule &amp; Deadlines</string>
+    <string name="calendar_empty_week">Nothing scheduled in this week yet. Tap any day to add a timeline item or work problem.</string>
+    <string name="calendar_work_board_empty">No work-related problems match the current filter.</string>
+    <string name="action_solve_in_note">Solve in Note</string>
+    <string name="action_open_linked_note">Open Note</string>
+    <string name="action_mark_done">Mark Done</string>
+    <string name="action_snooze_15m">Snooze 15m</string>
+    <string name="notification_channel_reminders_name">Timeline &amp; Work Reminders</string>
+    <string name="notification_channel_reminders_desc">Scheduled alerts for LiveMaths Note timeline blocks, deadlines, and work-related problems.</string>
+    <string name="calendar_notifications_permission_title">Enable reminder notifications</string>
+    <string name="calendar_notifications_permission_desc">Allow notifications so scheduled timeline and work problem alarms can alert you on time.</string>
+    <string name="action_enable">Enable</string>
 </resources>

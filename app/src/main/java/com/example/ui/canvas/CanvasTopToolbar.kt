@@ -153,6 +153,7 @@ fun CanvasTopToolbar(
     onOpenUnitConverter: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
     dailyDateKey: String? = null,
+    pendingCalendarCount: Int = 0,
     isCollapsedToBubble: Boolean = false,
     onToggleCollapseBubble: () -> Unit = {},
     onExportPdf: () -> Unit,
@@ -560,17 +561,29 @@ fun CanvasTopToolbar(
                     },
                 )
 
-                ToolVectorButton(
-                    icon = Icons.Outlined.CalendarMonth,
-                    contentDescription = stringResource(R.string.cd_open_calendar),
-                    selected = !dailyDateKey.isNullOrBlank(),
-                    swatchColor = null,
-                    testTag = "calendar_button",
-                    onClick = {
-                        closeAllPopovers()
-                        onOpenCalendar()
-                    },
-                )
+                Box {
+                    ToolVectorButton(
+                        icon = Icons.Outlined.CalendarMonth,
+                        contentDescription = stringResource(R.string.cd_open_calendar),
+                        selected = !dailyDateKey.isNullOrBlank(),
+                        swatchColor = null,
+                        testTag = "calendar_button",
+                        onClick = {
+                            closeAllPopovers()
+                            onOpenCalendar()
+                        },
+                    )
+                    if (pendingCalendarCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = 4.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(TargetRed),
+                        )
+                    }
+                }
 
                 // Quick 1-tap favorite ink swatches (Goodnotes 6 / Samsung Notes dock ergonomics)
                 if (activeTool == DrawingTool.PEN ||

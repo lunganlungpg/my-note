@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -129,6 +130,7 @@ fun NotesLibraryScreen(
     onOpenAiStudio: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
     onOpenTodayDailyNote: () -> Unit = {},
+    pendingCalendarCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -420,6 +422,19 @@ fun NotesLibraryScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = SlateInk,
                         )
+                        if (pendingCalendarCount > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = TargetRed,
+                            ) {
+                                Text(
+                                    text = pendingCalendarCount.coerceAtMost(99).toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
