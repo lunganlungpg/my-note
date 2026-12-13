@@ -77,6 +77,8 @@ data class GraphKeyPoint(
  * implicit multiplication (2x, 3sin(x), (x+1)(x-1)), and live parameter sliders (a, b, k, m...).
  */
 object MathExpressionEvaluator {
+    private const val MAX_NESTING_DEPTH = 64
+    private const val MAX_EXPRESSION_LENGTH = 1000
 
     private val knownFunctions: Set<String> = setOf(
         "sin", "cos", "tan", "csc", "sec", "cot",
@@ -590,6 +592,9 @@ object MathExpressionEvaluator {
     }
 
     private fun parseExpr(input: String): Result<MathExprNode> {
+        if (input.length > MAX_EXPRESSION_LENGTH) {
+            return Result.failure(IllegalArgumentException("Expression is too long"))
+        }
         val tokens = tokenize(input).getOrElse { return Result.failure(it) }
         val parser = RecursiveDescentParser(tokens)
         return parser.parse()
@@ -597,8 +602,21 @@ object MathExpressionEvaluator {
 
     private class RecursiveDescentParser(private val tokens: List<Token>) {
         private var pos = 0
+        private var depth = 0
 
         private fun peek(): Token? = tokens.getOrNull(pos)
+
+        /** Guards against StackOverflowError on pathological input such as "((((((...". */
+        private inline fun <T> nested(block: () -> T): T {
+            if (++depth > MAX_NESTING_DEPTH) {
+                throw IllegalArgumentException("Expression is nested too deeply")
+            }
+            try {
+                return block()
+            } finally {
+                depth--
+            }
+        }
         private fun consume(): Token = tokens[pos++]
 
         fun parse(): Result<MathExprNode> {
@@ -647,7 +665,7 @@ object MathExpressionEvaluator {
             val tok = peek()
             if (tok is Token.Op && (tok.ch == '+' || tok.ch == '-')) {
                 consume()
-                val inner = parseUnary()
+                val inner = nested { parseUnary() }
                 return MathExprNode.UnaryOp(tok.ch, inner)
             }
             return parsePower()
@@ -659,7 +677,7 @@ object MathExpressionEvaluator {
             if (tok is Token.Op && tok.ch == '^') {
                 consume()
                 // Right-associative: e^-x^2 -> e^(-(x^2))
-                val exponent = parseUnary()
+                val exponent = nested { parseUnary() }
                 return MathExprNode.BinaryOp('^', base, exponent)
             }
             return base
@@ -674,7 +692,7 @@ object MathExpressionEvaluator {
                 }
                 is Token.LParen -> {
                     consume()
-                    val inner = parseAddSub()
+                    val inner = nested { parseAddSub() }
                     if (peek() !is Token.RParen) {
                         throw IllegalArgumentException("Missing closing ')'")
                     }
@@ -687,7 +705,7 @@ object MathExpressionEvaluator {
                         val next = peek()
                         val arg = if (next is Token.LParen) {
                             consume()
-                            val inner = parseAddSub()
+                            val inner = nested { parseAddSub() }
                             if (peek() !is Token.RParen) {
                                 throw IllegalArgumentException("Missing ')' after ${tok.name}(...)")
                             }
@@ -695,7 +713,7 @@ object MathExpressionEvaluator {
                             inner
                         } else {
                             // Support shorthand sin x or sqrt x (respects sin x^2 -> sin(x^2))
-                            parsePower()
+                            nested { parsePower() }
                         }
                         MathExprNode.FunctionCall(tok.name, arg)
                     } else {
