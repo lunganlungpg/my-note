@@ -68,7 +68,6 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 
-private const val STYLUS_PRIORITY_WINDOW_MS = 900L
 
 private data class CachedStrokePath(
     val signature: Long,
@@ -175,6 +174,8 @@ fun MathCanvasView(
     var downTimeMs by remember { mutableLongStateOf(0L) }
     var movedBeyondTapSlop by remember { mutableStateOf(false) }
     var ignoreCurrentPointer by remember { mutableStateOf(false) }
+    // The single pointer (by id) that currently draws / erases / lassos; extra contacts are filtered out.
+    var trackedPointerId by remember { mutableIntStateOf(MotionEvent.INVALID_POINTER_ID) }
 
     val currentZoom by rememberUpdatedState(ViewportTransformMath.clampZoom(zoom))
     val currentPanOffset by rememberUpdatedState(ViewportTransformMath.clampPan(panOffset))
@@ -272,6 +273,25 @@ fun MathCanvasView(
         }
     }
 
+    /** Drops whatever the current contact started (ink, lasso, erase) without committing it. */
+    fun discardLiveInteraction() {
+        shapeSnapJob?.cancel()
+        isCurrentStrokeSnapped = false
+        livePoints.clear()
+        livePath.reset()
+        liveRenderTick++
+        lassoPolygon.clear()
+        if (eraserCursorCanvas != null) {
+            eraserCursorCanvas = null
+            onEraserEnded()
+        }
+        if (isDraggingLassoSelection) {
+            isDraggingLassoSelection = false
+            onEndLassoDrag()
+        }
+        isFingerPalmBlocked = false
+    }
+
     fun tryHandleTapHit(canvasPt: Offset): Boolean {
         val safeZoom = currentZoom
         val badgeHitRadius = (28f * density / safeZoom).coerceIn(14f, 68f)
@@ -355,17 +375,36 @@ fun MathCanvasView(
                 val now = System.currentTimeMillis()
                 val action = event.actionMasked
                 val pointerCount = event.pointerCount
-                val primaryToolType = event.getToolType(0)
 
-                if (primaryToolType == MotionEvent.TOOL_TYPE_STYLUS ||
-                    primaryToolType == MotionEvent.TOOL_TYPE_ERASER
-                ) {
+                if (PalmRejection.hasStylusPointer(event)) {
                     lastStylusEventMs = now
                 }
+                // A hovering pen arms palm rejection before the nib touches, when the palm usually lands first.
+                if (action == MotionEvent.ACTION_HOVER_ENTER ||
+                    action == MotionEvent.ACTION_HOVER_MOVE ||
+                    action == MotionEvent.ACTION_HOVER_EXIT
+                ) {
+                    return@pointerInteropFilter false
+                }
+                val stylusRecentlyActive = (now - lastStylusEventMs) < PalmRejection.STYLUS_PRIORITY_WINDOW_MS
 
                 // Multi-touch: Smooth pinch-to-zoom + 2-finger pan, plus quick 2-finger Undo / 3-finger Redo taps.
-                if (pointerCount >= 2) {
+                // Only genuine fingers count: a palm resting next to a pen or finger stroke must not
+                // wipe the stroke, zoom the page or fire an accidental undo.
+                // Once a stroke is actually being inked, a second contact is far more likely to be the
+                // writing hand than a deliberate pinch, so it must not wipe the stroke in progress.
+                val isActivelyInking = trackedPointerId != MotionEvent.INVALID_POINTER_ID &&
+                    movedBeyondTapSlop && !ignoreCurrentPointer && !isFingerPalmBlocked
+                if (pointerCount >= 2 &&
+                    (isMultiTouchGesture ||
+                        (!isActivelyInking && PalmRejection.shouldStartMultiTouch(event, stylusRecentlyActive, density)))
+                ) {
                     if (!isMultiTouchGesture) {
+                        if (currentActiveTool == DrawingTool.ERASER && trackedPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            onEraserEnded()
+                        }
+                        trackedPointerId = MotionEvent.INVALID_POINTER_ID
+                        ignoreCurrentPointer = false
                         isMultiTouchGesture = true
                         shapeSnapJob?.cancel()
                         isCurrentStrokeSnapped = false
@@ -456,22 +495,56 @@ fun MathCanvasView(
                     return@pointerInteropFilter true
                 }
 
-                val isFinger = primaryToolType == MotionEvent.TOOL_TYPE_FINGER
-                val stylusRecentlyActive = (now - lastStylusEventMs) < STYLUS_PRIORITY_WINDOW_MS
-                val touchMajor = event.getTouchMajor(0)
-                val isLargePalm = isFinger && (touchMajor > 62f * density || event.getSize(0) > 0.28f)
+                val routed = PalmRejection.route(
+                    event = event,
+                    trackedPointerId = trackedPointerId,
+                    trackedIsIgnored = ignoreCurrentPointer,
+                    stylusRecentlyActive = stylusRecentlyActive,
+                    density = density,
+                )
+                if (routed == null) {
+                    if (action == MotionEvent.ACTION_UP) {
+                        // Last contact lifted but it was never the drawing pointer: reset cleanly.
+                        trackedPointerId = MotionEvent.INVALID_POINTER_ID
+                        ignoreCurrentPointer = false
+                    }
+                    return@pointerInteropFilter true
+                }
+                val pIdx = routed.pointerIndex
+                val touchAction = routed.action
+                if (routed.takeover) {
+                    // A pen (or a real finger after a resting palm) replaces the current contact:
+                    // throw away whatever the previous contact started drawing.
+                    discardLiveInteraction()
+                }
+                if (touchAction == MotionEvent.ACTION_DOWN) {
+                    trackedPointerId = event.getPointerId(pIdx)
+                }
 
-                val effectiveTool = if (primaryToolType == MotionEvent.TOOL_TYPE_ERASER) {
+                val pointerToolType = event.getToolType(pIdx)
+                val isFinger = !PalmRejection.isStylusTool(pointerToolType)
+                val isLargePalm = PalmRejection.isPalm(event, pIdx, density)
+
+                // A finger contact that swells to palm size right after landing was a palm all along.
+                if (touchAction == MotionEvent.ACTION_MOVE && isFinger && isLargePalm && !ignoreCurrentPointer &&
+                    (now - downTimeMs) < PalmRejection.PALM_GROWTH_WINDOW_MS
+                ) {
+                    discardLiveInteraction()
+                    ignoreCurrentPointer = true
+                    return@pointerInteropFilter true
+                }
+
+                val effectiveTool = if (pointerToolType == MotionEvent.TOOL_TYPE_ERASER) {
                     DrawingTool.ERASER
                 } else {
                     currentActiveTool
                 }
 
-                val sx = event.x
-                val sy = event.y
+                val sx = event.getX(pIdx)
+                val sy = event.getY(pIdx)
                 val canvasPt = screenToCanvas(sx, sy)
 
-                when (action) {
+                when (touchAction) {
                     MotionEvent.ACTION_DOWN -> {
                         ignoreCurrentPointer = isLargePalm || (isFinger && stylusRecentlyActive)
                         if (ignoreCurrentPointer) return@pointerInteropFilter true
@@ -556,7 +629,7 @@ fun MathCanvasView(
                             DrawingTool.PEN, DrawingTool.CALLIGRAPHY, DrawingTool.HIGHLIGHTER -> {
                                 if (!isCurrentStrokeSnapped) {
                                     for (h in 0 until event.historySize) {
-                                        val hPt = screenToCanvas(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
+                                        val hPt = screenToCanvas(event.getHistoricalX(pIdx, h), event.getHistoricalY(pIdx, h))
                                         appendLivePoint(Point(hPt.x, hPt.y, event.getHistoricalEventTime(h)))
                                     }
                                     appendLivePoint(Point(canvasPt.x, canvasPt.y, now))
@@ -589,6 +662,7 @@ fun MathCanvasView(
 
                     MotionEvent.ACTION_UP -> {
                         shapeSnapJob?.cancel()
+                        trackedPointerId = MotionEvent.INVALID_POINTER_ID
                         if (ignoreCurrentPointer) {
                             ignoreCurrentPointer = false
                             return@pointerInteropFilter true
@@ -651,6 +725,7 @@ fun MathCanvasView(
 
                     MotionEvent.ACTION_CANCEL -> {
                         shapeSnapJob?.cancel()
+                        trackedPointerId = MotionEvent.INVALID_POINTER_ID
                         ignoreCurrentPointer = false
                         isFingerPalmBlocked = false
                         isCurrentStrokeSnapped = false
