@@ -106,14 +106,16 @@ class NoteRepository(
             paperStyle = paperStyle.name,
             dailyDateKey = dateKey,
         )
-        noteDao.upsertNote(noteEntity)
-
         val firstPage = NotePageData(
             id = UUID.randomUUID().toString(),
             noteId = noteId,
             pageIndex = 0,
         )
-        savePage(firstPage)
+        val stored = noteDao.getOrInsertDailyNote(dateKey, noteEntity, toPageEntity(firstPage))
+        if (stored.id != noteId) {
+            // Another caller created this day's note first; open that one instead of a duplicate.
+            loadNoteDocument(stored.id)?.let { return it }
+        }
 
         return NoteDocument(
             id = noteId,
@@ -142,14 +144,12 @@ class NoteRepository(
             paperStyle = paperStyle.name,
             dailyDateKey = null,
         )
-        noteDao.upsertNote(noteEntity)
-
         val firstPage = NotePageData(
             id = UUID.randomUUID().toString(),
             noteId = noteId,
             pageIndex = 0,
         )
-        savePage(firstPage)
+        noteDao.insertNoteWithFirstPage(noteEntity, toPageEntity(firstPage))
 
         return NoteDocument(
             id = noteId,
@@ -174,14 +174,12 @@ class NoteRepository(
             paperStyle = paperStyle.name,
             dailyDateKey = null,
         )
-        noteDao.upsertNote(noteEntity)
-
         val firstPage = NotePageData(
             id = UUID.randomUUID().toString(),
             noteId = noteId,
             pageIndex = 0,
         )
-        savePage(firstPage)
+        noteDao.insertNoteWithFirstPage(noteEntity, toPageEntity(firstPage))
 
         return NoteDocument(
             id = noteId,
@@ -205,17 +203,19 @@ class NoteRepository(
         return page
     }
 
+    private suspend fun toPageEntity(page: NotePageData): PageEntity = withContext(Dispatchers.Default) {
+        PageEntity(
+            id = page.id,
+            noteId = page.noteId,
+            pageIndex = page.pageIndex,
+            strokesJson = serializer.encodeStrokes(page.strokes),
+            mathRegionsJson = serializer.encodeRegions(page.mathRegions),
+            calligraphyJson = serializer.encodeCalligraphy(page.calligraphyItems),
+        )
+    }
+
     suspend fun savePage(page: NotePageData) {
-        val entity = withContext(Dispatchers.Default) {
-            PageEntity(
-                id = page.id,
-                noteId = page.noteId,
-                pageIndex = page.pageIndex,
-                strokesJson = serializer.encodeStrokes(page.strokes),
-                mathRegionsJson = serializer.encodeRegions(page.mathRegions),
-                calligraphyJson = serializer.encodeCalligraphy(page.calligraphyItems),
-            )
-        }
+        val entity = toPageEntity(page)
         noteDao.upsertPage(entity)
         noteDao.touchNote(page.noteId, System.currentTimeMillis())
     }

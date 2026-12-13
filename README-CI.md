@@ -184,3 +184,19 @@ jobs:
   `RELEASE_KEYSTORE_B64`, `STORE_PASSWORD`, `KEY_PASSWORD`), and adjust
   the env block accordingly. The current setup is good for sharing
   APKs via GitHub Releases for testers.
+
+## Permanent release signing key
+
+Release APKs must always be signed with the same key, or Android refuses to install a new
+version over an old one (users would have to uninstall and lose their notes). The release
+workflow uses these repository secrets when they exist (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+|---|---|
+| `RELEASE_KEYSTORE_BASE64` | Your keystore file, base64-encoded (`base64 -w0 my-upload-key.jks`). The key alias must be `upload`. |
+| `RELEASE_STORE_PASSWORD` | Keystore password. |
+| `RELEASE_KEY_PASSWORD` | Key password (optional; defaults to the keystore password). |
+
+Create the keystore once (`keytool -genkeypair -keystore my-upload-key.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000`)
+and keep a backup somewhere safe: if it is lost, future updates cannot replace installed copies.
+Without these secrets the workflow still builds, but signs with a one-off key and shows a warning.

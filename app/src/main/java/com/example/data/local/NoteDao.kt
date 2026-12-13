@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -22,6 +23,10 @@ interface NoteDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNote(note: NoteEntity)
+
+    /** Plain insert for brand-new notes: fails instead of REPLACE-ing (which would cascade-delete pages). */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertNewNote(note: NoteEntity)
 
     @Query("UPDATE notes SET title = :title, updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun updateNoteTitle(noteId: String, title: String, updatedAt: Long)
@@ -46,4 +51,28 @@ interface NoteDao {
 
     @Query("DELETE FROM note_pages WHERE id = :pageId")
     suspend fun deletePageById(pageId: String)
+
+    /** Inserts a note together with its first page so a crash can never leave a page-less note. */
+    @Transaction
+    suspend fun insertNoteWithFirstPage(note: NoteEntity, firstPage: PageEntity) {
+        insertNewNote(note)
+        upsertPage(firstPage)
+    }
+
+    /**
+     * Returns the existing daily note for [dateKey], or inserts [note] + [firstPage] atomically.
+     * Running check-and-insert in one transaction (backed by the unique index on dailyDateKey)
+     * prevents duplicate daily notes when "Today" is opened from two places at once.
+     */
+    @Transaction
+    suspend fun getOrInsertDailyNote(
+        dateKey: String,
+        note: NoteEntity,
+        firstPage: PageEntity,
+    ): NoteEntity {
+        getDailyNoteByDateKey(dateKey)?.let { return it }
+        insertNewNote(note)
+        upsertPage(firstPage)
+        return note
+    }
 }
