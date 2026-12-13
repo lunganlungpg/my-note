@@ -188,7 +188,7 @@ fun NotesLibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.ic_livemaths_logo_v6_1796740900823),
+                            painter = painterResource(id = R.drawable.ic_app_logo),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
