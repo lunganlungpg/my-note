@@ -48,7 +48,7 @@ class LiveMathsV6RobolectricTest {
         assertEquals("LiveMaths Note", context.getString(R.string.app_name))
         assertEquals("Multi-AI Studio", context.getString(R.string.title_ai_studio))
 
-        assertNotNull(ContextCompat.getDrawable(context, R.drawable.ic_livemaths_logo_v6_1796740900823))
+        assertNotNull(ContextCompat.getDrawable(context, R.drawable.ic_app_logo))
         assertNotNull(ContextCompat.getDrawable(context, R.drawable.ic_launcher_foreground))
         assertNotNull(ContextCompat.getDrawable(context, R.drawable.ic_launcher_background))
         assertNotNull(ContextCompat.getDrawable(context, R.mipmap.ic_launcher))
