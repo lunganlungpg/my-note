@@ -61,10 +61,20 @@ jobs:
       - name: Build release APK
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/ci-release.keystore
-          STORE_PASSWORD: ci-release-password
-          KEY_PASSWORD: ci-release-password
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ ! -f ci-release.keystore ]; then
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            # Permanent upload key (alias "upload"): every release is signed the same way,
+            # so users can install new versions over old ones without losing their notes.
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > ci-release.keystore
+            export STORE_PASSWORD="$RELEASE_STORE_PASSWORD"
+            export KEY_PASSWORD="${RELEASE_KEY_PASSWORD:-$RELEASE_STORE_PASSWORD}"
+          else
+            echo "::warning title=Temporary signing key::RELEASE_KEYSTORE_BASE64 secret is not set. This APK is signed with a one-off key, so it cannot be installed over a previous release without uninstalling first."
+            export STORE_PASSWORD=ci-release-password
+            export KEY_PASSWORD=ci-release-password
             keytool -genkeypair -v \
               -keystore ci-release.keystore \
               -storepass ci-release-password \
