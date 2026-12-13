@@ -198,7 +198,7 @@ object MathExpressionEvaluator {
                     '-' -> l - r
                     '*' -> l * r
                     '/' -> if (abs(r) < 1e-12) Double.NaN else l / r
-                    '^' -> l.pow(r)
+                    '^' -> realPow(l, r)
                     else -> Double.NaN
                 }
             }
@@ -245,6 +245,25 @@ object MathExpressionEvaluator {
                 }
             }
         }
+    }
+
+    /**
+     * Real-valued power. `Double.pow` returns NaN for a negative base with a fractional
+     * exponent, so y = x^(1/3) or y = x^(2/3) lost its whole left half. When the exponent
+     * is (close to) a fraction p/q with odd q, the real root exists: |l|^r with the sign
+     * of l when p is odd. Even-q roots of negatives (x^0.5) stay NaN, as they should.
+     */
+    private fun realPow(base: Double, exponent: Double): Double {
+        val direct = base.pow(exponent)
+        if (!direct.isNaN() || base >= 0.0 || !exponent.isFinite()) return direct
+        for (q in 3..99 step 2) {
+            val p = round(exponent * q)
+            if (abs(exponent * q - p) < 1e-9) {
+                val magnitude = abs(base).pow(exponent)
+                return if (abs(p % 2.0) == 1.0) -magnitude else magnitude
+            }
+        }
+        return Double.NaN
     }
 
     fun evaluateExplicitY(
