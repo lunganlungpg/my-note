@@ -15,7 +15,7 @@ LiveMaths Note is an Android notebook for handwritten mathematics, with on-page 
 
 ## Download
 
-Get the **LiveMaths Note 6.3 APK** from the [v6.3.0 release](https://github.com/lunganlungpg/my-note/releases/tag/v6.3.0). Download `app-release.apk` for normal installation. Android may ask you to allow installation from your browser or file manager.
+Get the **LiveMaths Note 7.0 APK** from the [v7.0.0 release](https://github.com/lunganlungpg/my-note/releases/tag/v7.0.0). Download `app-release.apk` for normal installation. Android may ask you to allow installation from your browser or file manager.
 
 **Requirements:** Android 7.0 (API 24) or newer. AI features require an internet connection and your own API key.
 
