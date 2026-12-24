@@ -687,8 +687,9 @@ def choose_downloads():
     """Android 7 starts in "Recent", where nothing can be saved until a folder is chosen."""
     if API < 26:
         hide_keyboard()
-        if tap(desc="Show roots", wait=1.2):
-            press("Downloads", wait=1.5)
+        sh(f"input tap {int(W * 0.068)} {int(W * 0.124)}")  # the menu button, which has no name
+        time.sleep(1.2)
+        press("Downloads", wait=1.5)
 
 
 def pull(pattern):

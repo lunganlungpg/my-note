@@ -110,7 +110,7 @@ fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Wait", style = MaterialTheme.typography.bodyLarge)
                     Slider(settings.debounceMs / 1000f, { v -> update { it.copy(debounceMs = (v * 20).toInt() * 50L) } }, valueRange = 0.2f..2f, modifier = Modifier.weight(1f))
-                    Text(String.format(java.util.currentLocale(), "%.1f s", settings.debounceMs / 1000f), style = MaterialTheme.typography.labelLarge)
+                    Text(String.format(currentLocale(), "%.1f s", settings.debounceMs / 1000f), style = MaterialTheme.typography.labelLarge)
                 }
             }
             SwitchRow("Pen writes, finger scrolls", settings.stylusOnlyMode, { on -> update { it.copy(stylusOnlyMode = on) } }, Modifier.testTag("stylus_only_switch"), detail = "Turns on by itself the first time a pen touches the screen.")
