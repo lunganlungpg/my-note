@@ -54,6 +54,10 @@ jobs:
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Android lint
+        run: ./gradlew :app:lintDebug --console=plain || { cat app/build/reports/lint.txt; exit 1; }
+      - name: Lint report
+        run: cat app/build/reports/lint.txt
       - name: Shrunk build
         run: ./gradlew :app:assembleQa --console=plain
       - uses: actions/upload-artifact@v4

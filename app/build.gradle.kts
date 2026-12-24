@@ -96,6 +96,12 @@ android {
       }
     }
   }
+  lint {
+    textReport = true
+    textOutput = file("build/reports/lint.txt")
+    // Versions are pinned on purpose and raised by hand
+    disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
