@@ -34,6 +34,14 @@ val Typography = Typography(
         lineHeight = 30.sp,
         letterSpacing = (-0.4).sp,
     ),
+    // Titles of dialogs
+    headlineSmall = TextStyle(
+        fontFamily = PlusJakartaSans,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.3).sp,
+    ),
     titleLarge = TextStyle(
         fontFamily = PlusJakartaSans,
         fontWeight = FontWeight.SemiBold,

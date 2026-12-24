@@ -126,11 +126,12 @@ class PageTouchTest {
     fun `pinching back to normal size straightens the page`() {
         show()
         gesture(p(440f, 1000f) to p(290f, 1000f), p(640f, 1000f) to p(790f, 1000f))
-        val target = 500f / seen.viewport.zoom * 1.02f
-        // The first tenth of a pinch is still taken for scrolling, so go a little further
-        gesture(p(330f, 1000f) to p(580f - target / 2 * 0.92f, 1000f), p(830f, 1000f) to p(580f + target / 2 * 0.92f, 1000f), steps = 60)
-        assertEquals(1f, seen.viewport.zoom, 0.12f)
-        if (seen.viewport.zoom == 1f) assertEquals(0f, seen.viewport.x, 0.5f)
+        assertTrue(seen.viewport.x > 100f)
+        // The first tenth of a pinch still counts as scrolling, so the zoom follows from about 455 pixels on
+        val half = 460f / seen.viewport.zoom / 2
+        gesture(p(330f, 1000f) to p(580f - half, 1000f), p(830f, 1000f) to p(580f + half, 1000f), steps = 60)
+        assertEquals("close to normal size becomes exactly that", 1f, seen.viewport.zoom, 0f)
+        assertEquals(0f, seen.viewport.x, 0.5f)
     }
 
     @Test
