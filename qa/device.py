@@ -55,8 +55,13 @@ class Node:
         self.text = element.get("text", "")
         self.desc = element.get("content-desc", "")
         self.enabled = element.get("enabled") == "true"
+        self.focused = element.get("focused") == "true"
         nums = [int(n) for n in re.findall(r"-?\d+", element.get("bounds", "[0,0][0,0]"))]
         self.box = tuple(nums[:4])
+
+    def holds(self, x, y):
+        left, top, right, bottom = self.box
+        return left <= x <= right and top <= y <= bottom
 
     @property
     def center(self):

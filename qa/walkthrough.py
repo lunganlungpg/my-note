@@ -777,6 +777,31 @@ def choose_downloads():
             time.sleep(1.2)
 
 
+def open_file(name):
+    """
+    Opens a file in Android's own dialog. The one of Android 7 listens only to events marked as a finger, which those of
+    "input tap" aren't. So there the emulator's screen is touched, or else the file is opened with the arrow and Enter keys.
+    """
+    tap(text=name, wait=4.0)
+    if API >= 26:
+        return
+    file = find(text=name)
+    if file:
+        for pressed in (1, 0):
+            adb("emu", "event", "mouse", *(str(v) for v in (*file.center, 0, pressed)))
+            time.sleep(0.15)
+        time.sleep(4.0)
+        log("  the file opened with a touch of the screen" if not find(text=name) else "  the file didn't open with a touch of the screen")
+    for _ in range(16):
+        seen = nodes()
+        file = next((n for n in seen if name in n.text), None)
+        if not file:
+            return
+        there = any(n.focused and n.holds(*file.center) and n.box[2] - n.box[0] < W * 0.7 for n in seen)
+        sh(f"input keyevent {66 if there else 20}")
+        time.sleep(4.0 if there else 0.4)
+
+
 def pull(pattern):
     """Copies the newest matching file from the phone's Downloads. @return its path here, or None."""
     names = [n for n in sh(f"ls -t /sdcard/Download/").split("\n") if re.search(pattern, n)]
@@ -823,9 +848,7 @@ def part_files():
     press("Restore a backup", wait=4.0)
     choose_downloads()
     shot("93_open_dialog")
-    for _ in range(3):  # Android 7 can take the first tap as choosing the file, not opening it
-        if find(text=".zip"):
-            tap(text=".zip", wait=4.0)
+    open_file(".zip")
     shot("94_restored")
     after = len([n for n in nodes() if n.id.endswith("note_card")])
     expect("a deleted note comes back from the backup", before and after == before, f"{before} notes before, {after} after")
