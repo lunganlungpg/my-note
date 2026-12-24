@@ -41,6 +41,8 @@ def launch(wait=3.0, **extras):  # noqa: F811
 def expect(name, ok, detail=""):
     results.append((bool(ok), name))
     log("  ok  " if ok else " FAIL ", name, "" if ok else f"-> {detail}")
+    if len(results) % 4 == 0:
+        memory(f"after {len(results)} checks")
     if not ok:
         shot(f"fail_{len(results):02d}")
         log("       on the screen:", visible())
@@ -555,6 +557,43 @@ def part_motion():
     log("still alive:", bool(find(tag="settings_screen")))
 
 
+def part_probe():
+    """Where do touches go near the right edge of a phone held sideways?"""
+    log("== probe")
+    restore(showcase_notes())
+    sh("settings put system show_touches 1; settings put system pointer_location 1")
+    for rotation in (1, 3):
+        wm(rotation=rotation)
+        fresh()
+        node = find(tag="more_button")
+        log("rotation", rotation, "size", W, H, "more_button", node and node.box, "mode:", sh("settings get secure navigation_mode").strip())
+        log(sh("dumpsys window windows | grep -iE 'Window #|mFrame=|touchable|mSystemUiVisibility|isOnScreen|mHasSurface|vis=' | head -60"))
+        log(sh("dumpsys input | grep -iE 'NavigationBar|MainActivity|touchableRegion|InputConsumer|gesture' | cut -c1-330 | head -40"))
+        if not node:
+            continue
+        x, y = node.center
+        for dx, how in ((0, "tap"), (0, "hold"), (-20, "tap"), (12, "tap"), (0, "tap")):
+            if how == "tap":
+                sh(f"input tap {x + dx} {y}")
+            else:
+                sh(f"input swipe {x + dx} {y} {x + dx} {y} 130")
+            time.sleep(1.0)
+            log(f"  {how} at {dx:+d}: menu open:", bool(find(tag="more_menu")))
+            show(f"probe_{rotation}_{how}_{dx}", 900)
+            if find(tag="more_menu"):
+                back()
+        for tag in ("undo_button", "next_page_button", "pages_button", "open_library_button"):
+            before = visible()
+            tap(tag, wait=1.2)
+            log(f"  {tag}: changed:", visible() != before)
+            if find(tag="pages_panel"):
+                back()
+        if find(tag="library_screen"):
+            log("  the library did open")
+    sh("settings put system show_touches 0; settings put system pointer_location 0")
+    wm()
+
+
 def part_sizes():
     log("== every kind of screen: other sizes")
     restore(showcase_notes())
@@ -775,9 +814,26 @@ def part_monkey():
     expect("the app still starts", find(tag="math_ink_canvas") or find(tag="library_screen"))
 
 
+def expect_nothing_more(name):
+    results.append((False, f"{name}: the emulator stopped working"))
+    report()
+
+
+def report():
+    bad = [name for ok, name in results if not ok]
+    log(f"\n{len(results) - len(bad)} of {len(results)} checks passed")
+    log("requests to the AI:", json.dumps(fake_ai.log[-60:]))
+    with open(os.path.join(OUT, "report.txt"), "a") as handle:
+        handle.write("\n".join(("ok    " if ok else "FAIL  ") + name for ok, name in results) + "\n")
+    sys.exit(1 if bad else 0)
+
+
 def run(name, part):
+    memory(f"before {name}")
     try:
         part()
+    except PhoneGone:
+        expect_nothing_more(name)
     except Exception as error:  # a broken step must not hide the rest
         expect(f"{name} ran to the end", False, repr(error))
     expect(f"no crash during {name}", crash_report(name) == 0)
@@ -793,15 +849,11 @@ log("device", W, H, "android", API, sh("wm density").strip())
 parts = {
     "first_use": part_first_use, "solving": part_solving, "tools": part_tools, "maths": part_maths,
     "other_screens": part_other_screens, "looks": part_looks, "sizes": part_sizes, "safety": part_safety, "monkey": part_monkey,
-    "drawing": part_drawing, "files": part_files, "motion": part_motion,
+    "drawing": part_drawing, "files": part_files, "motion": part_motion, "probe": part_probe,
 }
 for name, part in parts.items():
-    if not PARTS or name in PARTS:
+    if name in PARTS or (not PARTS and name != "probe"):
         run(name, part)
+memory("at the end")
 wm()
-bad = [name for ok, name in results if not ok]
-log(f"\n{len(results) - len(bad)} of {len(results)} checks passed")
-log("requests to the AI:", json.dumps(fake_ai.log[-60:]))
-with open(os.path.join(OUT, "report.txt"), "a") as handle:
-    handle.write("\n".join(("ok    " if ok else "FAIL  ") + name for ok, name in results) + "\n")
-sys.exit(1 if bad else 0)
+report()

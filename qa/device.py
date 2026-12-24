@@ -70,7 +70,30 @@ def nodes(retries=3):
                 pass
         time.sleep(0.6)
     log("  ! uiautomator dump failed")
+    still_there()
     return []
+
+
+def still_there():
+    """Without a phone every further step would only fail slowly. Says what the computer knows about its end."""
+    if adb("get-state", timeout=20).strip().endswith("device"):
+        return
+    log("The emulator is gone.")
+    for command in ("free -m", "ps -eo rss,etime,comm --sort=-rss | head -6", "sudo -n dmesg | tail -25"):
+        log(subprocess.run(command, shell=True, capture_output=True, text=True).stdout)
+    raise PhoneGone()
+
+
+class PhoneGone(Exception):
+    pass
+
+
+def memory(label=""):
+    """Megabytes used by the emulator on this computer, and by the app inside it."""
+    host = subprocess.run("ps -eo rss,comm --sort=-rss | grep -m1 qemu", shell=True, capture_output=True, text=True).stdout.split()
+    summary = sh(f"dumpsys meminfo -s {PKG}")
+    parts = {key.strip(): int(value) // 1024 for key, value in re.findall(r"^\s*(Java Heap|Native Heap|Graphics|TOTAL|TOTAL PSS):\s+(\d+)", summary, re.M)}
+    log(f"memory {label}: emulator {int(host[0]) // 1024 if host else '?'} MB, app {parts}")
 
 
 def visible():
