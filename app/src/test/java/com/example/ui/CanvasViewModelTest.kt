@@ -267,6 +267,25 @@ class CanvasViewModelTest {
     }
 
     @Test
+    fun `a tap selects a word, the next one a single stroke`() {
+        fun digit(x: Float) = line(x to 100f, x + 32 to 118f, x to 136f, x + 32 to 160f)
+        listOf(60f, 104f, 148f, 330f).forEach(::digit)
+        val ids = page.strokes.map { it.id }
+        vm.selectTool(DrawingTool.LASSO)
+        vm.selectAt(ids[1])
+        assertEquals(ids.take(3).toSet(), vm.uiState.value.selectedIds)
+        vm.selectAt(ids[1])
+        assertEquals(setOf(ids[1]), vm.uiState.value.selectedIds)
+        vm.selectAt(ids[3])
+        assertEquals(setOf(ids[3]), vm.uiState.value.selectedIds)
+        vm.selectAll()
+        vm.selectAt(ids[0])
+        assertEquals("everything stays selected", ids.toSet(), vm.uiState.value.selectedIds)
+        vm.selectAt(null)
+        assertTrue(vm.uiState.value.selectedIds.isEmpty())
+    }
+
+    @Test
     fun `typed text is placed, changed and removed`() {
         vm.startText(120f, 300f)
         vm.saveText(vm.uiState.value.textDraft!!.copy(text = "Pythagoras"))

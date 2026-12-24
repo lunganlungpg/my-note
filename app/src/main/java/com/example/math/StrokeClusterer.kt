@@ -339,6 +339,38 @@ object StrokeClusterer {
         return false
     }
 
+    /** The word or number a stroke is part of: everything joined to it by gaps smaller than those between words. */
+    fun wordAt(strokeId: String, strokes: List<Stroke>): Set<String> {
+        val start = strokes.firstOrNull { it.id == strokeId } ?: return emptySet()
+        if (start.isHighlighter) return setOf(strokeId)
+        fun gapBetween(a: RectF, b: RectF) = max(b.left - a.right, a.left - b.right)
+        val ink = strokes.filter { !it.isHighlighter }
+        // How tall small letters are here. Dots and dashes would say too little about it, capitals too much
+        val own = max(start.bounds.height(), start.bounds.width())
+        val near = ink.filter { abs(it.bounds.centerY() - start.bounds.centerY()) < own * 1.5f + 70f }
+            .sortedBy { gapBetween(start.bounds, it.bounds) }.take(16).map { it.bounds.height() }
+        val letter = near.filter { it > near.max() * 0.22f }.sorted().let { it[it.size * 2 / 5] }.coerceAtLeast(12f)
+        fun isLetter(b: RectF) = b.height() < letter * 4.5f && b.width() < letter * 5f
+        // A box, a long line or a drawing stands for itself
+        if (!isLetter(start.bounds)) return setOf(strokeId)
+
+        val word = linkedSetOf(strokeId)
+        val open = ArrayDeque(listOf(start))
+        while (open.isNotEmpty()) {
+            val a = open.removeFirst().bounds
+            for (stroke in ink) {
+                val b = stroke.bounds
+                if (stroke.id in word || !isLetter(b) || abs(b.centerY() - start.bounds.centerY()) > letter * 2.2f) continue
+                // The dot of an i and an apostrophe float above the letters
+                val floats = min(a.height(), b.height()) < letter * 0.5f
+                if (gapBetween(a, b) > letter * 0.88f || abs(b.centerY() - a.centerY()) > letter * (if (floats) 1.9f else 1.3f)) continue
+                word += stroke.id
+                open += stroke
+            }
+        }
+        return word
+    }
+
     fun selectStrokesInPolygon(
         polygon: List<PointF>,
         strokes: List<Stroke>,

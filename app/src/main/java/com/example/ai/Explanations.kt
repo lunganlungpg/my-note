@@ -76,7 +76,7 @@ object ExplanationContract {
     fun isHeading(line: String): Boolean =
         line.endsWith(':') && line.length in 3..MAX_HEADING && line.none { it.isDigit() || it in "=<>•" } && line.count { it == ' ' } <= 4
 
-    private val POWER = Regex("\\^\\(?([0-9n+-]{1,3})\\)?(?![\\w.])")
+    private val POWER = Regex("\\^\\(?([0-9n+-]{1,3})\\)?(?!\\w|\\.\\d)")
     private val INDEX = Regex("(?<=[A-Za-z])_\\{?([0-9]{1,2})\\}?")
     private const val RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 

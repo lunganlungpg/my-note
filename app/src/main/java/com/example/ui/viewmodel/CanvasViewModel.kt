@@ -900,7 +900,17 @@ class CanvasViewModel(
         select(ids)
     }
 
-    fun selectAt(elementId: String?) = select(setOfNotNull(elementId))
+    /** A tap takes the whole word, a second tap on it only the stroke under the finger. */
+    fun selectAt(elementId: String?) {
+        val state = _uiState.value
+        val strokes = state.currentPage?.strokes.orEmpty()
+        val word = if (elementId == null || strokes.none { it.id == elementId }) setOfNotNull(elementId) else StrokeClusterer.wordAt(elementId, strokes)
+        when {
+            elementId !in state.selectedIds -> select(word)
+            // What was chosen by drawing around it stays
+            elementId != null && state.selectedIds.size <= word.size + 1 -> select(setOf(elementId))
+        }
+    }
 
     fun selectAll() {
         val page = _uiState.value.currentPage ?: return

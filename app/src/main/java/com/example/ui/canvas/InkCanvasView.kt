@@ -776,7 +776,10 @@ class InkCanvasView(context: Context) : View(context) {
             }
             Gesture.SELECTION -> {
                 when {
-                    !movedPastSlop -> if (drag == Drag.MOVE && isTap) (elementAt(at) as? TextElement)?.let { listener.onTextTapped(it.id) }
+                    !movedPastSlop -> if (drag == Drag.MOVE && isTap) {
+                        val hit = elementAt(at)
+                        if (hit is TextElement) listener.onTextTapped(hit.id) else if (hit != null) listener.onSelectAt(hit.id)
+                    }
                     drag == Drag.MOVE -> listener.onSelectionMoved(moveX, moveY)
                     drag == Drag.RESIZE -> selectionBox()?.let { listener.onSelectionScaled(resize, it.left, it.top) }
                 }

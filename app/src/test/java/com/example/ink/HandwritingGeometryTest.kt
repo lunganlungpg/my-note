@@ -245,6 +245,18 @@ class HandwritingGeometryTest {
     }
 
     @Test
+    fun `a tap takes the whole word and nothing around it`() {
+        val first = (0 until 4).map { digit("a$it", 60f + it * 44f, 100f) } + stroke("dot", 116f to 84f, 118f to 86f)
+        val second = (0 until 3).map { digit("b$it", 300f + it * 44f, 100f) }
+        val below = (0 until 5).map { digit("c$it", 60f + it * 44f, 215f) }
+        val box = stroke("box", 40f to 60f, 460f to 60f, 460f to 300f, 40f to 300f, 40f to 60f)
+        val page = first + second + below + box
+        for (tapped in first) assertEquals("from ${tapped.id}", first.mapTo(HashSet()) { it.id }, StrokeClusterer.wordAt(tapped.id, page))
+        for (tapped in second) assertEquals("from ${tapped.id}", second.mapTo(HashSet()) { it.id }, StrokeClusterer.wordAt(tapped.id, page))
+        assertEquals("a box around it stands for itself", setOf("box"), StrokeClusterer.wordAt("box", page))
+    }
+
+    @Test
     fun `a page written stroke by stroke has one equals sign per line`() {
         val page = ArrayList<Stroke>()
         val found = write((0..5).flatMap { row("r$it", 60f + it * 110f, answered = it % 2 == 1) }, page)
