@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -155,9 +156,11 @@ private fun KeySetup(hasKey: Boolean, test: ConnectionTestUiState, onKey: (Strin
     var hint by remember { mutableStateOf<String?>(null) }
     val testing = test is ConnectionTestUiState.Testing
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     fun connect() {
-        // Without the keyboard there is room to see what happens
+        // Without the keyboard there is room to see what happens. Android 7 keeps it open unless told twice.
         focus.clearFocus()
+        keyboard?.hide()
         if (typed.isNotBlank()) onKey(typed)
     }
 

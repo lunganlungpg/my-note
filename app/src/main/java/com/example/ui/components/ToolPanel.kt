@@ -64,11 +64,12 @@ fun ToolPanel(
     tall: Boolean = false,
     place: PanelPlace = PanelPlace.AUTO,
     clear: PaddingValues = PaddingValues(0.dp),
+    maxWidth: Dp = 440.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onClose)
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val where = if (place != PanelPlace.AUTO) place else if (maxWidth >= 600.dp) PanelPlace.END else PanelPlace.BOTTOM
+        val where = if (place != PanelPlace.AUTO) place else if (this.maxWidth >= 600.dp) PanelPlace.END else PanelPlace.BOTTOM
         val beside = where == PanelPlace.START || where == PanelPlace.END
         val fullHeight = maxHeight
         AnimatedVisibility(
@@ -102,10 +103,10 @@ fun ToolPanel(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shadowElevation = 10.dp,
                     modifier = Modifier
-                        .widthIn(min = 280.dp, max = 400.dp.takeIf { beside } ?: 440.dp)
+                        .widthIn(min = 280.dp, max = if (beside) minOf(maxWidth, 400.dp) else maxWidth)
                         .then(
                             if (beside) if (tall) Modifier.fillMaxHeight() else Modifier
-                            else Modifier.fillMaxWidth().heightIn(max = fullHeight * if (tall) 0.86f else 0.66f),
+                            else Modifier.fillMaxWidth().heightIn(max = fullHeight * if (tall) 0.86f else 0.7f),
                         )
                         // Taps on empty parts of the panel must not draw on the page underneath
                         .pointerInput(Unit) { detectTapGestures { } }

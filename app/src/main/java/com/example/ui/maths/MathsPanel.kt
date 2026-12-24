@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +25,7 @@ import com.example.converter.UnitConverter
 import com.example.ui.components.ChoiceRow
 import com.example.ui.components.PanelHeader
 import com.example.ui.components.ToolButton
+import com.example.ui.components.isCramped
 import com.example.ui.components.windowHeight
 
 private enum class MathsTab(val label: String) {
@@ -52,7 +55,10 @@ fun ColumnScope.MathsPanel(
             modifier, tag = { "maths_tab_${it.name.lowercase()}" }, inset = 16.dp, follow = true,
         )
     }
-    if (windowHeight() < 680.dp) {
+    // Typing on a phone held sideways leaves room for the field only; the keyboard's own key closes it
+    if (isCramped()) {
+        Spacer(Modifier.height(10.dp))
+    } else if (windowHeight() < 680.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)) {
             tabs(Modifier.weight(1f))
             ToolButton(Icons.Filled.Close, "Close", onClose, Modifier.testTag("panel_close"))

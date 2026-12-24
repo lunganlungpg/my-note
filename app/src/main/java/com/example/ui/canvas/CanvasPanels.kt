@@ -90,6 +90,7 @@ import com.example.ui.components.MenuRow
 import com.example.ui.components.PanelHeader
 import com.example.ui.components.ToolButton
 import com.example.ui.components.ToolIcons
+import com.example.ui.components.isCramped
 import com.example.ui.theme.PenColorSwatches
 import com.example.ui.viewmodel.CanvasUiState
 import com.example.ui.viewmodel.TextDraft
@@ -311,21 +312,32 @@ fun ColumnScope.TextEditor(
     palette: InkPalette,
     onSave: (TextDraft) -> Unit,
     onDelete: (() -> Unit)?,
+    onClose: () -> Unit,
 ) {
+    // Beside the field, the button stays in reach when the keyboard leaves room for one line only.
+    // The field keeps its place in both layouts, or it would lose the cursor and close the keyboard again.
+    val cramped = isCramped()
     var current by remember(draft.itemId, draft.x, draft.y) { mutableStateOf(draft) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val save: @Composable () -> Unit = { Button({ onSave(current) }, Modifier.testTag("text_save")) { Text(if (draft.itemId == null) "Put on page" else "Save", maxLines = 1) } }
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 16.dp),
+        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(top = if (cramped) 10.dp else 0.dp, bottom = if (cramped) 10.dp else 16.dp),
     ) {
-        OutlinedTextField(
-            current.text, { current = current.copy(text = it) }, placeholder = { Text("Type here") }, minLines = 2, maxLines = 6,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("text_field"),
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Button({ onSave(current) }, Modifier.testTag("text_save")) { Text(if (draft.itemId == null) "Put on page" else "Save") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                current.text, { current = current.copy(text = it) }, placeholder = { Text("Type here") }, minLines = if (cramped) 1 else 2, maxLines = if (cramped) 2 else 6,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                modifier = Modifier.weight(1f).focusRequester(focus).testTag("text_field"),
+            )
+            if (cramped) {
+                save()
+                ToolButton(Icons.Filled.Close, "Close", onClose)
+            }
+        }
+        if (!cramped) Row(verticalAlignment = Alignment.CenterVertically) {
+            save()
             if (onDelete != null) TextButton(onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         }
         FontRow(current.fontId, fonts, { current = current.copy(fontId = it) })

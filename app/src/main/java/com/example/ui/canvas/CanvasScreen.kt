@@ -312,11 +312,16 @@ fun CanvasScreen(
                 },
             )
         }
-        ToolPanel(state.textDraft != null, "Text", viewModel::cancelText, tag = "text_editor", clear = if (isCramped()) PaddingValues(0.dp) else sidePanelRoom) {
+        val cramped = isCramped()
+        ToolPanel(
+            state.textDraft != null, "Text", viewModel::cancelText, tag = "text_editor",
+            place = if (cramped) PanelPlace.BOTTOM else PanelPlace.AUTO, clear = if (cramped) PaddingValues(0.dp) else sidePanelRoom,
+            maxWidth = if (cramped) 720.dp else 440.dp,
+        ) {
             val draft = state.textDraft
             if (draft != null) {
-                PanelHeader(if (draft.itemId == null) "New text" else "Text", viewModel::cancelText)
-                TextEditor(draft, customFonts, palette, viewModel::saveText, draft.itemId?.let { id -> { viewModel.deleteText(id) } })
+                if (!cramped) PanelHeader(if (draft.itemId == null) "New text" else "Text", viewModel::cancelText)
+                TextEditor(draft, customFonts, palette, viewModel::saveText, draft.itemId?.let { id -> { viewModel.deleteText(id) } }, viewModel::cancelText)
             }
         }
 

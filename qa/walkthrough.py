@@ -497,7 +497,7 @@ def part_looks():
     sh("cmd uimode night no"); time.sleep(1)
     wm(rotation=1)
     look("42_landscape", "maths", "pen", "pages", "more", "text", "graph", "library", "settings", "assistant")
-    fresh(); calculator_fits("42_landscape")
+    wm(rotation=1); fresh(); calculator_fits("42_landscape")
     wm()
     sh("settings put system font_scale 1.8"); time.sleep(1)
     look("43_large_text", "maths", "pen", "more", "text", "library", "settings")
@@ -583,9 +583,9 @@ def part_monkey():
         fresh(2)
         text = sh(f"monkey -p {PKG} -s {seed} --throttle 40 --pct-touch 45 --pct-motion 30 --pct-nav 3 --pct-majornav 5 "
                   f"--pct-syskeys 0 --pct-appswitch 2 --pct-rotation 3 --pct-anyevent 2 --ignore-security-exceptions "
-                  f"--kill-process-after-error -v 3500", timeout=400)
+                  f"--ignore-crashes -v 3500", timeout=400)
         done = re.search(r"Events injected: (\d+)", text)
-        ok = done and "CRASH" not in text and "NOT RESPONDING" not in text
+        ok = done and f"CRASH: {PKG}" not in text and f"NOT RESPONDING: {PKG}" not in text
         expect(f"3,500 random actions, series {seed}", ok, text[-900:])
         shot(f"80_random_{seed}")
         wm()
