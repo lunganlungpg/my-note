@@ -8,6 +8,7 @@ flowchart TB
         canvas[canvas<br/>page, toolbars, panels]
         maths[maths<br/>calculator, equations, …]
         library[library, calendar, settings, aistudio]
+        parts[components, theme<br/>buttons, panels, motion, icons]
     end
     vm[viewmodel<br/>what is on the page, undo, solving]
     subgraph Pure["No Android needed"]
@@ -35,10 +36,24 @@ flowchart TB
 | `math` | From strokes to equations: `EqualsSignDetector`, `StrokeClusterer`, `StrokeEraser`, `ShapeSnapper` |
 | `maths` | The offline maths engine. `AnswerCheck` compares AI answers with it |
 | `graphing` | `MathExpressionEvaluator` parses every formula in the app; the rest draws curves |
-| `ai` | `AiCatalogue` knows the models, `AiRouter` picks the next one when a model is busy, `AiClient` talks to the services |
+| `ai` | `AiCatalogue` knows the models, `AiRouter` picks the next one when a model is busy, `AiClient` talks to the services. `MathSolverContract` and `ExplanationContract` say what is asked and what is accepted |
 | `data` | `AppDatabase` and its migrations, `InkCodec` (binary ink), `PageSaveQueue`, `NoteBackup` |
-| `render` | `InkTileCache` keeps drawn ink as tiles, so a page with 1,500 strokes scrolls like an empty one |
-| `ui/canvas` | `InkCanvasView` handles touch; `CanvasScreen` arranges toolbars and panels for the window size |
+| `render` | `InkTileCache` keeps drawn ink as tiles, so a page with 1,500 strokes scrolls like an empty one. `AnswerLayout` places results beside the line, `NoteLayout` writes explanations in free space below it |
+| `ui/canvas` | `InkCanvasView` handles touch; `CanvasScreen` arranges toolbars and panels for the window size; `PencilCase` holds the pens |
+| `ui/components` | Everything the screens are built from. `DrawnTools` draws the pens, `Motion` says how things move, `AppFrame` is the bar at the bottom or at the side |
+
+## From `=` to an answer
+
+`CanvasViewModel` waits until the pen rests, collects the ink of the line and asks `HybridMathSolver`. The reply is one of these:
+
+| Reply | What happens |
+|---|---|
+| a result | compared with the offline engine, then shown beside the line as a suggestion |
+| a definition such as `a = 5` | nothing is shown; later lines may use it |
+| words that need more than a line | a second request, text only, to a stronger model; `NoteLayout` writes its answer below |
+| an error | shown at the line, with a button to try again |
+
+An explanation belongs to its equals sign (`MathRegion.note`), so it moves, is copied, deleted, saved and undone with it.
 
 ## Rules that keep notes safe
 

@@ -1,17 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- An equals sign: one bar is ink, the other is the pencil -->
+<!-- An equals sign: the question in ink, the answer in blue -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group android:rotation="-5" android:pivotX="54" android:pivotY="54">
-        <path android:strokeColor="#FFFFFF" android:strokeWidth="10.5" android:strokeLineCap="round" android:pathData="M34.5,43.6 C44,41.6 52,43.6 60,42.8 C66,42.2 70,42.4 74.5,43.2" />
-        <path android:fillColor="#FDA4AF" android:pathData="M36.5,59 H42 V71 H36.5 A6,6 0 0 1 30.5,65 A6,6 0 0 1 36.5,59 Z" />
-        <path android:fillColor="#E2E8F0" android:pathData="M41.5,59 H46 V71 H41.5 Z" />
-        <path android:fillColor="#FBBF24" android:pathData="M46,59 H65 V71 H46 Z" />
-        <path android:fillColor="#F59E0B" android:pathData="M46,66.8 H65 V71 H46 Z" />
-        <path android:fillColor="#FDE8C8" android:pathData="M65,59 L79.5,65 L65,71 Z" />
-        <path android:fillColor="#0F172A" android:pathData="M73.7,62.6 L79.5,65 L73.7,67.4 Z" />
-    </group>
+    <path android:strokeColor="#20242F" android:strokeWidth="9.8" android:strokeLineCap="round" android:pathData="M34.6,45 C46,43.2 60,44.2 73.6,42.2" />
+    <path android:strokeColor="#2356D8" android:strokeWidth="9.8" android:strokeLineCap="round" android:pathData="M34.4,65.9 C46,64.4 60,65.2 73.4,63.2" />
 </vector>

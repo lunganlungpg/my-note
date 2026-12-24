@@ -1,4 +1,6 @@
-"""Small adb helpers shared by the emulator QA scripts. Standard library only."""
+"""Small adb helpers shared by the emulator QA scripts."""
+import base64
+import io
 import os
 import re
 import subprocess
@@ -54,7 +56,11 @@ class Node:
 
 def nodes(retries=3):
     for _ in range(retries):
+        began = time.time()
         sh("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml")
+        if time.time() - began > 8:
+            # The tool waits until nothing moves any more. Taking this long means that something never stops moving.
+            log(f"  ! the screen took {time.time() - began:.0f} s to come to rest")
         raw = adb("exec-out", "cat", "/sdcard/u.xml")
         start = raw.find("<?xml")
         if start >= 0:
@@ -65,6 +71,25 @@ def nodes(retries=3):
         time.sleep(0.6)
     log("  ! uiautomator dump failed")
     return []
+
+
+def visible():
+    """What is on the screen, in one line, for the log."""
+    seen = [node.id.split("/")[-1] or node.text[:24] or node.desc[:24] for node in nodes(1)]
+    return ", ".join(dict.fromkeys(name for name in seen if name))[:500]
+
+
+def show(name, height=560):
+    """Puts a small screenshot into the log itself, where it can be looked at while other phones are still busy."""
+    try:
+        from PIL import Image
+        picture = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", binary=True))).convert("RGB")
+        picture.thumbnail((height, height))
+        data = io.BytesIO()
+        picture.save(data, "JPEG", quality=45)
+        print(f"PICTURE {name} {base64.b64encode(data.getvalue()).decode()}", flush=True)
+    except Exception as error:
+        log("  ! no picture:", error)
 
 
 def find(tag=None, text=None, desc=None):
@@ -82,7 +107,7 @@ def tap(tag=None, text=None, desc=None, wait=0.9, quiet=False):
     node = find(tag, text, desc)
     if node is None:
         if not quiet:
-            log("  ! not found:", tag or text or desc)
+            log("  ! not found:", tag or text or desc, "| on the screen:", visible())
         return False
     x, y = node.center
     sh(f"input tap {x} {y}")

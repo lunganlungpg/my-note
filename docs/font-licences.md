@@ -1,6 +1,6 @@
-# Fonts in the app
+# Fonts and icons in the app
 
-All fonts are used unmodified under the SIL Open Font License 1.1.
+All fonts are used under the SIL Open Font License 1.1. Two were changed by [`tools/fonts.py`](../tools/fonts.py): Nunito, which the app's own texts use, and Caveat, in which answers are written, got the mathematical symbols they lack, from Rounded M+ 1c. Their changed versions are under the same licence. The strokes in `qa/letters.json` are the centre lines of Caveat's letters.
 
 | Font | Copyright |
 |---|---|
@@ -10,9 +10,17 @@ All fonts are used unmodified under the SIL Open Font License 1.1.
 | Great Vibes | 2010 The Great Vibes Pro Project Authors (https://github.com/googlefonts/great-vibes) |
 | JetBrains Mono | 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) |
 | Kalam | 2014 Indian Type Foundry (info@indiantypefoundry.com) |
-| Plus Jakarta Sans | 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans) |
+| Nunito | 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito) |
+| Rounded M+ 1c | 2016 The Rounded M+ Project Authors |
 | Sacramento | 2012 Brian J. Bonislawsky DBA Astigmatic (AOETI) (astigma@astigmatic.com), with Reserved Font Name "Sacramento" |
 | UnifrakturMaguntia | 2010 j. 'mach' wust with Reserved Font Name UnifrakturMaguntia, 2009 Peter Wiegel |
+
+The icons in `AppIcons.kt` come from [Phosphor Icons](https://phosphoricons.com), written into the app by [`tools/icons.py`](../tools/icons.py):
+
+> MIT License. Copyright (c) 2023 Phosphor Icons.
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ---
 

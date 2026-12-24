@@ -6,6 +6,7 @@ Every check is listed in report.txt; any failure or crash makes the job fail.
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import zipfile
@@ -42,6 +43,9 @@ def expect(name, ok, detail=""):
     log("  ok  " if ok else " FAIL ", name, "" if ok else f"-> {detail}")
     if not ok:
         shot(f"fail_{len(results):02d}")
+        log("       on the screen:", visible())
+        if sum(not good for good, _ in results) <= 12:
+            show(f"fail_{len(results):02d}")
     return bool(ok)
 
 
@@ -248,6 +252,8 @@ def part_solving():
 def part_tools():
     log("== tools")
     ready()
+    if "blank" not in page_text():
+        tap("add_page_button", wait=1.2)
     tap("tool_pen")
     if not find(tag="tool_options"):
         tap("tool_pen")
@@ -514,6 +520,41 @@ def part_looks():
     sh("settings put system font_scale 1.0"); time.sleep(1)
 
 
+def film(name, action, seconds=4):
+    """Records the screen while something moves, to look at it frame by frame."""
+    recorder = subprocess.Popen(["adb", "shell", f"screenrecord --bit-rate 16000000 --time-limit {seconds} /sdcard/{name}.mp4"])
+    time.sleep(1.2)
+    action()
+    recorder.wait(timeout=seconds + 20)
+    adb("pull", f"/sdcard/{name}.mp4", os.path.join(OUT, f"{name}.mp4"))
+
+
+def part_motion():
+    """Everything that moves, on film."""
+    log("== motion")
+    restore(showcase_notes())
+
+    def touch(tag=None, wait=0.0, **by):
+        node = find(tag, **by)
+        if not expect(f"{tag or by} is there to film", node):
+            return lambda: None
+        x, y = node.center
+        return lambda: (sh(f"input tap {x} {y}"), time.sleep(wait))
+
+    film("m1_back_to_notes", touch("open_library_button"))
+    film("m2_open_note", touch("note_card"))
+    film("m3_maths_opens", touch("maths_button"))
+    film("m4_maths_pulled_down", lambda: line(W * 0.5, H * 0.45, W * 0.5, H * 0.85, 450))
+    film("m5_next_page", touch("next_page_button"))
+    film("m6_eraser_picked", touch("tool_eraser"))
+    tap("tool_pen")
+    fake_ai.answers.append({"needs_note": True, "read_as": "Pythagoras theorem", "answer_text": ""})
+    film("m7_explanation_writes_itself", lambda: draw("7 + 7 =", W * 0.08, H * 0.2, W * 0.075), seconds=11)
+    back(1.2)
+    film("m8_other_place", touch("library_settings"))
+    log("still alive:", bool(find(tag="settings_screen")))
+
+
 def part_sizes():
     log("== every kind of screen: other sizes")
     restore(showcase_notes())
@@ -752,7 +793,7 @@ log("device", W, H, "android", API, sh("wm density").strip())
 parts = {
     "first_use": part_first_use, "solving": part_solving, "tools": part_tools, "maths": part_maths,
     "other_screens": part_other_screens, "looks": part_looks, "sizes": part_sizes, "safety": part_safety, "monkey": part_monkey,
-    "drawing": part_drawing, "files": part_files,
+    "drawing": part_drawing, "files": part_files, "motion": part_motion,
 }
 for name, part in parts.items():
     if not PARTS or name in PARTS:

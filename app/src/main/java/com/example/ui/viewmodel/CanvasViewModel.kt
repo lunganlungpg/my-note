@@ -908,7 +908,7 @@ class CanvasViewModel(
         when {
             elementId !in state.selectedIds -> select(word)
             // What was chosen by drawing around it stays
-            elementId != null && state.selectedIds.size <= word.size + 1 -> select(setOf(elementId))
+            elementId != null && strokes.none { it.id in state.selectedIds && it.id !in word } -> select(setOf(elementId))
         }
     }
 

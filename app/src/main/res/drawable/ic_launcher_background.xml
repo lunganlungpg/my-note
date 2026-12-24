@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Squared paper in the app's blue -->
+<!-- Squared paper -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#1D4ED8" android:pathData="M0,0 H108 V108 H0 Z" />
-    <path android:strokeColor="#1FFFFFFF" android:strokeWidth="0.7" android:pathData="M6,0 V108 M0,6 H108 M18,0 V108 M0,18 H108 M30,0 V108 M0,30 H108 M42,0 V108 M0,42 H108 M54,0 V108 M0,54 H108 M66,0 V108 M0,66 H108 M78,0 V108 M0,78 H108 M90,0 V108 M0,90 H108 M102,0 V108 M0,102 H108" />
+    <path android:fillColor="#FFFEFC" android:pathData="M0,0H108V108H0Z" />
+    <path android:strokeColor="#CFDCEC" android:strokeWidth="0.9" android:pathData="M13.5,0V108M0,13.5H108M27,0V108M0,27H108M40.5,0V108M0,40.5H108M54,0V108M0,54H108M67.5,0V108M0,67.5H108M81,0V108M0,81H108M94.5,0V108M0,94.5H108" />
 </vector>

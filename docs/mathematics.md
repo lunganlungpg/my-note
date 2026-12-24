@@ -22,7 +22,7 @@ $$
 |(c_2-c_1)\cdot t|\le\max(0.76L_{\max},10u)
 $$
 
-and none of these is true: a stroke crosses the middle of a bar (`+`, `≠`, `±`), a stroke lies between them, an upright stroke joins their ends (`F`, `E`, `[`), or they are far apart or long compared with the writing around them (tables, boxes). Two bars below a line that already has an equals sign are an underline. Two *upright* bars are an equals sign only below a narrow column with a `+` or `×` in it; everywhere else they are digits.
+and none of these is true: a stroke crosses the middle of a bar (`+`, `≠`, `±`), a stroke lies between them, an upright stroke meets both of them in their first or last part (`F`, `E`, `[`), or they are far apart or long compared with the writing around them (tables, boxes). Two bars below a line that already has an equals sign are an underline. Two *upright* bars are an equals sign only below a narrow column with a `+` or `×` in it; everywhere else they are digits.
 
 The same test runs again just before anything is sent, because a later stroke can turn two bars into an `F` or a `≠`.
 

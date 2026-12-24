@@ -17,7 +17,11 @@ They run on every push and need no phone. The maths tests check properties rathe
 | Handwriting | look-alikes of an equals sign are left alone; neighbouring lines stay apart; the eraser cuts exactly under its path |
 | Storage | notes of older versions open, a full disk loses nothing, a page never overwrites another, backups come back complete |
 | AI | each service gets the request it expects; busy, removed and refused models are handled; nothing that costs money is used unasked |
-| Screens | every tool is inside the window and big enough to tap on nine window sizes |
+| Explanations | they stand on the lines of the paper, inside the page, and never over anything that is already written |
+| Screens | every tool is inside the window and big enough to tap on seven window sizes |
+| Whole app | opens and goes everywhere on five window sizes, in the dark and with large text |
+
+The last one, `WholeAppTest`, also draws every place it visits into `app/build/looks`, with notes from [`qa/samples.py`](../qa/samples.py). That is the quickest way to see a change in the design, and where the pictures in the README come from.
 
 ## On real Android systems
 
@@ -34,13 +38,14 @@ cd qa && python walkthrough.py            # or only some parts: python walkthrou
 | Part | What it does |
 |---|---|
 | `first_use` | a new user, a wrong key, a good key |
-| `solving` | answers, corrections, a busy model, undo, rubbing out |
+| `solving` | answers, corrections, a theorem with its proof, a busy model, undo, rubbing out |
 | `tools` | pens, typed text, selecting, pages |
 | `maths` | every offline tool and the graph |
 | `other_screens` | library, search, trash, calendar, assistant |
 | `drawing` | highlighter, calligraphy pen, zoom, paper, drawing a font |
 | `files` | PDF and backup through Android's own dialogs, and restoring |
 | `looks`, `sizes` | dark, sideways, large text; small phone, tablet, foldable, split screen |
+| `motion` | short films of everything that moves |
 | `safety` | killing the app, a page with 1,500 strokes, time per frame |
 | `monkey` | 10,500 random actions |
 
