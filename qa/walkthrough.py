@@ -834,7 +834,7 @@ def part_files():
     choose_downloads()
     tap("button1", wait=4.0)
     shot("92_backup_saved")
-    archive = pull(r"\.zip$")
+    archive = pull(r"\.backup$")
     titles = []
     if archive:
         with zipfile.ZipFile(archive) as content:
@@ -848,7 +848,7 @@ def part_files():
     press("Restore a backup", wait=4.0)
     choose_downloads()
     shot("93_open_dialog")
-    open_file(".zip")
+    open_file(".backup")
     shot("94_restored")
     after = len([n for n in nodes() if n.id.endswith("note_card")])
     expect("a deleted note comes back from the backup", before and after == before, f"{before} notes before, {after} after")

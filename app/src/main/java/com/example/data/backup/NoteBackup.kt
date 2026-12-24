@@ -34,13 +34,17 @@ data class RestoreSummary(val added: Int, val updated: Int, val alreadyUpToDate:
 class BackupFormatException(message: String) : Exception(message)
 
 /**
- * All notebooks in one .zip the user keeps wherever they like, so notes survive an uninstall or a new phone.
+ * All notebooks in one file the user keeps wherever they like, so notes survive an uninstall or a new phone. It is a
+ * zip archive:
  *
  *     backup.json          format, note list, page order, typed text and answers
  *     ink/<page id>.ink    handwriting, in InkCodec format
  *     fonts/index.json     handwriting fonts drawn in the app, plus imported font files
  *
  * API keys are never included.
+ *
+ * Its name doesn't say that it is an archive. The file dialog of Android 7 opens every .zip like a folder, so nobody
+ * could choose the backup there to restore it.
  */
 class NoteBackup(
     private val noteDao: NoteDao,
@@ -217,6 +221,8 @@ class NoteBackup(
         private const val FORMAT = 1
         private const val MAX_TOTAL_BYTES = 256L * 1024 * 1024
 
-        fun suggestedFileName(dateKey: String): String = "LiveMathsNote-backup-$dateKey.zip"
+        const val MIME_TYPE = "application/octet-stream"
+
+        fun suggestedFileName(dateKey: String): String = "LiveMathsNote-$dateKey.backup"
     }
 }
