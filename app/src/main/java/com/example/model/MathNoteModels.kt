@@ -2,11 +2,47 @@ package com.example.model
 
 import android.graphics.PointF
 import android.graphics.RectF
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Pages use one device-independent unit so a note looks the same on every screen:
+ * 1 dp is always [REFERENCE_DENSITY] page units. Views multiply by [baseScale] to reach pixels.
+ */
+object PageSpace {
+    const val REFERENCE_DENSITY: Float = 2.625f
+
+    /** Width of a typical phone page (411 dp); also the narrowest page the PDF exporter lays out. */
+    const val PHONE_PAGE_WIDTH: Float = 1080f
+
+    /** Older builds stored raw screen pixels; everything saved from v8 on uses page units. */
+    const val COORDS_LEGACY_PIXELS: Int = 0
+    const val COORDS_PAGE_UNITS: Int = 1
+
+    fun baseScale(deviceDensity: Float): Float =
+        if (deviceDensity > 0f) deviceDensity / REFERENCE_DENSITY else 1f
+}
+
+/**
+ * Grows this rect to contain [other]. Unlike [RectF.union], rects with zero width or height count,
+ * so dots, decimal points and perfectly straight lines are never dropped.
+ */
+fun RectF.include(other: RectF) {
+    left = min(left, other.left)
+    top = min(top, other.top)
+    right = max(right, other.right)
+    bottom = max(bottom, other.bottom)
+}
+
+private fun RectF.scaled(factor: Float): RectF =
+    RectF(left * factor, top * factor, right * factor, bottom * factor)
 
 data class Point(
     val x: Float,
     val y: Float,
     val timestamp: Long,
+    /** Stylus pressure in 0..1. Input without pressure (a finger) is always 1. */
+    val pressure: Float = 1f,
 )
 
 data class Stroke(
@@ -20,7 +56,7 @@ data class Stroke(
     val isCalligraphy: Boolean = false,
 ) {
     fun translated(dx: Float, dy: Float): Stroke {
-        val movedPoints = points.map { Point(it.x + dx, it.y + dy, it.timestamp) }
+        val movedPoints = points.map { it.copy(x = it.x + dx, y = it.y + dy) }
         val movedBounds = RectF(
             bounds.left + dx,
             bounds.top + dy,
@@ -29,16 +65,30 @@ data class Stroke(
         )
         return copy(points = movedPoints, bounds = movedBounds)
     }
+
+    fun scaled(factor: Float): Stroke = copy(
+        points = points.map { it.copy(x = it.x * factor, y = it.y * factor) },
+        width = width * factor,
+        bounds = bounds.scaled(factor),
+    )
 }
 
 enum class SolveState {
+    /** A definition such as "a = 5": nothing to show. */
     IDLE,
+
+    /** The working was changed after it was answered; the next stroke on this line solves it again. */
     DETECTED,
     DEBOUNCING,
     SOLVING,
     PREVIEW,
     ACCEPTED,
     ERROR,
+    ;
+
+    /** A background job is expected to replace this state soon. */
+    val isInFlight: Boolean
+        get() = this == DEBOUNCING || this == SOLVING
 }
 
 data class MathRegion(
@@ -56,9 +106,25 @@ data class MathRegion(
     val hasRightHandSide: Boolean = false,
     val solveLatencyMs: Long? = null,
     val solvedByProvider: String? = null,
+    /** Left and right edge of the area that was visible when this was solved; answers wrap inside it. */
+    val frameLeft: Float? = null,
+    val frameRight: Float? = null,
+    /** What the model read, in calculator syntax, when the expression is plain arithmetic. */
+    val expression: String? = null,
+    /** True when the device recomputed [expression] itself and agrees with the answer. */
+    val checkedOnDevice: Boolean = false,
 ) {
     fun translated(dx: Float, dy: Float): MathRegion = copy(
         anchorPoint = PointF(anchorPoint.x + dx, anchorPoint.y + dy),
+        frameLeft = frameLeft?.plus(dx),
+        frameRight = frameRight?.plus(dx),
+    )
+
+    fun scaled(factor: Float): MathRegion = copy(
+        anchorPoint = PointF(anchorPoint.x * factor, anchorPoint.y * factor),
+        lineHeight = lineHeight * factor,
+        frameLeft = frameLeft?.times(factor),
+        frameRight = frameRight?.times(factor),
     )
 
     fun formattedAnswerText(): String {
@@ -71,6 +137,7 @@ data class MathRegion(
         }
     }
 
+    /** Roughly where the answer is, without measuring text; good enough for selecting. */
     fun estimatedAnswerBounds(): RectF {
         val safeLine = lineHeight.coerceIn(32f, 120f)
         return if (isMatrix && matrixRows.isNotEmpty()) {
@@ -100,20 +167,9 @@ data class MathRegion(
             )
         }
     }
-
-    fun retryBadgeCenter(): PointF {
-        val box = estimatedAnswerBounds()
-        val badgeOffset = (lineHeight * 0.42f).coerceIn(20f, 36f)
-        return when (state) {
-            SolveState.SOLVING, SolveState.ERROR -> PointF(anchorPoint.x + badgeOffset, anchorPoint.y)
-            else -> PointF(box.right + badgeOffset, anchorPoint.y)
-        }
-    }
 }
 
-/**
- * A handwritten doodle converted in real time into stylized Calligraphy or Custom Handwriting.
- */
+/** Text on the page: typed, or converted from handwriting. */
 data class CalligraphyItem(
     val id: String,
     val text: String,
@@ -122,10 +178,19 @@ data class CalligraphyItem(
     val colorArgb: Int,
     val fontId: String, // "builtin:<style>", "drawn:<fontId>", or "ttf:<fontId>"
     val bounds: RectF,
+    /** Text wraps at this width; null keeps it on one line. */
+    val wrapWidth: Float? = null,
 ) {
     fun translated(dx: Float, dy: Float): CalligraphyItem = copy(
         anchorPoint = PointF(anchorPoint.x + dx, anchorPoint.y + dy),
         bounds = RectF(bounds.left + dx, bounds.top + dy, bounds.right + dx, bounds.bottom + dy),
+    )
+
+    fun scaled(factor: Float): CalligraphyItem = copy(
+        anchorPoint = PointF(anchorPoint.x * factor, anchorPoint.y * factor),
+        fontSizePx = fontSizePx * factor,
+        bounds = bounds.scaled(factor),
+        wrapWidth = wrapWidth?.times(factor),
     )
 
     fun estimatedBounds(): RectF {
@@ -178,13 +243,21 @@ data class CustomHandwritingFont(
 ) {
     val fontId: String
         get() = if (isImportedTtf) "ttf:$id" else "drawn:$id"
+
+    /** Leftmost and rightmost ink of each letter, so a narrow i takes less room than a wide m. */
+    val glyphEdges: Map<String, ClosedFloatingPointRange<Float>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        glyphs.mapNotNull { (key, strokes) ->
+            val xs = strokes.flatMap { stroke -> stroke.map { it.x } }
+            if (xs.isEmpty()) null else key to (xs.min()..xs.max())
+        }.toMap()
+    }
 }
 
 enum class PaperStyle(val label: String) {
     GRID("Grid"),
-    DOTTED("Dot Grid"),
-    RULED("Ruled"),
-    BLANK("Blank"),
+    DOTTED("Dots"),
+    RULED("Lines"),
+    BLANK("Plain"),
 }
 
 enum class DrawingTool {
@@ -193,263 +266,12 @@ enum class DrawingTool {
     HIGHLIGHTER,
     ERASER,
     LASSO,
+    TEXT,
 }
 
 enum class EraserMode(val label: String) {
-    STROKE("Whole Stroke"),
-    PARTIAL("Precision"),
-}
-
-enum class ConnectionMode {
-    CUSTOM_API_KEY,
-}
-
-enum class GeminiModelOption(val modelId: String, val displayName: String) {
-    FLASH_LITE("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
-    HYDROGEN("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
-}
-
-enum class AiProviderType(
-    val displayName: String,
-    val badgeShort: String,
-    val keyHint: String,
-    val defaultFastModel: String,
-    val defaultAccuracyModel: String,
-    val apiKeyPortalUrl: String,
-) {
-    GOOGLE_GEMINI(
-        displayName = "Google Gemini API",
-        badgeShort = "Gemini",
-        keyHint = "AIza...",
-        defaultFastModel = "gemini-3.5-flash-lite",
-        defaultAccuracyModel = "gemini-4-hydrogen",
-        apiKeyPortalUrl = "https://aistudio.google.com/apikey",
-    ),
-    OPENAI(
-        displayName = "OpenAI",
-        badgeShort = "OpenAI",
-        keyHint = "sk-... / sk-proj-...",
-        defaultFastModel = "gpt-4o-mini",
-        defaultAccuracyModel = "gpt-4o",
-        apiKeyPortalUrl = "https://platform.openai.com/api-keys",
-    ),
-    ANTHROPIC(
-        displayName = "Anthropic Claude",
-        badgeShort = "Claude",
-        keyHint = "sk-ant-...",
-        defaultFastModel = "claude-3-5-haiku-latest",
-        defaultAccuracyModel = "claude-3-5-sonnet-latest",
-        apiKeyPortalUrl = "https://console.anthropic.com/settings/keys",
-    ),
-    GROQ(
-        displayName = "Groq Ultra-Fast",
-        badgeShort = "Groq",
-        keyHint = "gsk_...",
-        defaultFastModel = "meta-llama/llama-4-scout-17b-16e-instruct",
-        defaultAccuracyModel = "meta-llama/llama-4-maverick-17b-128e-instruct",
-        apiKeyPortalUrl = "https://console.groq.com/keys",
-    ),
-    OPENROUTER(
-        displayName = "OpenRouter",
-        badgeShort = "OpenRouter",
-        keyHint = "sk-or-...",
-        defaultFastModel = "google/gemini-2.5-flash",
-        defaultAccuracyModel = "openai/gpt-4o",
-        apiKeyPortalUrl = "https://openrouter.ai/keys",
-    ),
-    XAI(
-        displayName = "xAI Grok",
-        badgeShort = "Grok",
-        keyHint = "xai-...",
-        defaultFastModel = "grok-2-vision-1212",
-        defaultAccuracyModel = "grok-2-vision-1212",
-        apiKeyPortalUrl = "https://console.x.ai/",
-    ),
-}
-
-object FreeModelCatalog {
-    val geminiFreeModels: List<String> = listOf(
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-4-hydrogen",
-        "gemini-4-neon",
-        "gemini-3.5-flash",
-        "gemini-4-carbon",
-        "gemini-3-flash-preview",
-        "gemini-2.5-flash-lite",
-    )
-
-    val groqFreeModels: List<String> = listOf(
-        "meta-llama/llama-4-scout-17b-16e-instruct",
-        "meta-llama/llama-4-maverick-17b-128e-instruct",
-        "llama-3.3-70b-versatile",
-        "qwen/qwen3-32b",
-        "llama-3.1-8b-instant",
-    )
-
-    val openRouterFreeModels: List<String> = listOf(
-        "google/gemini-2.5-flash-lite:free",
-        "meta-llama/llama-4-scout:free",
-        "meta-llama/llama-3.3-70b-instruct:free",
-        "deepseek/deepseek-r1:free",
-        "qwen/qwen3-32b:free",
-        "mistralai/mistral-small-3.1-24b-instruct:free",
-        "google/gemma-3-27b-it:free",
-    )
-
-    fun freeModelsForProvider(provider: AiProviderType): List<String> = when (provider) {
-        AiProviderType.GOOGLE_GEMINI -> geminiFreeModels
-        AiProviderType.GROQ -> groqFreeModels
-        AiProviderType.OPENROUTER -> openRouterFreeModels
-        AiProviderType.OPENAI, AiProviderType.ANTHROPIC, AiProviderType.XAI -> emptyList()
-    }
-
-    fun isFreeModel(provider: AiProviderType, modelId: String): Boolean {
-        val m = modelId.lowercase().trim()
-        if (m.isEmpty()) return false
-        return when (provider) {
-            AiProviderType.GOOGLE_GEMINI -> {
-                !m.contains("deep-research") &&
-                    !m.contains("nano-banana") &&
-                    !m.contains("imagen") &&
-                    !m.contains("veo") &&
-                    !m.contains("ultra")
-            }
-            AiProviderType.GROQ -> true
-            AiProviderType.OPENROUTER -> m.endsWith(":free") || m.contains(":free")
-            AiProviderType.OPENAI, AiProviderType.ANTHROPIC, AiProviderType.XAI -> false
-        }
-    }
-
-    fun friendlyModelName(modelId: String): String {
-        val clean = modelId
-            .removePrefix("models/")
-            .removeSuffix(":free")
-            .trim()
-        return when (clean.lowercase()) {
-            "gemini-3.5-flash-lite" -> "3.5 Flash-Lite"
-            "gemini-3.1-flash-lite" -> "3.1 Flash-Lite"
-            "gemini-3.5-flash" -> "3.5 Flash"
-            "gemini-3-flash-preview" -> "3 Flash"
-            "gemini-4-hydrogen" -> "4 Hydrogen"
-            "gemini-4-neon" -> "4 Neon"
-            "gemini-4-carbon" -> "4 Carbon"
-            "gemini-2.5-flash-lite" -> "2.5 Flash-Lite"
-            "gemini-2.5-flash" -> "2.5 Flash"
-            "meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-scout" -> "Llama 4 Scout"
-            "meta-llama/llama-4-maverick-17b-128e-instruct", "meta-llama/llama-4-maverick" -> "Llama 4 Maverick"
-            "llama-3.3-70b-versatile", "meta-llama/llama-3.3-70b-instruct" -> "Llama 3.3 70B"
-            "llama-3.1-8b-instant" -> "Llama 3.1 8B"
-            "qwen/qwen3-32b" -> "Qwen3 32B"
-            "deepseek/deepseek-r1" -> "DeepSeek R1"
-            "mistralai/mistral-small-3.1-24b-instruct" -> "Mistral Small 3.1"
-            "google/gemma-3-27b-it" -> "Gemma 3 27B"
-            "google/gemini-2.5-flash-lite" -> "Gemini 2.5 Lite"
-            else -> clean
-                .removePrefix("google/")
-                .removePrefix("meta-llama/")
-                .removePrefix("openai/")
-                .removePrefix("anthropic/")
-                .removePrefix("deepseek/")
-                .removePrefix("mistralai/")
-                .removePrefix("qwen/")
-                .removePrefix("gemini-")
-                .take(24)
-        }
-    }
-}
-
-data class PairedAiProvider(
-    val id: String,
-    val provider: AiProviderType,
-    val apiKey: String,
-    val label: String = "",
-    val fastModelId: String = provider.defaultFastModel,
-    val accuracyModelId: String = provider.defaultAccuracyModel,
-    val availableModels: List<String> = emptyList(),
-    val selectedModelId: String = "", // Legacy primary selection (synced with selectedModels.firstOrNull)
-    val selectedModels: List<String> = emptyList(), // Empty = Auto (all responsive models); Non-empty = multi-model pool
-    val lastLatencyMs: Long = 0L,
-    val isVerified: Boolean = true,
-    val pairedAt: Long = System.currentTimeMillis(),
-) {
-    fun maskedKey(): String {
-        val clean = apiKey.trim()
-        if (clean.length <= 10) return "••••••"
-        return "${clean.take(6)}••••${clean.takeLast(4)}"
-    }
-
-    fun effectiveSelectedModels(): List<String> {
-        val cleanList = selectedModels.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (cleanList.isNotEmpty()) return cleanList
-        val legacy = selectedModelId.trim()
-        return if (legacy.isNotBlank()) listOf(legacy) else emptyList()
-    }
-
-    fun effectiveAllModels(): List<String> {
-        val freeDefaults = FreeModelCatalog.freeModelsForProvider(provider)
-        return (availableModels + listOf(fastModelId, accuracyModelId) + freeDefaults)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-    }
-
-    fun effectiveFastModel(): String =
-        effectiveSelectedModels().firstOrNull()
-            ?: availableModels.firstOrNull()
-            ?: fastModelId
-
-    fun displayLabel(allProviders: List<PairedAiProvider>): String {
-        if (label.isNotBlank()) return label
-        val sameType = allProviders.filter { it.provider == provider }
-        return if (sameType.size > 1) {
-            val idx = sameType.indexOfFirst { it.id == id }.coerceAtLeast(0) + 1
-            "${provider.displayName} #$idx"
-        } else {
-            provider.displayName
-        }
-    }
-
-    fun shortBadge(allProviders: List<PairedAiProvider>): String {
-        val sameType = allProviders.filter { it.provider == provider }
-        return if (sameType.size > 1) {
-            val idx = sameType.indexOfFirst { it.id == id }.coerceAtLeast(0) + 1
-            "${provider.badgeShort} #$idx"
-        } else {
-            provider.badgeShort
-        }
-    }
-}
-
-const val NO_PAIRED_PROVIDER_ID = ""
-
-data class AppSettings(
-    val connectionMode: ConnectionMode = ConnectionMode.CUSTOM_API_KEY,
-    val customApiKey: String = "",
-    val activeProviderId: String = NO_PAIRED_PROVIDER_ID,
-    val pairedProviders: List<PairedAiProvider> = emptyList(),
-    val autoFailoverEnabled: Boolean = true,
-    val turboLatencyMode: Boolean = true,
-    val defaultModel: GeminiModelOption = GeminiModelOption.FLASH_LITE,
-    val autoSolveEnabled: Boolean = true,
-    val debounceMs: Long = 450L,
-    val defaultPaperStyle: PaperStyle = PaperStyle.GRID,
-    val activeCalligraphyFontId: String = BuiltinCalligraphyFont.GREAT_VIBES.id,
-    val autoCalligraphyEnabled: Boolean = true,
-    val useCalligraphyFontForMath: Boolean = false,
-    val stylusOnlyMode: Boolean = false,
-    val holdToSnapShapes: Boolean = true,
-) {
-    fun activePairedProvider(): PairedAiProvider? {
-        if (pairedProviders.isEmpty()) return null
-        return pairedProviders.firstOrNull { it.id == activeProviderId }
-            ?: pairedProviders.firstOrNull()
-    }
-
-    fun activeProviderDisplayLabel(): String {
-        val active = activePairedProvider() ?: return "No AI Paired"
-        return active.shortBadge(pairedProviders)
-    }
+    PARTIAL("Rub out"),
+    STROKE("Whole strokes"),
 }
 
 data class NotePageData(
@@ -459,7 +281,12 @@ data class NotePageData(
     val strokes: List<Stroke> = emptyList(),
     val mathRegions: List<MathRegion> = emptyList(),
     val calligraphyItems: List<CalligraphyItem> = emptyList(),
-)
+    /** The stored ink could not be decoded; a copy of the original bytes was kept in the recovery folder. */
+    val isUnreadable: Boolean = false,
+) {
+    val isBlank: Boolean
+        get() = strokes.isEmpty() && mathRegions.isEmpty() && calligraphyItems.isEmpty()
+}
 
 data class NoteDocument(
     val id: String,
@@ -469,8 +296,10 @@ data class NoteDocument(
     val paperStyle: PaperStyle,
     val pages: List<NotePageData>,
     val dailyDateKey: String? = null,
+    val lastPageIndex: Int = 0,
 )
 
+/** One notebook in the library. Ink is loaded separately, only for the cards on screen. */
 data class NoteLibraryCardData(
     val id: String,
     val title: String,
@@ -478,11 +307,15 @@ data class NoteLibraryCardData(
     val updatedAt: Long,
     val paperStyle: PaperStyle,
     val pageCount: Int,
-    val previewStrokes: List<Stroke>,
-    val previewRegions: List<MathRegion>,
-    val previewCalligraphy: List<CalligraphyItem> = emptyList(),
     val dailyDateKey: String? = null,
+    val isPinned: Boolean = false,
+    val deletedAt: Long? = null,
 )
+
+/** Grows or shrinks around a fixed point. */
+fun Stroke.scaledAbout(factor: Float, x: Float, y: Float): Stroke = translated(-x, -y).scaled(factor).translated(x, y)
+fun MathRegion.scaledAbout(factor: Float, x: Float, y: Float): MathRegion = translated(-x, -y).scaled(factor).translated(x, y)
+fun CalligraphyItem.scaledAbout(factor: Float, x: Float, y: Float): CalligraphyItem = translated(-x, -y).scaled(factor).translated(x, y)
 
 fun computeBounds(points: List<Point>): RectF {
     if (points.isEmpty()) return RectF(0f, 0f, 0f, 0f)

@@ -16,14 +16,8 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 
 /**
- * Unified Calligraphy & Personal Handwriting Renderer.
- * Handles:
- * - All 7 bundled Google Calligraphy Typefaces (cached)
- * - Imported .ttf / .otf personal handwriting Typefaces (cached)
- * - User-drawn stroke-by-stroke vector handwriting fonts with Quadratic Bézier interpolation
- *   and seamless fallback for any character not yet drawn by the user.
- * - Automatic viewport-aware scaling and multi-line word wrapping so Gemini math results
- *   and calligraphy words never extend beyond the visible 100% page bounds.
+ * Draws text in the bundled handwriting fonts, in imported font files, or in letters the user drew.
+ * Letters missing from a drawn font fall back to a bundled one. Long text shrinks a little or wraps.
  */
 object CalligraphyFontRenderer {
 
@@ -70,6 +64,11 @@ object CalligraphyFontRenderer {
         return typefaceCache.getOrPut(BuiltinCalligraphyFont.CAVEAT.id) {
             runCatching { ResourcesCompat.getFont(context, R.font.caveat) }.getOrNull() ?: Typeface.SERIF
         }
+    }
+
+    /** Call after a custom font was deleted or replaced, so a stale file is not drawn again. */
+    fun forget(fontId: String) {
+        typefaceCache.remove(fontId)
     }
 
     fun resolveDrawnFont(
@@ -256,7 +255,7 @@ object CalligraphyFontRenderer {
             }
             val minScale = autoShrinkMinScale.coerceIn(0.55f, 1.0f)
             if (minScale < 0.99f && singleW * minScale <= safeMaxW) {
-                val fittedSize = (baseFontSizePx * (safeMaxW / singleW)).coerceAtLeast(24f)
+                val fittedSize = (baseFontSizePx * (safeMaxW / singleW)).coerceAtLeast(minOf(24f, baseFontSizePx))
                 paint.textSize = fittedSize
                 return TextLineLayout(rawParagraphs, fittedSize, paint.measureText(rawParagraphs[0]))
             }
@@ -264,7 +263,7 @@ object CalligraphyFontRenderer {
 
         // Otherwise gently adjust font size if very tight, then wrap words cleanly inside safeMaxW
         val wrapSize = if (autoShrinkMinScale < 0.99f) {
-            (baseFontSizePx * 0.92f).coerceAtLeast(26f)
+            baseFontSizePx * 0.92f
         } else {
             baseFontSizePx
         }
@@ -287,21 +286,13 @@ object CalligraphyFontRenderer {
 
         fun measureLineAt(line: String, sizePx: Float): Float {
             fallbackPaint.textSize = sizePx * 0.96f
-            val boxW = sizePx * 0.62f
             var width = 0f
             for (ch in line) {
-                if (ch == ' ') {
-                    width += sizePx * 0.38f
-                    continue
-                }
-                val key = ch.toString()
-                val hasGlyph = drawnFont.glyphs[key]?.isNotEmpty() == true ||
-                    drawnFont.glyphs[key.lowercase()]?.isNotEmpty() == true ||
-                    drawnFont.glyphs[key.uppercase()]?.isNotEmpty() == true
-                width += if (hasGlyph) {
-                    boxW * 1.04f
-                } else {
-                    max(fallbackPaint.measureText(key), sizePx * 0.36f)
+                val glyph = if (ch == ' ') null else drawnGlyph(drawnFont, ch)
+                width += when {
+                    ch == ' ' -> sizePx * 0.34f
+                    glyph != null -> glyph.advance * sizePx
+                    else -> max(fallbackPaint.measureText(ch.toString()), sizePx * 0.36f)
                 }
             }
             return width
@@ -320,13 +311,13 @@ object CalligraphyFontRenderer {
             }
             val minScale = autoShrinkMinScale.coerceIn(0.55f, 1.0f)
             if (minScale < 0.99f && singleW * minScale <= safeMaxW) {
-                val fittedSize = (baseFontSizePx * (safeMaxW / singleW)).coerceAtLeast(24f)
+                val fittedSize = (baseFontSizePx * (safeMaxW / singleW)).coerceAtLeast(minOf(24f, baseFontSizePx))
                 return TextLineLayout(rawParagraphs, fittedSize, measureLineAt(rawParagraphs[0], fittedSize))
             }
         }
 
         val wrapSize = if (autoShrinkMinScale < 0.99f) {
-            (baseFontSizePx * 0.92f).coerceAtLeast(26f)
+            baseFontSizePx * 0.92f
         } else {
             baseFontSizePx
         }
@@ -462,9 +453,7 @@ object CalligraphyFontRenderer {
             strokeWidth = (effSize * 0.068f * drawnFont.strokeWeightScale).coerceIn(2.2f, 12f)
         }
 
-        val fm = fallbackPaint.fontMetrics
         val boxH = effSize * 0.92f
-        val boxW = effSize * 0.62f
         val lineStep = effSize * 1.18f
         val firstTopY = anchorY - boxH / 2f
         var maxRight = anchorX + effSize * 0.5f
@@ -473,51 +462,39 @@ object CalligraphyFontRenderer {
         layout.lines.forEachIndexed { lineIdx, lineText ->
             val lineCenterY = anchorY + lineIdx * lineStep
             val topY = lineCenterY - boxH / 2f
-            val fallbackBaselineY = lineCenterY - (fm.ascent + fm.descent) / 2f
+            val fallbackBaselineY = topY + boxH * GLYPH_BASELINE
             var cursorX = anchorX
 
             for (ch in lineText) {
                 if (ch == ' ') {
-                    cursorX += effSize * 0.38f
+                    cursorX += effSize * 0.34f
                     continue
                 }
                 val key = ch.toString()
-                val glyphStrokes = drawnFont.glyphs[key]
-                    ?: drawnFont.glyphs[key.lowercase()]
-                    ?: drawnFont.glyphs[key.uppercase()]
-
-                if (glyphStrokes != null && glyphStrokes.isNotEmpty()) {
-                    val isLower = ch.isLowerCase() && drawnFont.glyphs[key] == null
-                    val scaleY = if (isLower) 0.78f else 1.0f
-                    val yOffset = if (isLower) boxH * 0.22f else 0f
-
-                    for (pts in glyphStrokes) {
+                val glyph = drawnGlyph(drawnFont, ch)
+                if (glyph != null) {
+                    val unitX = effSize * GLYPH_EM_WIDTH * glyph.scale
+                    val unitY = boxH * glyph.scale
+                    val left = cursorX + effSize * GLYPH_GAP / 2f - glyph.left * unitX
+                    // A capital standing in for a small letter keeps the same baseline
+                    val top = topY + boxH * GLYPH_BASELINE * (1f - glyph.scale)
+                    for (pts in glyph.strokes) {
                         if (pts.isEmpty()) continue
                         if (pts.size == 1) {
-                            val px = cursorX + pts[0].x * boxW
-                            val py = topY + yOffset + pts[0].y * boxH * scaleY
-                            canvas.drawPoint(px, py, strokePaint)
+                            canvas.drawPoint(left + pts[0].x * unitX, top + pts[0].y * unitY, strokePaint)
                             continue
                         }
                         path.reset()
-                        val x0 = cursorX + pts[0].x * boxW
-                        val y0 = topY + yOffset + pts[0].y * boxH * scaleY
-                        path.moveTo(x0, y0)
+                        path.moveTo(left + pts[0].x * unitX, top + pts[0].y * unitY)
                         for (i in 1 until pts.size) {
-                            val px = cursorX + pts[i - 1].x * boxW
-                            val py = topY + yOffset + pts[i - 1].y * boxH * scaleY
-                            val cx = cursorX + pts[i].x * boxW
-                            val cy = topY + yOffset + pts[i].y * boxH * scaleY
-                            path.quadTo(px, py, (px + cx) / 2f, (py + cy) / 2f)
+                            val px = left + pts[i - 1].x * unitX
+                            val py = top + pts[i - 1].y * unitY
+                            path.quadTo(px, py, (px + left + pts[i].x * unitX) / 2f, (py + top + pts[i].y * unitY) / 2f)
                         }
-                        val last = pts.last()
-                        path.lineTo(
-                            cursorX + last.x * boxW,
-                            topY + yOffset + last.y * boxH * scaleY,
-                        )
+                        path.lineTo(left + pts.last().x * unitX, top + pts.last().y * unitY)
                         canvas.drawPath(path, strokePaint)
                     }
-                    cursorX += boxW * 1.04f
+                    cursorX += glyph.advance * effSize
                 } else {
                     canvas.drawText(key, cursorX, fallbackBaselineY, fallbackPaint)
                     cursorX += max(fallbackPaint.measureText(key), effSize * 0.36f)
@@ -535,37 +512,42 @@ object CalligraphyFontRenderer {
         )
     }
 
-    /**
-     * Normalizes raw user strokes drawn inside a square pad of [padWidth] x [padHeight]
-     * into [0..1] glyph coordinates with balanced margins for clean kerning.
-     */
-    fun normalizeGlyphStrokes(
-        rawStrokes: List<List<PointF>>,
-        padWidth: Float,
-        padHeight: Float,
-    ): List<List<PointF>> {
-        if (rawStrokes.isEmpty() || padWidth <= 1f || padHeight <= 1f) return emptyList()
-
-        var minX = Float.POSITIVE_INFINITY
-        var maxX = Float.NEGATIVE_INFINITY
-        for (stroke in rawStrokes) {
-            for (pt in stroke) {
-                if (pt.x < minX) minX = pt.x
-                if (pt.x > maxX) maxX = pt.x
-            }
-        }
-        val spanX = (maxX - minX).coerceAtLeast(padWidth * 0.25f)
-        val centerPadX = (minX + maxX) / 2f
-        val normWidth = max(spanX * 1.18f, padWidth * 0.42f)
-        val leftRef = centerPadX - normWidth / 2f
-
-        return rawStrokes.map { stroke ->
-            stroke.map { pt ->
-                PointF(
-                    ((pt.x - leftRef) / normWidth).coerceIn(0.04f, 0.96f),
-                    (pt.y / padHeight).coerceIn(0.05f, 0.95f),
-                )
-            }
-        }
+    private class DrawnGlyph(val strokes: List<List<PointF>>, val scale: Float, val left: Float, width: Float) {
+        /** Room the letter takes, in ems. */
+        val advance = max(width * GLYPH_EM_WIDTH * scale, 0.1f) + GLYPH_GAP
     }
+
+    /** The letter as drawn, or its other case when that is all there is. */
+    private fun drawnGlyph(font: CustomHandwritingFont, ch: Char): DrawnGlyph? {
+        val key = ch.toString()
+        for (candidate in listOf(key, key.uppercase(), key.lowercase())) {
+            val strokes = font.glyphs[candidate]?.takeIf { it.isNotEmpty() } ?: continue
+            val edges = font.glyphEdges[candidate] ?: continue
+            val standIn = candidate != key
+            val scale = if (standIn && ch.isLowerCase()) 0.74f else if (standIn) 1.2f else 1f
+            return DrawnGlyph(strokes, scale, edges.start, edges.endInclusive - edges.start)
+        }
+        return null
+    }
+
+    /** Height of the writing line on the drawing pad, as a share of the pad's height. */
+    const val GLYPH_BASELINE = 0.72f
+
+    /** One unit across a stored letter, in ems. One unit down is 0.92 em. */
+    private const val GLYPH_EM_WIDTH = 0.62f
+    private const val GLYPH_GAP = 0.09f
+
+    /**
+     * Turns strokes drawn on a pad into letter coordinates. Only the pad's height sets the scale, so letters keep
+     * their true proportions on every screen; they start at x = 0.
+     */
+    fun normalizeGlyphStrokes(rawStrokes: List<List<PointF>>, padHeight: Float): List<List<PointF>> {
+        val left = rawStrokes.minOfOrNull { stroke -> stroke.minOfOrNull { it.x } ?: Float.MAX_VALUE } ?: return emptyList()
+        if (padHeight <= 1f) return emptyList()
+        val unit = glyphUnitWidth(padHeight)
+        return rawStrokes.filter { it.isNotEmpty() }.map { stroke -> stroke.map { PointF((it.x - left) / unit, (it.y / padHeight).coerceIn(0f, 1f)) } }
+    }
+
+    /** Pixels on a pad of [padHeight] that make up one unit across. */
+    fun glyphUnitWidth(padHeight: Float): Float = padHeight * GLYPH_EM_WIDTH / 0.92f
 }

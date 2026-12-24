@@ -20,12 +20,9 @@ data class EqualsDetectionResult(
 )
 
 /**
- * Algorithm A: Resilient Geometric '=' Sign Detector.
- *
- * Uses true stroke orientation angle, chord linearity, inter-bar parallelism, and perpendicular
- * spacing rather than brittle axis-aligned bounding-box ratios. Supports both horizontal/slanted
- * '=' signs (up to ~38 deg) AND 90-degree vertical '||' equals signs used when writing
- * top-to-bottom down a narrow phone screen, while rejecting 'x', '+', loops, and digit '11'.
+ * Finds equals signs from the shape of the strokes: two fairly straight bars, roughly parallel, of similar length
+ * and close together. Works for slanted writing (up to about 38 degrees) and for writing turned 90 degrees, and
+ * tells "=" apart from "x", "+", loops and the number 11.
  */
 object EqualsSignDetector {
 
@@ -53,7 +50,7 @@ object EqualsSignDetector {
         density: Float = 2f,
         zoom: Float = 1f,
     ): Boolean {
-        val safeZoom = zoom.coerceIn(0.45f, 4.0f)
+        val safeZoom = zoom.coerceIn(0.35f, 6.0f)
         val unitScale = density / safeZoom
         val b1 = measureBar(s1, unitScale, density) ?: return false
         val b2 = measureBar(s2, unitScale, density) ?: return false
@@ -91,8 +88,7 @@ object EqualsSignDetector {
     }
 
     /**
-     * Scans the entire page and returns all valid unsolved '=' pairs in reading order
-     * (top-to-bottom, left-to-right). Used by the 1-tap "Solve =" action.
+     * Every unsolved equals sign on the page in reading order. Used by "Solve page".
      */
     fun findAllEquals(
         allStrokes: List<Stroke>,
@@ -103,7 +99,7 @@ object EqualsSignDetector {
         val inkStrokes = allStrokes.filter { !it.isHighlighter && !it.isSolvedInk }
         if (inkStrokes.size < 2) return emptyList()
 
-        val safeZoom = zoom.coerceIn(0.45f, 4.0f)
+        val safeZoom = zoom.coerceIn(0.35f, 6.0f)
         val unitScale = density / safeZoom
 
         val barIndices = mutableListOf<Int>()
@@ -171,9 +167,9 @@ object EqualsSignDetector {
         density: Float,
         zoom: Float = 1f,
     ): EqualsDetectionResult? {
-        val safeZoom = zoom.coerceIn(0.45f, 4.0f)
+        val safeZoom = zoom.coerceIn(0.35f, 6.0f)
         val unitScale = density / safeZoom
-        val anchorOffsetPx = (12f * unitScale).coerceIn(8f * density, 22f * density)
+        val anchorOffsetPx = (12f * unitScale).coerceIn(2.5f * density, 22f * density)
 
         // 1. Angle- & linearity-aware bar check (horizontal <= 38 deg OR vertical >= 56 deg)
         val b1 = measureBar(s1, unitScale, density) ?: return null
@@ -206,7 +202,7 @@ object EqualsSignDetector {
         val parShift = abs(dcx * tx + dcy * ty)
 
         val minPerpGap = 2.4f * unitScale
-        val maxPerpGap = max(1.90f * maxLen, 36f * unitScale)
+        val maxPerpGap = max(1.25f * maxLen, 20f * unitScale)
         if (perpGap < minPerpGap || perpGap > maxPerpGap) return null
 
         val maxParShift = max(0.76f * maxLen, 10f * unitScale)
@@ -224,6 +220,12 @@ object EqualsSignDetector {
 
         // Reject strokes that cross each other (like 'x' or '+')
         if (strokesIntersect(s1.points, s2.points)) return null
+
+        // The bar of a '+' or a '≠' has another stroke through its middle; an equals sign never does
+        val isCrossed = allInkStrokes.any { other ->
+            other.id != s1.id && other.id != s2.id && (crossesMiddle(other, s1, b1) || crossesMiddle(other, s2, b2))
+        }
+        if (isCrossed) return null
 
         // 5. Actual Ink Interference Check in the narrow corridor directly between the two bar centers
         val midX = (b1.cx + b2.cx) * 0.5f
@@ -349,7 +351,7 @@ object EqualsSignDetector {
                 .filter { it >= 10f * unitScale }
         }
 
-        val minLineH = (26f * unitScale).coerceAtLeast(24f)
+        val minLineH = 26f * unitScale
         val maxLineH = (128f * unitScale).coerceAtLeast(108f)
         val estimatedLineHeight = if (nearbyHeights.isNotEmpty()) {
             val medianish = nearbyHeights.sorted()[nearbyHeights.size / 2]
@@ -407,7 +409,7 @@ object EqualsSignDetector {
         val pts = stroke.points
         if (pts.size < 2) return null
 
-        val minLenPx = (5.0f * unitScale).coerceIn(4f * density, 12f * density)
+        val minLenPx = (5.0f * unitScale).coerceIn(1.1f * density, 12f * density)
         val w = stroke.bounds.width()
         val h = stroke.bounds.height()
         val maxDim = max(w, h)
@@ -470,6 +472,20 @@ object EqualsSignDetector {
             height = max(h, 1f),
             isVertical = isVertical,
         )
+    }
+
+    private fun crossesMiddle(other: Stroke, bar: Stroke, metrics: BarMetrics): Boolean {
+        val b = other.bounds
+        if (b.right < bar.bounds.left || b.left > bar.bounds.right || b.bottom < bar.bounds.top - 1f || b.top > bar.bounds.bottom + 1f) return false
+        val reach = metrics.length * 0.34f
+        val x1 = metrics.cx - metrics.tx * reach
+        val y1 = metrics.cy - metrics.ty * reach
+        val x2 = metrics.cx + metrics.tx * reach
+        val y2 = metrics.cy + metrics.ty * reach
+        val points = other.points
+        return (1 until points.size).any { i ->
+            segmentsCross(x1, y1, x2, y2, points[i - 1].x, points[i - 1].y, points[i].x, points[i].y)
+        }
     }
 
     private fun strokePassesThroughRect(stroke: Stroke, rect: RectF): Boolean {

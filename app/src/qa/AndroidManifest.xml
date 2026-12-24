@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Test build only: the stand-in AI server runs on the computer next to the emulator, without TLS -->
+    <application android:networkSecurityConfig="@xml/qa_network" />
+</manifest>

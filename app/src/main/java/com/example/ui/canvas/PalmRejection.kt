@@ -22,19 +22,39 @@ internal object PalmRejection {
     /** A finger contact that grows to palm size this soon after landing is discarded retroactively. */
     const val PALM_GROWTH_WINDOW_MS = 300L
 
+    /**
+     * A fingertip is about 7 to 11 mm across, a resting palm 25 mm or more. MotionEvent.getSize() is not used:
+     * many screens report a constant for it, which would make every finger look like a palm.
+     */
     private const val PALM_TOUCH_MAJOR_DP = 62f
-    private const val PALM_NORMALIZED_SIZE = 0.28f
+
+    // Samsung sends these instead of DOWN, UP, MOVE and CANCEL while the S Pen button is held.
+    private const val SPEN_BUTTON_DOWN = 211
+    private const val SPEN_BUTTON_UP = 212
+    private const val SPEN_BUTTON_MOVE = 213
+    private const val SPEN_BUTTON_CANCEL = 214
+
+    fun normalisedAction(event: MotionEvent): Int = when (event.actionMasked) {
+        SPEN_BUTTON_DOWN -> MotionEvent.ACTION_DOWN
+        SPEN_BUTTON_UP -> MotionEvent.ACTION_UP
+        SPEN_BUTTON_MOVE -> MotionEvent.ACTION_MOVE
+        SPEN_BUTTON_CANCEL -> MotionEvent.ACTION_CANCEL
+        else -> event.actionMasked
+    }
+
+    /** The button on the side of a pen, which switches to the eraser while it is held. */
+    fun isSideButtonDown(event: MotionEvent): Boolean =
+        event.actionMasked in SPEN_BUTTON_DOWN..SPEN_BUTTON_CANCEL ||
+            (event.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
 
     fun isStylusTool(toolType: Int): Boolean =
         toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
 
-    fun isPalmSized(toolType: Int, touchMajorPx: Float, normalizedSize: Float, density: Float): Boolean {
-        if (isStylusTool(toolType)) return false
-        return touchMajorPx > PALM_TOUCH_MAJOR_DP * density || normalizedSize > PALM_NORMALIZED_SIZE
-    }
+    fun isPalmSized(toolType: Int, touchMajorPx: Float, density: Float): Boolean =
+        toolType == MotionEvent.TOOL_TYPE_FINGER && touchMajorPx > PALM_TOUCH_MAJOR_DP * density
 
     fun isPalm(event: MotionEvent, index: Int, density: Float): Boolean =
-        isPalmSized(event.getToolType(index), event.getTouchMajor(index), event.getSize(index), density)
+        isPalmSized(event.getToolType(index), event.getTouchMajor(index), density)
 
     fun hasStylusPointer(event: MotionEvent): Boolean =
         (0 until event.pointerCount).any { isStylusTool(event.getToolType(it)) }
@@ -81,7 +101,7 @@ internal object PalmRejection {
         } else {
             event.findPointerIndex(trackedPointerId)
         }
-        return when (event.actionMasked) {
+        return when (normalisedAction(event)) {
             MotionEvent.ACTION_DOWN -> Routed(MotionEvent.ACTION_DOWN, 0)
 
             MotionEvent.ACTION_POINTER_DOWN -> {

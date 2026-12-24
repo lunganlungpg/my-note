@@ -34,6 +34,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -52,14 +54,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.ui.theme.CobaltPrimary
-import com.example.ui.theme.DarkPillAccent
-import com.example.ui.theme.DarkPillSurface
-import com.example.ui.theme.DarkPillText
+import com.example.render.InkPalette
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.LocalIsDark
 import com.example.ui.theme.SlateInk
 import com.example.ui.theme.SlateInkMuted
 import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioGridAccent
 import com.example.ui.theme.StudioGridLine
 import com.example.ui.theme.StudioPaper
 import com.example.ui.theme.StudioSurface
@@ -102,11 +102,17 @@ fun GraphPlotCanvas(
         parameters.mapValues { it.value.toDouble() }
     }
 
-    val labelPaint = remember(density) {
+    val minorLine = StudioGridLine.copy(alpha = 0.6f)
+    val majorLine = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+    val axisColor = SlateInkMuted
+    val paperColor = StudioPaper
+    val palette = if (LocalIsDark.current) InkPalette.DARK else InkPalette.LIGHT
+
+    val labelPaint = remember(density, axisColor) {
         val mono = runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }
             .getOrNull() ?: Typeface.MONOSPACE
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF475569.toInt()
+            color = axisColor.toArgb()
             textSize = 10.5f * density
             typeface = mono
         }
@@ -125,6 +131,7 @@ fun GraphPlotCanvas(
         paramDoubles,
         viewport,
         canvasSize,
+        palette,
     ) {
         if (!traceEnabled || canvasSize.width <= 0 || canvasSize.height <= 0) return@remember null
         val targetX = traceScreenX ?: (canvasSize.width * 0.5f)
@@ -152,7 +159,7 @@ fun GraphPlotCanvas(
             x = worldX,
             y = worldY,
             slope = slope,
-            color = Color(preferred.colorArgb),
+            color = Color(palette.ink(preferred.colorArgb)),
         )
     }
 
@@ -206,7 +213,7 @@ fun GraphPlotCanvas(
         }
 
         Canvas(
-            modifier = interactiveModifier.testTag("graph_plot_canvas"),
+            modifier = interactiveModifier.clipToBounds().testTag("graph_plot_canvas"),
         ) {
             val w = size.width
             val h = size.height
@@ -224,7 +231,7 @@ fun GraphPlotCanvas(
                 val sx = GraphViewportMath.worldToScreen(wx, 0.0, bounds, w, h).x
                 if (sx in 0f..w) {
                     drawLine(
-                        color = StudioGridLine,
+                        color = minorLine,
                         start = Offset(sx, 0f),
                         end = Offset(sx, h),
                         strokeWidth = 1f,
@@ -238,7 +245,7 @@ fun GraphPlotCanvas(
                 val sy = GraphViewportMath.worldToScreen(0.0, wy, bounds, w, h).y
                 if (sy in 0f..h) {
                     drawLine(
-                        color = StudioGridLine,
+                        color = minorLine,
                         start = Offset(0f, sy),
                         end = Offset(w, sy),
                         strokeWidth = 1f,
@@ -258,7 +265,7 @@ fun GraphPlotCanvas(
                 val sx = GraphViewportMath.worldToScreen(wx, 0.0, bounds, w, h).x
                 if (sx in 0f..w) {
                     drawLine(
-                        color = StudioGridAccent,
+                        color = majorLine,
                         start = Offset(sx, 0f),
                         end = Offset(sx, h),
                         strokeWidth = 1.4f,
@@ -283,7 +290,7 @@ fun GraphPlotCanvas(
                 val sy = GraphViewportMath.worldToScreen(0.0, wy, bounds, w, h).y
                 if (sy in 0f..h) {
                     drawLine(
-                        color = StudioGridAccent,
+                        color = majorLine,
                         start = Offset(0f, sy),
                         end = Offset(w, sy),
                         strokeWidth = 1.4f,
@@ -303,7 +310,6 @@ fun GraphPlotCanvas(
             }
 
             // 3. Principal X and Y Axes
-            val axisColor = Color(0xFF475569)
             if (originScreen.y in -4f..h + 4f) {
                 drawLine(
                     color = axisColor,
@@ -336,7 +342,7 @@ fun GraphPlotCanvas(
 
             for (entry in visibleEquations) {
                 val parsed = entry.parsedEquation ?: continue
-                val curveColor = Color(entry.colorArgb)
+                val curveColor = Color(palette.ink(entry.colorArgb))
                 val isSelected = entry.id == selectedEquationId
                 val strokeW = if (isSelected) curveStrokeWidth * 1.15f else curveStrokeWidth
 
@@ -397,7 +403,7 @@ fun GraphPlotCanvas(
                                 val kpScreen = GraphViewportMath.worldToScreen(kp.x, kp.y, bounds, w, h)
                                 if (kpScreen.x in 4f..w - 4f && kpScreen.y in 4f..h - 4f) {
                                     drawCircle(
-                                        color = Color.White,
+                                        color = paperColor,
                                         radius = 5.2f * density / 2f,
                                         center = kpScreen,
                                     )
@@ -479,7 +485,7 @@ fun GraphPlotCanvas(
                         center = dot,
                     )
                     drawCircle(
-                        color = Color.White,
+                        color = paperColor,
                         radius = 7f * density / 2f,
                         center = dot,
                     )
@@ -496,8 +502,8 @@ fun GraphPlotCanvas(
         if (traceReadout != null) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = DarkPillSurface.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -512,20 +518,18 @@ fun GraphPlotCanvas(
                         Text(
                             text = "(${GraphViewportMath.formatCoord(traceReadout.x)}, ${GraphViewportMath.formatCoord(traceReadout.y)})",
                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
-                            color = DarkPillText,
                         )
                         if (traceReadout.slope != null) {
                             Text(
                                 text = "m=${GraphViewportMath.formatCoord(traceReadout.slope)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                color = DarkPillAccent,
+                                color = MaterialTheme.colorScheme.inversePrimary,
                             )
                         }
                     }
                     Text(
                         text = traceReadout.equationLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = DarkPillText.copy(alpha = 0.72f),
                     )
                 }
             }
@@ -548,27 +552,27 @@ fun GraphPlotCanvas(
                 IconButton(
                     onClick = onToggleTrace,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .testTag("graph_trace_toggle_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Timeline,
                         contentDescription = "Trace curve coordinates",
                         tint = if (traceEnabled) CobaltPrimary else SlateInkMuted,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
                 IconButton(
                     onClick = onToggleKeyPoints,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .testTag("graph_keypoints_toggle_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CenterFocusStrong,
                         contentDescription = "Toggle roots and extrema markers",
                         tint = if (showKeyPoints) CobaltPrimary else SlateInkMuted,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
                 IconButton(
@@ -576,14 +580,14 @@ fun GraphPlotCanvas(
                         onStepZoom(0.65, canvasSize.width.toFloat(), canvasSize.height.toFloat())
                     },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .testTag("graph_zoom_out_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Remove,
                         contentDescription = "Zoom out graph",
                         tint = SlateInk,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
                 IconButton(
@@ -591,27 +595,27 @@ fun GraphPlotCanvas(
                         onStepZoom(1.5, canvasSize.width.toFloat(), canvasSize.height.toFloat())
                     },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .testTag("graph_zoom_in_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Add,
                         contentDescription = "Zoom in graph",
                         tint = SlateInk,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
                 IconButton(
                     onClick = onResetView,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .testTag("graph_reset_view_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.MyLocation,
                         contentDescription = "Reset graph origin",
                         tint = SlateInk,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
             }

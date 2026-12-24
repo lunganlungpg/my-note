@@ -28,11 +28,6 @@ val GraphQuickPresets: List<GraphPreset> = listOf(
     GraphPreset("Heart", "(x^2 + y^2 - 4)^3 - x^2 * y^3 = 0"),
 )
 
-enum class GraphingInputTab {
-    INK_PAD,
-    EQUATIONS,
-}
-
 data class GraphViewport(
     val centerX: Double = 0.0,
     val centerY: Double = 0.0,
@@ -67,8 +62,6 @@ data class PlottedEquationEntry(
 
 data class GraphingUiState(
     val isOpen: Boolean = false,
-    val isExpanded: Boolean = false,
-    val activeTab: GraphingInputTab = GraphingInputTab.INK_PAD,
     val equations: List<PlottedEquationEntry> = listOf(
         PlottedEquationEntry(
             id = "default_parabola",
@@ -83,7 +76,5 @@ data class GraphingUiState(
     val traceEnabled: Boolean = false,
     val showKeyPoints: Boolean = true,
     val isRecognizingHandwriting: Boolean = false,
-    val lastRecognitionProvider: String? = null,
-    val lastRecognitionLatencyMs: Long? = null,
     val statusMessage: String? = null,
 )

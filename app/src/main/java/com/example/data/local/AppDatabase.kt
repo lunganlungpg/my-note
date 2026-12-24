@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [NoteEntity::class, PageEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -124,7 +124,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        /** Every supported upgrade path; Room chains them (e.g. 1 -> 4 -> 5). */
+        private fun addColumnIfMissing(db: SupportSQLiteDatabase, table: String, column: String, definition: String) {
+            db.query("PRAGMA table_info($table)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(nameIndex) == column) return
+                }
+            }
+            db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
+        }
+
+        /** v6 (app 8.0): compact ink, trash, pinned notes, last-open page and text search. Nothing is rewritten. */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "notes", "isPinned", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "notes", "lastPageIndex", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "notes", "deletedAt", "INTEGER")
+                addColumnIfMissing(db, "notes", "trashedDailyKey", "TEXT")
+                addColumnIfMissing(db, "note_pages", "ink", "BLOB")
+                addColumnIfMissing(db, "note_pages", "coordSpace", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "note_pages", "searchText", "TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /** Every supported upgrade path; Room chains them (e.g. 1 -> 4 -> 5 -> 6). */
         internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -133,6 +156,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_2_4,
             MIGRATION_1_4,
             MIGRATION_4_5,
+            MIGRATION_5_6,
         )
 
         fun getInstance(context: Context): AppDatabase {
@@ -143,7 +167,6 @@ abstract class AppDatabase : RoomDatabase() {
                     "livemaths_notes.db",
                 )
                     .addMigrations(*ALL_MIGRATIONS)
-                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

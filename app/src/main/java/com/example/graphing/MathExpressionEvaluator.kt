@@ -30,7 +30,11 @@ sealed interface MathExprNode {
     data class Variable(val name: String) : MathExprNode
     data class UnaryOp(val op: Char, val operand: MathExprNode) : MathExprNode
     data class BinaryOp(val op: Char, val left: MathExprNode, val right: MathExprNode) : MathExprNode
-    data class FunctionCall(val name: String, val arg: MathExprNode) : MathExprNode
+    data class FunctionCall(val name: String, val args: List<MathExprNode>) : MathExprNode {
+        constructor(name: String, arg: MathExprNode) : this(name, listOf(arg))
+
+        val arg: MathExprNode get() = args.first()
+    }
 }
 
 sealed interface ParsedPlotEquation {
@@ -74,7 +78,8 @@ data class GraphKeyPoint(
  * Pure Kotlin recursive-descent mathematical expression parser & evaluator.
  * Supports explicit functions (y = ..., f(x) = ..., bare expressions), vertical lines (x = ...),
  * implicit relations (x^2 + y^2 = 9), unicode symbols (π, √, ², −, ×, ÷, |x|),
- * implicit multiplication (2x, 3sin(x), (x+1)(x-1)), and live parameter sliders (a, b, k, m...).
+ * implicit multiplication (2x, 3sin(x), (x+1)(x-1)), factorials (5!), percentages (15%),
+ * two-argument functions (ncr(5,2), gcd(12,18), log(2,8)), and live parameter sliders (a, b, k, m...).
  */
 object MathExpressionEvaluator {
     private const val MAX_NESTING_DEPTH = 64
@@ -86,7 +91,11 @@ object MathExpressionEvaluator {
         "sinh", "cosh", "tanh",
         "ln", "log", "log10", "log2", "exp",
         "sqrt", "cbrt", "abs", "floor", "ceil", "round", "sign",
+        "ncr", "npr", "gcd", "lcm", "min", "max", "mod", "root",
     )
+
+    /** Functions that need two arguments, plus `log`, which takes an optional base first: log(2, 8) = 3. */
+    private val twoArgumentFunctions: Set<String> = setOf("ncr", "npr", "gcd", "lcm", "min", "max", "mod", "root")
 
     private val reservedConstants: Set<String> = setOf("pi", "e", "tau")
 
@@ -175,6 +184,7 @@ object MathExpressionEvaluator {
         x: Double = 0.0,
         y: Double = 0.0,
         params: Map<String, Double> = emptyMap(),
+        degrees: Boolean = false,
     ): Double {
         return when (node) {
             is MathExprNode.NumberLit -> node.value
@@ -187,12 +197,17 @@ object MathExpressionEvaluator {
                 else -> params[node.name] ?: 1.0
             }
             is MathExprNode.UnaryOp -> {
-                val v = evaluateNode(node.operand, x, y, params)
-                if (node.op == '-') -v else v
+                val v = evaluateNode(node.operand, x, y, params, degrees)
+                when (node.op) {
+                    '-' -> -v
+                    '!' -> factorial(v)
+                    '%' -> v / 100.0
+                    else -> v
+                }
             }
             is MathExprNode.BinaryOp -> {
-                val l = evaluateNode(node.left, x, y, params)
-                val r = evaluateNode(node.right, x, y, params)
+                val l = evaluateNode(node.left, x, y, params, degrees)
+                val r = evaluateNode(node.right, x, y, params, degrees)
                 when (node.op) {
                     '+' -> l + r
                     '-' -> l - r
@@ -203,9 +218,14 @@ object MathExpressionEvaluator {
                 }
             }
             is MathExprNode.FunctionCall -> {
-                val a = evaluateNode(node.arg, x, y, params)
-                if (!a.isFinite()) return Double.NaN
-                when (node.name) {
+                val raw = evaluateNode(node.arg, x, y, params, degrees)
+                if (!raw.isFinite()) return Double.NaN
+                if (node.args.size == 2) {
+                    val second = evaluateNode(node.args[1], x, y, params, degrees)
+                    return if (second.isFinite()) evaluateTwoArguments(node.name, raw, second) else Double.NaN
+                }
+                val a = if (degrees && node.name in angleInputFunctions) Math.toRadians(raw) else raw
+                val result = when (node.name) {
                     "sin" -> sin(a)
                     "cos" -> cos(a)
                     "tan" -> {
@@ -243,9 +263,53 @@ object MathExpressionEvaluator {
                     "sign" -> sign(a)
                     else -> Double.NaN
                 }
+                if (degrees && node.name in angleOutputFunctions) Math.toDegrees(result) else result
             }
         }
     }
+
+    private val angleInputFunctions = setOf("sin", "cos", "tan", "csc", "sec", "cot")
+    private val angleOutputFunctions = setOf("asin", "arcsin", "acos", "arccos", "atan", "arctan")
+
+    private fun evaluateTwoArguments(name: String, a: Double, b: Double): Double = when (name) {
+        "log" -> if (a > 0.0 && a != 1.0 && b > 0.0) ln(b) / ln(a) else Double.NaN
+        "root" -> if (a == 0.0) Double.NaN else realPow(b, 1.0 / a)
+        "mod" -> if (b == 0.0) Double.NaN else a - b * floor(a / b)
+        "min" -> min(a, b)
+        "max" -> max(a, b)
+        "ncr" -> combinations(a, b)
+        "npr" -> if (isCount(a) && isCount(b)) round(combinations(a, b) * factorial(b)) else Double.NaN
+        "gcd" -> if (isWhole(a) && isWhole(b)) gcd(abs(a), abs(b)) else Double.NaN
+        "lcm" -> if (isWhole(a) && isWhole(b)) {
+            val divisor = gcd(abs(a), abs(b))
+            if (divisor == 0.0) 0.0 else abs(a) / divisor * abs(b)
+        } else {
+            Double.NaN
+        }
+        else -> Double.NaN
+    }
+
+    private fun isWhole(v: Double): Boolean = v == floor(v) && abs(v) < 9.0e15
+    private fun isCount(v: Double): Boolean = isWhole(v) && v >= 0.0
+
+    private fun factorial(v: Double): Double {
+        if (!isCount(v) || v > 170.0) return Double.NaN
+        var product = 1.0
+        for (i in 2..v.toInt()) product *= i
+        return product
+    }
+
+    private fun combinations(n: Double, r: Double): Double {
+        if (!isCount(n) || !isCount(r)) return Double.NaN
+        if (r > n) return 0.0
+        val k = min(r, n - r)
+        if (k > 100_000.0) return Double.NaN
+        var result = 1.0
+        for (i in 1..k.toInt()) result = result * (n - k + i) / i
+        return if (result < 9.0e15) round(result) else result
+    }
+
+    private tailrec fun gcd(a: Double, b: Double): Double = if (b == 0.0) a else gcd(b, a % b)
 
     /**
      * Real-valued power. `Double.pow` returns NaN for a negative base with a fractional
@@ -385,6 +449,9 @@ object MathExpressionEvaluator {
         return if (abs(fMid) < 0.5) finalMid else null
     }
 
+    private val superscriptDigits: Map<Char, Char> = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻".zip("0123456789-").toMap()
+    private val superscriptRun = Regex("[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+")
+
     fun normalizeInput(raw: String): String {
         var s = raw.trim()
             .replace("$", "")
@@ -408,15 +475,11 @@ object MathExpressionEvaluator {
         s = replaceLatexFractions(s)
         s = s.replace(Regex("\\\\sqrt\\{([^{}]+)\\}"), "sqrt($1)")
         s = s.replace(Regex("\\\\(sin|cos|tan|csc|sec|cot|arcsin|arccos|arctan|ln|log|sqrt|abs)"), "$1")
-        s = s.replace("²", "^2")
-            .replace("³", "^3")
-            .replace("⁴", "^4")
-            .replace("⁵", "^5")
-            .replace("⁶", "^6")
-            .replace("⁷", "^7")
-            .replace("⁸", "^8")
-            .replace("⁹", "^9")
-            .replace("⁰", "^0")
+        // x² -> x^2 and (x+1)⁻¹² -> (x+1)^(-12)
+        s = superscriptRun.replace(s) { run ->
+            val digits = run.value.map { superscriptDigits.getValue(it) }.joinToString("")
+            if (digits.length == 1) "^$digits" else "^($digits)"
+        }
 
         // Convert √(...) and √x -> sqrt(...)
         s = s.replace(Regex("√\\s*\\("), "sqrt(")
@@ -501,9 +564,14 @@ object MathExpressionEvaluator {
     private sealed interface Token {
         data class Num(val value: Double) : Token
         data class Ident(val name: String) : Token
-        data class Op(val ch: Char) : Token
+        /** [implied] marks a multiplication sign the user left out, as in 2x. */
+        data class Op(val ch: Char, val implied: Boolean = false) : Token
         data object LParen : Token
         data object RParen : Token
+        data object Comma : Token
+
+        /** Written after its operand: factorial or percent. */
+        data class Postfix(val ch: Char) : Token
     }
 
     private fun tokenize(input: String): Result<List<Token>> {
@@ -548,6 +616,14 @@ object MathExpressionEvaluator {
                     raw.add(Token.Op(ch))
                     i++
                 }
+                ch == '!' || ch == '%' -> {
+                    raw.add(Token.Postfix(ch))
+                    i++
+                }
+                ch == ',' -> {
+                    raw.add(Token.Comma)
+                    i++
+                }
                 ch == '(' || ch == '[' -> {
                     raw.add(Token.LParen)
                     i++
@@ -571,11 +647,11 @@ object MathExpressionEvaluator {
             val cur = raw[idx]
             val prev = withImplicitMul.lastOrNull()
             if (prev != null) {
-                val prevCanEndTerm = prev is Token.Num || prev is Token.RParen ||
+                val prevCanEndTerm = prev is Token.Num || prev is Token.RParen || prev is Token.Postfix ||
                     (prev is Token.Ident && prev.name !in knownFunctions)
                 val curCanStartTerm = cur is Token.Num || cur is Token.Ident || cur is Token.LParen
                 if (prevCanEndTerm && curCanStartTerm) {
-                    withImplicitMul.add(Token.Op('*'))
+                    withImplicitMul.add(Token.Op('*', implied = true))
                 }
             }
             withImplicitMul.add(cur)
@@ -642,7 +718,7 @@ object MathExpressionEvaluator {
             return try {
                 val node = parseAddSub()
                 if (pos < tokens.size) {
-                    return Result.failure(IllegalArgumentException("Unexpected syntax near '${peek()}'"))
+                    return Result.failure(IllegalArgumentException("Something is missing or extra near the end"))
                 }
                 Result.success(node)
             } catch (e: Exception) {
@@ -691,7 +767,7 @@ object MathExpressionEvaluator {
         }
 
         private fun parsePower(): MathExprNode {
-            val base = parsePrimary()
+            val base = parsePostfix()
             val tok = peek()
             if (tok is Token.Op && tok.ch == '^') {
                 consume()
@@ -700,6 +776,51 @@ object MathExpressionEvaluator {
                 return MathExprNode.BinaryOp('^', base, exponent)
             }
             return base
+        }
+
+        private fun parsePostfix(): MathExprNode {
+            var node = parsePrimary()
+            while (true) {
+                val tok = peek() as? Token.Postfix ?: return node
+                consume()
+                node = MathExprNode.UnaryOp(tok.ch, node)
+            }
+        }
+
+        /**
+         * Argument of a function written without brackets. "sin 2x" means sin(2x), so implied products
+         * belong to the argument, but "sin x cos x" stays a product of two functions.
+         */
+        private fun parseBareArgument(): MathExprNode {
+            var arg = nested { parsePower() }
+            while (true) {
+                val op = peek() as? Token.Op ?: return arg
+                val next = tokens.getOrNull(pos + 1)
+                val continues = op.implied && next !is Token.LParen &&
+                    !(next is Token.Ident && next.name in knownFunctions)
+                if (!continues) return arg
+                consume()
+                arg = MathExprNode.BinaryOp('*', arg, nested { parsePower() })
+            }
+        }
+
+        private fun parseFunctionPower(): MathExprNode {
+            consume() // '^'
+            val sign = peek() as? Token.Op
+            val negative = sign?.ch == '-'
+            if (sign != null && (sign.ch == '-' || sign.ch == '+')) consume()
+            val exponent = nested { parsePrimary() }
+            if ((peek() as? Token.Op)?.implied == true) consume()
+            return if (negative) MathExprNode.UnaryOp('-', exponent) else exponent
+        }
+
+        private fun applyFunctionPower(name: String, args: List<MathExprNode>, power: MathExprNode?): MathExprNode {
+            val call = MathExprNode.FunctionCall(name, args)
+            if (power == null) return call
+            val isInverse = power is MathExprNode.UnaryOp && power.op == '-' &&
+                (power.operand as? MathExprNode.NumberLit)?.value == 1.0
+            if (isInverse && name in setOf("sin", "cos", "tan")) return MathExprNode.FunctionCall("a$name", args)
+            return MathExprNode.BinaryOp('^', call, power)
         }
 
         private fun parsePrimary(): MathExprNode {
@@ -721,20 +842,34 @@ object MathExpressionEvaluator {
                 is Token.Ident -> {
                     consume()
                     if (tok.name in knownFunctions) {
-                        val next = peek()
-                        val arg = if (next is Token.LParen) {
+                        // sin²x and sin^-1(x): the power is written before the argument.
+                        val power = if ((peek() as? Token.Op)?.ch == '^') parseFunctionPower() else null
+                        val args = if (peek() is Token.LParen) {
                             consume()
-                            val inner = nested { parseAddSub() }
+                            val list = mutableListOf(nested { parseAddSub() })
+                            while (peek() is Token.Comma) {
+                                consume()
+                                list.add(nested { parseAddSub() })
+                            }
                             if (peek() !is Token.RParen) {
                                 throw IllegalArgumentException("Missing ')' after ${tok.name}(...)")
                             }
                             consume()
-                            inner
+                            list
                         } else {
-                            // Support shorthand sin x or sqrt x (respects sin x^2 -> sin(x^2))
-                            nested { parsePower() }
+                            listOf(parseBareArgument())
                         }
-                        MathExprNode.FunctionCall(tok.name, arg)
+                        val allowed = when (tok.name) {
+                            in twoArgumentFunctions -> 2..2
+                            "log" -> 1..2
+                            else -> 1..1
+                        }
+                        if (args.size !in allowed) {
+                            throw IllegalArgumentException(
+                                if (allowed.first == 2) "${tok.name} needs two values, like ${tok.name}(12, 8)" else "${tok.name} takes one value",
+                            )
+                        }
+                        applyFunctionPower(tok.name, args, power)
                     } else {
                         MathExprNode.Variable(tok.name)
                     }
@@ -743,6 +878,17 @@ object MathExpressionEvaluator {
             }
         }
     }
+
+    /** Parses a plain expression (no '='), accepting the same notation as the graph. */
+    fun parseExpression(rawInput: String): Result<MathExprNode> {
+        val cleaned = normalizeInput(rawInput)
+        if (cleaned.isBlank()) return Result.failure(IllegalArgumentException("Type an expression first"))
+        return parseExpr(cleaned)
+    }
+
+    /** Letters that need a value, leaving out constants such as pi and e. */
+    fun unknownsIn(node: MathExprNode): Set<String> =
+        collectVariables(node).filterTo(linkedSetOf()) { it !in reservedConstants }
 
     private fun collectVariables(node: MathExprNode): Set<String> {
         val out = linkedSetOf<String>()
@@ -755,7 +901,7 @@ object MathExpressionEvaluator {
                     walk(n.left)
                     walk(n.right)
                 }
-                is MathExprNode.FunctionCall -> walk(n.arg)
+                is MathExprNode.FunctionCall -> n.args.forEach(::walk)
             }
         }
         walk(node)

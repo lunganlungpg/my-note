@@ -15,10 +15,7 @@ data class CurrencyRatesSnapshot(
     val updatedAtMillis: Long,
 )
 
-/**
- * Fetches live USD-based exchange rates from public no-key endpoints
- * (Frankfurter ECB rates with Open ER-API fallback) and caches them locally.
- */
+/** Downloads exchange rates (European Central Bank first, then ExchangeRate-API) and remembers them for offline use. */
 class CurrencyRatesRepository(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -50,8 +47,8 @@ class CurrencyRatesRepository(context: Context) {
             if (parsed != null && parsed.size >= 4) {
                 return CurrencyRatesSnapshot(
                     usdRates = parsed,
-                    isLive = updatedAt > 0L,
-                    sourceLabel = source ?: "Cached live rates",
+                    isLive = isFresh(updatedAt),
+                    sourceLabel = source ?: "Saved rates",
                     updatedAtMillis = updatedAt,
                 )
             }
@@ -59,7 +56,7 @@ class CurrencyRatesRepository(context: Context) {
         return CurrencyRatesSnapshot(
             usdRates = UnitConversionEngine.DEFAULT_USD_RATES,
             isLive = false,
-            sourceLabel = "Offline reference rates",
+            sourceLabel = ROUGH_RATES,
             updatedAtMillis = 0L,
         )
     }
@@ -69,7 +66,7 @@ class CurrencyRatesRepository(context: Context) {
         val frankfurter = fetchAndParse(
             url = "https://api.frankfurter.dev/v1/latest?base=USD",
             parser = ::parseFrankfurterJson,
-            sourceLabel = "Live ECB rates",
+            sourceLabel = "European Central Bank",
         )
         if (frankfurter != null) {
             saveCache(frankfurter)
@@ -80,7 +77,7 @@ class CurrencyRatesRepository(context: Context) {
         val openEr = fetchAndParse(
             url = "https://open.er-api.com/v6/latest/USD",
             parser = ::parseOpenErApiJson,
-            sourceLabel = "Live global rates",
+            sourceLabel = "ExchangeRate-API",
         )
         if (openEr != null) {
             saveCache(openEr)
@@ -134,6 +131,14 @@ class CurrencyRatesRepository(context: Context) {
         private const val KEY_RATES_JSON = "usd_rates_json"
         private const val KEY_SOURCE_LABEL = "source_label"
         private const val KEY_UPDATED_AT = "updated_at_ms"
+
+        const val ROUGH_RATES = "Rough offline rates"
+
+        /** The sources publish once per working day, so half a day is as fresh as it gets. */
+        private const val FRESH_MS = 12 * 60 * 60 * 1000L
+
+        fun isFresh(updatedAt: Long, now: Long = System.currentTimeMillis()): Boolean =
+            updatedAt > 0L && now - updatedAt in 0..FRESH_MS
 
         fun parseFrankfurterJson(raw: String): Map<String, Double>? {
             return runCatching {

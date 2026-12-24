@@ -1,5 +1,6 @@
 package com.example.calendar
 
+import java.text.DateFormatSymbols
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -25,7 +26,11 @@ data class CalendarGridCell(
  */
 object CalendarDateUtil {
 
-    val WEEKDAY_LABELS: List<String> = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    /** Short weekday names in the phone's language, starting with [firstDayOfWeek] (Calendar.SUNDAY = 1). */
+    fun weekdayLabels(firstDayOfWeek: Int = Calendar.getInstance().firstDayOfWeek): List<String> {
+        val names = DateFormatSymbols.getInstance(Locale.getDefault()).shortWeekdays
+        return List(7) { names[(firstDayOfWeek - 1 + it) % 7 + 1] }
+    }
 
     fun today(): CalendarDay {
         val cal = Calendar.getInstance()
@@ -119,13 +124,12 @@ object CalendarDateUtil {
         )
     }
 
-    /**
-     * Builds a complete 6-row (42-cell) Sunday-first month calendar grid for consistent card height.
-     */
+    /** A month as 6 rows of 7 days, starting on the first day of the week that is usual in the user's country. */
     fun buildMonthGrid(
         year: Int,
         month: Int,
         todayKey: String = todayKey(),
+        firstDayOfWeek: Int = Calendar.getInstance().firstDayOfWeek,
     ): List<CalendarGridCell> {
         val firstOfMonth = Calendar.getInstance().apply {
             set(Calendar.YEAR, year)
@@ -136,8 +140,7 @@ object CalendarDateUtil {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        val firstDayOfWeek = firstOfMonth.get(Calendar.DAY_OF_WEEK) // Calendar.SUNDAY = 1
-        val leadingDays = firstDayOfWeek - Calendar.SUNDAY
+        val leadingDays = (firstOfMonth.get(Calendar.DAY_OF_WEEK) - firstDayOfWeek + 7) % 7
 
         val cursor = (firstOfMonth.clone() as Calendar).apply {
             add(Calendar.DAY_OF_MONTH, -leadingDays)

@@ -1,396 +1,246 @@
 package com.example.ui.aistudio
 
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.outlined.AutoFixHigh
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.TravelExplore
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
-import com.example.ai.StudioModelTarget
-import com.example.model.CustomHandwritingFont
+import com.example.ai.ChatRolePreset
+import com.example.ai.StudioImageMode
+import com.example.ai.StudioResearchMode
 import com.example.model.NotePageData
-import com.example.ui.theme.CobaltContainer
-import com.example.ui.theme.CobaltOnContainer
-import com.example.ui.theme.CobaltPrimary
-import com.example.ui.theme.EmeraldContainer
-import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.JetBrainsMono
-import com.example.ui.theme.SlateInk
-import com.example.ui.theme.SlateInkMuted
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioPaper
-import com.example.ui.theme.StudioSurface
-import com.example.ui.viewmodel.AiStudioTab
+import com.example.render.PageFonts
+import com.example.ui.components.BottomInsetSpacer
+import com.example.ui.components.ChoiceRow
+import com.example.ui.components.ScreenScaffold
+import com.example.ui.components.ToolButton
+import com.example.ui.components.copyText
+import com.example.ui.viewmodel.AiStudioUiState
 import com.example.ui.viewmodel.AiStudioViewModel
-import com.example.ui.viewmodel.StudioModelPoolMode
+import com.example.ui.viewmodel.StudioMessage
+import com.example.ui.viewmodel.StudioProblem
+import com.example.ui.viewmodel.StudioTab
+import java.io.File
+import java.io.FileOutputStream
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiStudioScreen(
     viewModel: AiStudioViewModel,
-    currentNotePage: NotePageData?,
-    customFonts: List<CustomHandwritingFont>,
+    page: NotePageData?,
+    fonts: PageFonts,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
+    onPutOnPage: (String) -> Unit,
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var notice by remember { mutableStateOf<String?>(null) }
+    BackHandler(onBack = onBack)
+    val tools = StudioTools(viewModel, page, fonts, onOpenSettings, onPutOnPage, onNotice = { notice = it })
 
-    val availableTargets = remember(settings) {
-        viewModel.buildAllAvailableTargets(settings)
-    }
-    val activeQueue = remember(settings, uiState.modelPoolMode, uiState.selectedTargetIds) {
-        viewModel.resolveActiveExecutionQueue(settings, uiState)
-    }
-    val freeTargets = remember(availableTargets) {
-        availableTargets.filter { it.isFreeTier }
-    }
-    val hasAnyPairedKey = availableTargets.isNotEmpty()
-    val pairedKeyCount = remember(settings) {
-        val explicit = settings.pairedProviders.count { it.apiKey.isNotBlank() }
-        if (explicit > 0) explicit else if (settings.customApiKey.trim().startsWith("AIza")) 1 else 0
-    }
-    val distinctProviderCount = remember(availableTargets) {
-        availableTargets.map { it.providerBadge }.distinct().size
-    }
-
-    LaunchedEffect(uiState.snackbarMessage) {
-        val msg = uiState.snackbarMessage
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.consumeSnackbar()
+    ScreenScaffold("AI assistant", "ai_studio_screen", onBack, maxWidth = 760.dp, actions = { ModelMenu(viewModel, state.chosenModel) }) {
+        ChoiceRow(StudioTab.entries, state.tab, { it.label }, viewModel::setTab, Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp), tag = { "studio_tab_${it.name.lowercase()}" })
+        notice?.let {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                TextButton({ notice = null }) { Text("OK") }
+            }
+        }
+        when (state.tab) {
+            StudioTab.CHAT -> ChatTab(state, tools)
+            StudioTab.DRAW -> DrawTab(state, tools)
+            StudioTab.RESEARCH -> ResearchTab(state, tools)
         }
     }
+}
 
-    BackHandler(onBack = onBack)
+private class StudioTools(
+    val viewModel: AiStudioViewModel,
+    val page: NotePageData?,
+    val fonts: PageFonts,
+    val openSettings: () -> Unit,
+    val putOnPage: (String) -> Unit,
+    val onNotice: (String?) -> Unit,
+) {
+    fun attachPage() {
+        if (page != null) viewModel.attachPage(page, fonts, onBlank = ::blankPage) else blankPage()
+    }
 
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .imePadding(),
-        containerColor = StudioPaper,
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.navigationBarsPadding(),
-            )
-        },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = StudioSurface,
-                    titleContentColor = SlateInk,
-                ),
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("ai_studio_back_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back_to_canvas),
-                            tint = SlateInk,
-                        )
+    fun askAboutPage(question: String) {
+        if (page != null) viewModel.askAboutPage(question, page, fonts, onBlank = ::blankPage) else blankPage()
+    }
+
+    private fun blankPage() = onNotice("The page is empty. Write something on it first.")
+}
+
+@Composable
+private fun ModelMenu(viewModel: AiStudioViewModel, chosen: String?) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val models = remember(settings.pairedProviders) { viewModel.models() }
+    if (models.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ open = true }, Modifier.testTag("model_menu")) {
+            Text(models.firstOrNull { it.first == chosen }?.second ?: "Automatic", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp))
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Choose a model")
+        }
+        DropdownMenu(open, { open = false }) {
+            @Composable
+            fun item(id: String?, label: String) = DropdownMenuItem({ Text(label) }, { viewModel.chooseModel(id); open = false }, leadingIcon = { RadioButton(id == chosen, onClick = null) })
+            item(null, "Automatic")
+            for ((id, label) in models) item(id, label)
+        }
+    }
+}
+
+// --- Chat ---
+
+@Composable
+private fun ColumnScope.ChatTab(state: AiStudioUiState, tools: StudioTools) {
+    val viewModel = tools.viewModel
+    val list = rememberLazyListState()
+    LaunchedEffect(state.messages.size, state.isReplying) {
+        val count = list.layoutInfo.totalItemsCount
+        if (state.messages.isNotEmpty() && count > 0) list.animateScrollToItem(count - 1)
+    }
+    LazyColumn(
+        state = list, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.weight(1f).fillMaxWidth().testTag("chat_messages"),
+    ) {
+        if (state.messages.isEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 12.dp)) {
+                    Text("Ask about maths, or about the page you have open.", style = MaterialTheme.typography.titleMedium)
+                    for (question in listOf("Check my working on this page", "Explain this page step by step", "Give me a practice question like this one")) {
+                        OutlinedButton({ tools.askAboutPage(question) }, shape = RoundedCornerShape(14.dp)) { Text(question) }
                     }
-                },
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_app_logo),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp)),
-                        )
-                        Column {
-                            Text(
-                                text = stringResource(R.string.title_ai_studio),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = SlateInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (hasAnyPairedKey) {
-                                    "$pairedKeyCount key(s) · ${freeTargets.size} free models · auto-failover"
-                                } else {
-                                    "Pair any Gemini, Groq, OpenRouter, or AI key in Settings"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (hasAnyPairedKey) EmeraldSuccess else SlateInkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("ai_studio_settings_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.cd_settings),
-                            tint = SlateInk,
-                        )
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(StudioPaper, Color(0xFFF2F6FD)),
-                    ),
-                )
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
+                }
+            }
+        }
+        items(state.messages, key = { it.id }) { message -> Bubble(message, tools) }
+        if (state.isReplying) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text("Thinking…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+        ChoiceMenu("Style", state.role, ChatRolePreset.entries, { it.title }, viewModel::setRole)
+        TextButton({ viewModel.setThinkLonger(!state.thinkLonger) }) { Text(if (state.thinkLonger) "Thinks longer: on" else "Thinks longer: off") }
+        if (state.messages.isNotEmpty()) TextButton(viewModel::clearChat) { Text("New chat") }
+    }
+    PromptBar("Ask a question", state, tools, busy = state.isReplying, onStop = viewModel::stopReply, onSend = viewModel::send, sendWithoutText = true)
+}
+
+@Composable
+private fun <T> ChoiceMenu(name: String, value: T, options: List<T>, label: (T) -> String, onSelect: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ open = true }) { Text("$name: ${label(value)}") }
+        DropdownMenu(open, { open = false }) {
+            for (option in options) DropdownMenuItem({ Text(label(option)) }, { onSelect(option); open = false }, leadingIcon = { RadioButton(option == value, onClick = null) })
+        }
+    }
+}
+
+@Composable
+private fun Bubble(message: StudioMessage, tools: StudioTools) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    Column(horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start, modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = when { message.failed -> colors.errorContainer; message.isUser -> colors.primaryContainer; else -> colors.surface },
+            contentColor = when { message.failed -> colors.onErrorContainer; message.isUser -> colors.onPrimaryContainer; else -> colors.onSurface },
+            border = if (message.isUser || message.failed) null else BorderStroke(1.dp, colors.outlineVariant),
+            modifier = Modifier.widthIn(max = 600.dp).then(if (message.isUser) Modifier.padding(start = 44.dp) else Modifier).testTag(if (message.isUser) "chat_question" else "chat_answer"),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 880.dp),
-            ) {
-                // Missing key prompt banner
-                if (!hasAnyPairedKey) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = CobaltContainer,
-                        border = BorderStroke(1.dp, CobaltPrimary.copy(alpha = 0.28f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Key,
-                                contentDescription = null,
-                                tint = CobaltPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "Pair any free or paid API key (Gemini, Groq, OpenRouter, OpenAI, Claude, or Grok) in Settings to unlock Chat, Image Studio, and Deep Research.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CobaltOnContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = onOpenSettings,
-                                modifier = Modifier.testTag("ai_studio_pair_key_button"),
-                            ) {
-                                Text("Pair Key", color = CobaltPrimary)
-                            }
-                        }
-                    }
-                }
-
-                // Material 3 Segmented Tab Bar: Chat | Image Studio | Deep Research
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                        .testTag("ai_studio_tab_bar"),
-                ) {
-                    AiStudioTab.entries.forEachIndexed { index, tab ->
-                        val icon = when (tab) {
-                            AiStudioTab.CHAT -> Icons.Outlined.Forum
-                            AiStudioTab.IMAGE -> Icons.Outlined.AutoFixHigh
-                            AiStudioTab.RESEARCH -> Icons.Outlined.TravelExplore
-                        }
-                        SegmentedButton(
-                            selected = uiState.activeTab == tab,
-                            onClick = { viewModel.selectTab(tab) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = AiStudioTab.entries.size,
-                            ),
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = CobaltContainer,
-                                activeContentColor = CobaltOnContainer,
-                                inactiveContainerColor = StudioSurface,
-                                inactiveContentColor = SlateInkMuted,
-                                activeBorderColor = CobaltPrimary.copy(alpha = 0.45f),
-                                inactiveBorderColor = StudioBorder,
-                            ),
-                            icon = {},
-                            modifier = Modifier.testTag("ai_studio_tab_${tab.name.lowercase()}"),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Shared Collapsible Multi-Model & All Free Models Pool Selector
-                if (hasAnyPairedKey) {
-                    MultiModelPoolBar(
-                        mode = uiState.modelPoolMode,
-                        selectedTargetIds = uiState.selectedTargetIds,
-                        availableTargets = availableTargets,
-                        freeCount = freeTargets.size,
-                        activeQueueSize = activeQueue.size,
-                        showProviderPrefix = distinctProviderCount > 1,
-                        expanded = uiState.isModelPickerExpanded,
-                        onToggleExpanded = viewModel::toggleModelPickerExpanded,
-                        onSelectAutoAll = viewModel::selectAutoAllModels,
-                        onSelectAllFree = viewModel::selectAllFreeModels,
-                        onToggleTarget = viewModel::toggleStudioModelTarget,
-                        onOpenSettings = onOpenSettings,
-                    )
-                }
-
-                // Active Studio Tab Body
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    when (uiState.activeTab) {
-                        AiStudioTab.CHAT -> GeminiChatTab(
-                            uiState = uiState,
-                            activeQueue = activeQueue,
-                            onSelectRole = viewModel::selectChatRole,
-                            onAttachCurrentPage = {
-                                viewModel.attachNotePageToChat(
-                                    page = currentNotePage,
-                                    customFonts = customFonts,
-                                    useCalligraphyForMath = settings.useCalligraphyFontForMath,
-                                    activeCalligraphyFontId = settings.activeCalligraphyFontId,
-                                )
-                            },
-                            onClearAttachment = viewModel::clearChatAttachment,
-                            onSendMessage = viewModel::sendChatMessage,
-                            onRetryLastMessage = viewModel::retryLastChatMessage,
-                            onClearChat = viewModel::clearChatConversation,
-                            onCopyMessage = { viewModel.showMessage("Copied response") },
-                            onOpenSettings = onOpenSettings,
-                        )
-
-                        AiStudioTab.IMAGE -> ImageStudioTab(
-                            uiState = uiState,
-                            onSelectEngine = viewModel::selectImageEngine,
-                            onPickPhotoUri = viewModel::loadImageSourceFromUri,
-                            onUseCurrentNotePage = {
-                                viewModel.useNotePageAsImageSource(
-                                    page = currentNotePage,
-                                    customFonts = customFonts,
-                                    useCalligraphyForMath = settings.useCalligraphyFontForMath,
-                                    activeCalligraphyFontId = settings.activeCalligraphyFontId,
-                                )
-                            },
-                            onClearSourceImage = viewModel::clearImageSource,
-                            onGenerateOrEdit = viewModel::generateOrEditImage,
-                            onSelectHistoryItem = viewModel::selectGeneratedImage,
-                            onEditSelectedResult = viewModel::useSelectedResultAsEditSource,
-                            onSavePngToUri = viewModel::saveSelectedImageToUri,
-                            onCreateShareUri = viewModel::createShareUriForSelectedImage,
-                            onShowMessage = viewModel::showMessage,
-                        )
-
-                        AiStudioTab.RESEARCH -> DeepResearchTab(
-                            uiState = uiState,
-                            onSelectEngine = viewModel::selectResearchEngine,
-                            onStartResearch = viewModel::startDeepResearch,
-                            onCancelResearch = { viewModel.cancelDeepResearch(silent = false) },
-                            onCopyReport = { viewModel.showMessage("Copied research report") },
-                            onOpenSettings = onOpenSettings,
-                        )
-                    }
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                message.picture?.let { Picture(it, "Attached picture", Modifier.heightIn(max = 160.dp)) }
+                val text = remember(message.text) { if (message.isUser) androidx.compose.ui.text.AnnotatedString(message.text) else richText(message.text) }
+                SelectionContainer { Text(text, style = MaterialTheme.typography.bodyLarge) }
+            }
+        }
+        if (!message.isUser) {
+            message.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (message.failed) {
+                    if (message.needsKey) TextButton(tools.openSettings) { Text("Open settings") }
+                    TextButton(tools.viewModel::askAgain) { Text("Try again") }
+                } else {
+                    TextButton({ context.copyText(richText(message.text).text) }) { Text("Copy") }
+                    TextButton({ tools.putOnPage(richText(message.text).text) }, Modifier.testTag("chat_put_on_page")) { Text("Put on page") }
+                    message.badge?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
@@ -398,232 +248,170 @@ fun AiStudioScreen(
 }
 
 @Composable
-private fun MultiModelPoolBar(
-    mode: StudioModelPoolMode,
-    selectedTargetIds: Set<String>,
-    availableTargets: List<StudioModelTarget>,
-    freeCount: Int,
-    activeQueueSize: Int,
-    showProviderPrefix: Boolean,
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
-    onSelectAutoAll: () -> Unit,
-    onSelectAllFree: () -> Unit,
-    onToggleTarget: (String) -> Unit,
-    onOpenSettings: () -> Unit,
+private fun Picture(bitmap: Bitmap, description: String, modifier: Modifier = Modifier) =
+    Image(remember(bitmap) { bitmap.asImageBitmap() }, contentDescription = description, contentScale = ContentScale.Fit, modifier = modifier.clip(RoundedCornerShape(12.dp)))
+
+/** Text field with attachment and send buttons, always just above the keyboard. */
+@Composable
+private fun PromptBar(
+    hint: String, state: AiStudioUiState, tools: StudioTools, busy: Boolean, onStop: () -> Unit, onSend: (String) -> Unit, sendWithoutText: Boolean = false,
 ) {
-    val summaryLabel = when (mode) {
-        StudioModelPoolMode.AUTO_ALL -> "Auto Pool · $activeQueueSize models"
-        StudioModelPoolMode.ALL_FREE -> "All Free Models · $freeCount active"
-        StudioModelPoolMode.CUSTOM_MULTI -> {
-            val count = availableTargets.count { it.uniqueId in selectedTargetIds }
-            "Multi-Select · $count chosen"
-        }
+    val viewModel = tools.viewModel
+    var text by rememberSaveable { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.attachPhoto(uri, onUnreadable = { tools.onNotice("That picture couldn't be opened.") })
     }
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = StudioSurface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (mode == StudioModelPoolMode.ALL_FREE) {
-                EmeraldSuccess.copy(alpha = 0.38f)
+    val canSend = text.isNotBlank() || (sendWithoutText && state.attachment != null)
+    Column(Modifier.padding(horizontal = 10.dp)) {
+        state.attachment?.let { picture ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(6.dp)) {
+                Picture(picture, state.attachmentLabel, Modifier.size(56.dp))
+                Text(state.attachmentLabel, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                ToolButton(Icons.Filled.Close, "Remove the picture", viewModel::removeAttachment)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                ToolButton(Icons.Filled.AddPhotoAlternate, "Add a picture", { menu = true }, Modifier.testTag("studio_attach"))
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text("The open page") }, { menu = false; tools.attachPage() }, modifier = Modifier.testTag("attach_page"))
+                    DropdownMenuItem({ Text("A photo") }, { menu = false; runCatching { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } })
+                }
+            }
+            OutlinedTextField(
+                text, { text = it }, placeholder = { Text(hint) }, maxLines = 5, shape = RoundedCornerShape(18.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                modifier = Modifier.weight(1f).testTag("studio_prompt"),
+            )
+            if (busy) {
+                ToolButton(Icons.Filled.Stop, "Stop", onStop, Modifier.testTag("studio_stop"))
             } else {
-                CobaltPrimary.copy(alpha = 0.25f)
-            },
-        ),
-        shadowElevation = 2.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .padding(bottom = 8.dp)
-            .testTag("studio_multi_model_bar"),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpanded)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Bolt,
-                        contentDescription = null,
-                        tint = if (mode == StudioModelPoolMode.ALL_FREE) EmeraldSuccess else CobaltPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = summaryLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = SlateInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = EmeraldContainer,
-                    ) {
-                        Text(
-                            text = "Failover ON",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldSuccess,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
-                    }
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Collapse model picker" else "Expand model picker",
-                    tint = SlateInkMuted,
-                    modifier = Modifier.size(20.dp),
-                )
+                ToolButton(Icons.AutoMirrored.Filled.Send, "Send", { onSend(text); text = "" }, Modifier.testTag("studio_send"), enabled = canSend, tint = MaterialTheme.colorScheme.primary)
             }
+        }
+        BottomInsetSpacer()
+    }
+}
 
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilterChip(
-                            selected = mode == StudioModelPoolMode.ALL_FREE,
-                            onClick = onSelectAllFree,
-                            leadingIcon = if (mode == StudioModelPoolMode.ALL_FREE) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            label = {
-                                Text(
-                                    text = "All Free ($freeCount)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EmeraldSuccess,
-                                selectedLabelColor = Color.White,
-                                selectedLeadingIconColor = Color.White,
-                            ),
-                            modifier = Modifier.testTag("studio_preset_all_free"),
-                        )
-
-                        FilterChip(
-                            selected = mode == StudioModelPoolMode.AUTO_ALL,
-                            onClick = onSelectAutoAll,
-                            leadingIcon = if (mode == StudioModelPoolMode.AUTO_ALL) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            label = {
-                                Text(
-                                    text = "Auto All (${availableTargets.size})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = CobaltPrimary,
-                                selectedLabelColor = Color.White,
-                                selectedLeadingIconColor = Color.White,
-                            ),
-                            modifier = Modifier.testTag("studio_preset_auto_all"),
-                        )
-
-                        availableTargets.forEach { target ->
-                            val isSelected = when (mode) {
-                                StudioModelPoolMode.CUSTOM_MULTI -> target.uniqueId in selectedTargetIds
-                                StudioModelPoolMode.ALL_FREE -> target.isFreeTier
-                                StudioModelPoolMode.AUTO_ALL -> false
-                            }
-                            val label = if (showProviderPrefix) {
-                                "${target.providerBadge} · ${target.displayName}"
-                            } else {
-                                target.displayName
-                            }
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onToggleTarget(target.uniqueId) },
-                                leadingIcon = if (isSelected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                label = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                        )
-                                        if (target.isFreeTier) {
-                                            Text(
-                                                text = "FREE",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isSelected) Color.White.copy(alpha = 0.9f) else EmeraldSuccess,
-                                            )
-                                        }
-                                    }
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CobaltPrimary,
-                                    selectedLabelColor = Color.White,
-                                    selectedLeadingIconColor = Color.White,
-                                ),
-                                modifier = Modifier.testTag("studio_model_chip_${target.modelId}"),
-                            )
-                        }
-
-                        TextButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.testTag("studio_add_more_keys_button"),
-                        ) {
-                            Text("+ Add Key", style = MaterialTheme.typography.labelSmall, color = CobaltPrimary)
-                        }
-                    }
-
-                    Text(
-                        text = "Tap multiple models to build your active rotation pool — busy or rate-limited models switch automatically.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SlateInkMuted,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
+@Composable
+private fun Problem(problem: StudioProblem, tools: StudioTools, onDiagram: (() -> Unit)? = null) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+            Text(problem.text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onErrorContainer)
+            Row {
+                if (problem.needsKey) TextButton(tools.openSettings) { Text("Open settings") }
+                if (problem.tryDiagram && onDiagram != null) TextButton(onDiagram) { Text("Make a diagram instead") }
             }
         }
     }
+}
+
+// --- Drawings ---
+
+@Composable
+private fun ColumnScope.DrawTab(state: AiStudioUiState, tools: StudioTools) {
+    val context = LocalContext.current
+    val viewModel = tools.viewModel
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val picture = state.drawing?.bitmap
+        if (uri != null && picture != null) {
+            val saved = runCatching { context.contentResolver.openOutputStream(uri)?.use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) } == true }.getOrDefault(false)
+            if (!saved) tools.onNotice("The picture couldn't be saved there.")
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        ChoiceRow(StudioImageMode.entries, state.imageMode, { it.label }, viewModel::setImageMode)
+        Text(state.imageMode.explanation, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.isDrawing) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text("Drawing. This can take a minute.", style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        state.drawProblem?.let { Problem(it, tools, onDiagram = { viewModel.setImageMode(StudioImageMode.DIAGRAM) }) }
+        state.drawing?.let { drawing ->
+            Picture(drawing.bitmap, drawing.caption.ifBlank { "Drawing" }, Modifier.fillMaxWidth().testTag("studio_picture"))
+            if (drawing.caption.isNotBlank()) Text(drawing.caption, style = MaterialTheme.typography.bodyLarge)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ if (!shareImage(context, drawing.bitmap)) tools.onNotice("The picture couldn't be shared.") }) { Text("Share") }
+                TextButton({ runCatching { save.launch("Drawing.png") }.onFailure { tools.onNotice("This device has no app for saving files.") } }) { Text("Save") }
+                Text(drawing.badge, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (state.drawing == null && !state.isDrawing && state.drawProblem == null) {
+            Text("Describe a drawing, for example “unit circle with sin and cos marked at 30°”. Add your page to have a sketch redrawn neatly.", style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+    PromptBar("Describe the drawing", state, tools, busy = state.isDrawing, onStop = viewModel::stopDrawing, onSend = viewModel::draw)
+}
+
+private fun shareImage(context: Context, bitmap: Bitmap): Boolean = runCatching {
+    val folder = File(context.cacheDir, "exports").apply { mkdirs() }
+    val file = File(folder, "Drawing.png")
+    FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newRawUri("Drawing", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, null))
+}.isSuccess
+
+// --- Research ---
+
+@Composable
+private fun ColumnScope.ResearchTab(state: AiStudioUiState, tools: StudioTools) {
+    val context = LocalContext.current
+    val links = LocalUriHandler.current
+    val viewModel = tools.viewModel
+    var topic by rememberSaveable { mutableStateOf(state.reportTopic) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        ChoiceRow(StudioResearchMode.entries, state.researchMode, { it.label }, viewModel::setResearchMode)
+        Text(state.researchMode.explanation, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(
+            topic, { topic = it }, label = { Text("What do you want to know?") }, minLines = 2, maxLines = 5,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences), modifier = Modifier.fillMaxWidth().testTag("research_topic"),
+        )
+        if (state.isResearching) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(state.researchStep ?: "Starting", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                TextButton(viewModel::stopResearch) { Text("Stop") }
+            }
+        } else {
+            Button({ viewModel.research(topic) }, enabled = topic.isNotBlank(), modifier = Modifier.testTag("research_start")) { Text("Research this") }
+        }
+        state.researchProblem?.let { Problem(it, tools) }
+        state.report?.let { report ->
+            val text = remember(report.text) { richText(report.text) }
+            if (!report.usedWeb) {
+                Text("Web search wasn't available, so this comes from what the model knows. Check important facts.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
+            SelectionContainer { Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("research_report")) }
+            if (report.sources.isNotEmpty()) {
+                Text("Sources", style = MaterialTheme.typography.titleMedium)
+                for (source in report.sources) {
+                    Text(
+                        source.title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { runCatching { links.openUri(source.url) } }.padding(vertical = 8.dp),
+                    )
+                }
+            }
+            val whole = text.text + if (report.sources.isEmpty()) "" else "\n\nSources\n" + report.sources.joinToString("\n") { "${it.title}: ${it.url}" }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ context.copyText(whole) }) { Text("Copy") }
+                TextButton({ shareText(context, state.reportTopic, whole) }) { Text("Share") }
+                Text(report.badge, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        BottomInsetSpacer()
+    }
+}
+
+private fun shareText(context: Context, subject: String, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text)
+    runCatching { context.startActivity(Intent.createChooser(intent, null)) }
 }

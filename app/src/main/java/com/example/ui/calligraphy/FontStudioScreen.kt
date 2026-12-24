@@ -1,0 +1,281 @@
+package com.example.ui.calligraphy
+
+import android.graphics.PointF
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.calligraphy.CalligraphyFontRenderer
+import com.example.model.CustomHandwritingFont
+import com.example.ui.components.BottomInsetSpacer
+import com.example.ui.components.ScreenScaffold
+import com.example.ui.components.ToolButton
+import com.example.ui.viewmodel.CanvasViewModel
+import com.example.ui.viewmodel.FontDraft
+
+/** Fonts made from the user's own handwriting, or loaded from a file. */
+@Composable
+fun FontStudioScreen(viewModel: CanvasViewModel, onBack: () -> Unit) {
+    val draft = viewModel.fontDraft
+    if (draft.isOpen) DrawFont(viewModel, draft) else FontList(viewModel, draft, onBack)
+}
+
+@Composable
+private fun FontList(viewModel: CanvasViewModel, draft: FontDraft, onBack: () -> Unit) {
+    val fonts by viewModel.customFonts.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    var deleting by remember { mutableStateOf<CustomHandwritingFont?>(null) }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::importHandwritingFontFile) }
+    BackHandler(onBack = onBack)
+    ScreenScaffold("Handwriting fonts", "font_studio_screen", onBack) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Draw your letters once, and typed text and answers appear in your own handwriting.", style = MaterialTheme.typography.bodyLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button({ draft.start() }, Modifier.testTag("draw_new_font")) { Text("Draw a font") }
+                // Phones label font files in many ways, so any file may be picked and is checked afterwards
+                OutlinedButton({ runCatching { import.launch(arrayOf("*/*")) } }) { Text("Load a font file") }
+            }
+            for (font in fonts) {
+                val active = settings.activeCalligraphyFontId == font.fontId
+                Surface(
+                    selected = active, onClick = { viewModel.selectFont(font.fontId) }, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().testTag("saved_font"),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(font.name + if (active) "  ·  in use" else "", style = MaterialTheme.typography.titleSmall)
+                            Preview(font, "Hello 7 × 8 = 56")
+                        }
+                        if (!font.isImportedTtf) ToolButton(Icons.Filled.Edit, "Change ${font.name}", { draft.start(font) })
+                        ToolButton(Icons.Filled.DeleteOutline, "Delete ${font.name}", { deleting = font }, tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            BottomInsetSpacer()
+        }
+    }
+    deleting?.let { font ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete “${font.name}”?") },
+            text = { Text("Text written with it changes to another font.") },
+            confirmButton = { TextButton({ deleting = null; viewModel.deleteCustomHandwritingFont(font.fontId) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Keep") } },
+        )
+    }
+}
+
+@Composable
+private fun Preview(font: CustomHandwritingFont, text: String) {
+    val context = LocalContext.current
+    val ink = MaterialTheme.colorScheme.onSurface.toArgb()
+    Canvas(Modifier.fillMaxWidth().height(44.dp)) {
+        CalligraphyFontRenderer.drawStyledText(
+            drawContext.canvas.nativeCanvas, context, text, 0f, size.height / 2f, 28.dp.toPx(), ink, font.fontId, listOf(font),
+            maxWidthPx = size.width, autoShrinkMinScale = 0.6f,
+        )
+    }
+}
+
+@Composable
+private fun DrawFont(viewModel: CanvasViewModel, draft: FontDraft) {
+    var leaving by remember { mutableStateOf(false) }
+    fun save() {
+        viewModel.saveDrawnHandwritingFont(draft.fontId, draft.name.trim().ifEmpty { FontDraft.DEFAULT_NAME }, draft.glyphs.toMap(), draft.weight)
+        draft.close()
+    }
+    fun leave() = if (draft.hasChanges && draft.glyphs.isNotEmpty()) leaving = true else draft.close()
+    BackHandler(onBack = ::leave)
+    ScreenScaffold(
+        "Draw your letters", "font_draw_screen", ::leave,
+        actions = { Button(::save, enabled = draft.glyphs.isNotEmpty(), modifier = Modifier.padding(end = 10.dp).testTag("save_font")) { Text("Save") } },
+    ) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LetterRow(draft)
+            LetterPad(draft)
+            val sample = remember(draft.glyphs.toMap(), draft.weight) { CustomHandwritingFont(id = "draft", name = draft.name, glyphs = draft.glyphs.toMap(), strokeWeightScale = draft.weight) }
+            Preview(sample, "Hello 7 × 8 = 56")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Thickness", style = MaterialTheme.typography.labelLarge)
+                Slider(draft.weight, { draft.weight = it }, valueRange = 0.6f..1.8f, modifier = Modifier.weight(1f))
+            }
+            OutlinedTextField(draft.name, { draft.name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("font_name"))
+            Text("Letters you leave out use another font until you draw them.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            BottomInsetSpacer()
+        }
+    }
+    if (leaving) {
+        AlertDialog(
+            onDismissRequest = { leaving = false },
+            title = { Text("Save your letters?") },
+            text = { Text("You have drawn ${draft.glyphs.size} of ${FontDraft.LETTERS.size}. You can add the rest later.") },
+            confirmButton = { TextButton({ leaving = false; save() }) { Text("Save") } },
+            dismissButton = { TextButton({ leaving = false; draft.close() }) { Text("Discard", color = MaterialTheme.colorScheme.error) } },
+        )
+    }
+}
+
+@Composable
+private fun LetterRow(draft: FontDraft) {
+    val list = rememberLazyListState()
+    LaunchedEffect(draft.letter) { list.animateScrollToItem((FontDraft.LETTERS.indexOf(draft.letter) - 2).coerceAtLeast(0)) }
+    val colors = MaterialTheme.colorScheme
+    LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("letters")) {
+        items(FontDraft.LETTERS) { letter ->
+            val current = letter == draft.letter
+            val done = letter in draft.glyphs
+            Surface(
+                selected = current, onClick = { draft.letter = letter }, shape = RoundedCornerShape(12.dp),
+                color = when { current -> colors.primary; done -> colors.primaryContainer; else -> colors.surfaceVariant },
+                contentColor = when { current -> colors.onPrimary; done -> colors.onPrimaryContainer; else -> colors.onSurfaceVariant },
+                modifier = Modifier.size(44.dp),
+            ) { Box(contentAlignment = Alignment.Center) { Text(letter, style = MaterialTheme.typography.titleLarge) } }
+        }
+    }
+}
+
+/** Where one letter is drawn. The lines show how tall capitals and small letters should be. */
+@Composable
+private fun LetterPad(draft: FontDraft) {
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val strokes = remember { mutableStateListOf<List<PointF>>() }
+    val live = remember { mutableStateListOf<PointF>() }
+    val colors = MaterialTheme.colorScheme
+    val height = size.height.toFloat()
+
+    // Show what was drawn for this letter before, in the middle of the pad
+    LaunchedEffect(draft.letter, size) {
+        strokes.clear()
+        val saved = draft.glyphs[draft.letter].orEmpty()
+        if (saved.isEmpty() || height <= 0f) return@LaunchedEffect
+        val unit = CalligraphyFontRenderer.glyphUnitWidth(height)
+        val xs = saved.flatMap { stroke -> stroke.map { it.x } }
+        val shift = size.width / 2f - (xs.min() + xs.max()) / 2f * unit
+        strokes += saved.map { stroke -> stroke.map { PointF(it.x * unit + shift, it.y * height) } }
+    }
+    fun keep() {
+        if (strokes.isEmpty()) draft.glyphs.remove(draft.letter)
+        else draft.glyphs[draft.letter] = CalligraphyFontRenderer.normalizeGlyphStrokes(strokes.toList(), height)
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(20.dp)).background(colors.surface)
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp)).onSizeChanged { size = it },
+    ) {
+        if (strokes.isEmpty() && live.isEmpty()) {
+            Text(draft.letter, style = MaterialTheme.typography.displayLarge, color = colors.onSurface.copy(alpha = 0.12f))
+        }
+        Canvas(
+            Modifier.fillMaxSize().testTag("letter_pad").pointerInput(draft.letter) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    live.clear()
+                    live += PointF(down.position.x, down.position.y)
+                    drag(down.id) { change ->
+                        change.historical.forEach { live += PointF(it.position.x, it.position.y) }
+                        live += PointF(change.position.x, change.position.y)
+                        change.consume()
+                    }
+                    strokes += live.toList()
+                    live.clear()
+                    keep()
+                }
+            },
+        ) {
+            val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))
+            fun rule(share: Float, effect: PathEffect?) =
+                drawLine(colors.outlineVariant, Offset(0f, this.size.height * share), Offset(this.size.width, this.size.height * share), 1.5.dp.toPx(), pathEffect = effect)
+            rule(0.14f, dash)
+            rule(0.42f, dash)
+            rule(CalligraphyFontRenderer.GLYPH_BASELINE, null)
+            // As thick as it will be in text
+            val width = this.size.height / 0.92f * 0.068f * draft.weight
+            strokes.forEach { drawLetterStroke(it, colors.onSurface, width) }
+            drawLetterStroke(live, colors.onSurface, width)
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("${draft.glyphs.size} of ${FontDraft.LETTERS.size} drawn", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
+        TextButton({ strokes.removeLastOrNull(); keep() }, enabled = strokes.isNotEmpty()) { Text("Undo") }
+        TextButton({ strokes.clear(); keep() }, enabled = strokes.isNotEmpty()) { Text("Clear") }
+        Button(draft::nextLetter, Modifier.testTag("next_letter")) { Text("Next") }
+    }
+}
+
+private fun DrawScope.drawLetterStroke(points: List<PointF>, color: Color, width: Float) {
+    if (points.isEmpty()) return
+    if (points.size == 1) return drawCircle(color, width / 2, Offset(points[0].x, points[0].y))
+    val path = Path().apply {
+        moveTo(points[0].x, points[0].y)
+        for (i in 1 until points.size) {
+            val a = points[i - 1]
+            val b = points[i]
+            quadraticTo(a.x, a.y, (a.x + b.x) / 2, (a.y + b.y) / 2)
+        }
+        lineTo(points.last().x, points.last().y)
+    }
+    drawPath(path, color, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
