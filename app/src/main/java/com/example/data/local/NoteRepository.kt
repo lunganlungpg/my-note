@@ -219,15 +219,9 @@ class NoteRepository(
     private fun blankPage(noteId: String, pageIndex: Int) =
         NotePageData(id = UUID.randomUUID().toString(), noteId = noteId, pageIndex = pageIndex)
 
-    suspend fun addPage(noteId: String, nextPageIndex: Int): NotePageData {
-        val page = blankPage(noteId, nextPageIndex)
-        savePage(page)
-        return page
-    }
-
     suspend fun deletePage(pageId: String) = noteDao.deletePageById(pageId)
 
-    suspend fun applyPageOrder(pageIds: List<String>) = noteDao.applyPageOrder(pageIds)
+    suspend fun applyPageOrder(noteId: String, pageIds: List<String>) = noteDao.applyPageOrder(noteId, pageIds)
 
     suspend fun setLastPageIndex(noteId: String, pageIndex: Int) = noteDao.setLastPageIndex(noteId, pageIndex)
 

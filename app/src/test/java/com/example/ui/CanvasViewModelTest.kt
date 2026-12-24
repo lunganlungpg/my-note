@@ -169,6 +169,8 @@ class CanvasViewModelTest {
 
     @Test
     fun `problems are shown at the sum and can be retried`() {
+        // Something it can't read is tried once more, with more of the page around it
+        solver.replies += MathSolveResult.Error("Too blurry")
         solver.replies += MathSolveResult.Error("Too blurry")
         sum(100f)
         waitFor("the error") { page.mathRegions.singleOrNull()?.state == SolveState.ERROR }
@@ -258,11 +260,27 @@ class CanvasViewModelTest {
         assertEquals(listOf(2, 2, 1), vm.uiState.value.pages.map { it.strokes.size })
         assertEquals(listOf(0, 1, 2), vm.uiState.value.pages.map { it.pageIndex })
 
-        val order = vm.uiState.value.pages.map { it.id }
-        waitFor("the pages to be stored") {
-            runBlocking { vm.saveNow() }
-            runBlocking { notes.loadNoteDocument(vm.uiState.value.noteId)!!.pages.map { it.id } } == order
+        assertTrue(runBlocking { vm.saveNow() })
+        val stored = runBlocking { notes.loadNoteDocument(vm.uiState.value.noteId)!!.pages }
+        assertEquals(vm.uiState.value.pages.map { it.id }, stored.map { it.id })
+        assertEquals(listOf(2, 2, 1), stored.map { it.strokes.size })
+    }
+
+    @Test
+    fun `a page put in the middle leaves the others alone`() {
+        line(50f to 100f, 300f to 100f)
+        repeat(3) { n ->
+            vm.addNewPage()
+            repeat(n + 2) { line(50f to 100f + it * 80, 300f to 100f + it * 80) }
         }
+        assertEquals(listOf(1, 2, 3, 4), vm.uiState.value.pages.map { it.strokes.size })
+        vm.duplicatePage(0)
+        vm.selectPage(2)
+        vm.addNewPage()
+        vm.movePage(5, 0)
+        assertEquals(listOf(4, 1, 1, 2, 0, 3), vm.uiState.value.pages.map { it.strokes.size })
+        assertTrue(runBlocking { vm.saveNow() })
+        assertEquals(listOf(4, 1, 1, 2, 0, 3), runBlocking { notes.loadNoteDocument(vm.uiState.value.noteId)!!.pages.map { it.strokes.size } })
     }
 
     @Test

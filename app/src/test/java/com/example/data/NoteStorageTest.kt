@@ -148,6 +148,21 @@ class NoteStorageTest {
     }
 
     @Test
+    fun `a page never takes the place of another`() = runBlocking {
+        val note = notes.createNewNote()
+        val first = note.pages[0].copy(strokes = strokes(7))
+        notes.savePage(first)
+        notes.savePage(NotePageData(id = "new", noteId = note.id, pageIndex = 0, strokes = strokes(2)))
+        assertEquals(listOf(7, 2), notes.loadNoteDocument(note.id)!!.pages.map { it.strokes.size })
+        notes.applyPageOrder(note.id, listOf("new", first.id))
+        assertEquals(listOf(2, 7), notes.loadNoteDocument(note.id)!!.pages.map { it.strokes.size })
+        notes.savePage(first.copy(strokes = strokes(8)))
+        assertEquals("saving keeps the order", listOf(2, 8), notes.loadNoteDocument(note.id)!!.pages.map { it.strokes.size })
+        notes.applyPageOrder(note.id, listOf(first.id))
+        assertEquals("an incomplete order loses nothing", listOf(8, 2), notes.loadNoteDocument(note.id)!!.pages.map { it.strokes.size })
+    }
+
+    @Test
     fun `opening the same day twice at once makes one daily note`() = runBlocking {
         val opened = (1..12).map { async(Dispatchers.IO) { notes.openOrCreateDailyNote("2026-12-24") } }.awaitAll()
         assertEquals(1, opened.map { it.id }.toSet().size)

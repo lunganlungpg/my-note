@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 private const val SUMMARY_COLUMNS =
@@ -108,11 +109,33 @@ interface NoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPage(page: PageEntity)
 
-    /** Saves a page only while its note still exists, so a late answer can't crash on a deleted note. */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPage(page: PageEntity)
+
+    @Update
+    suspend fun updatePage(page: PageEntity)
+
+    @Query("SELECT pageIndex FROM note_pages WHERE id = :pageId")
+    suspend fun placeOfPage(pageId: String): Int?
+
+    @Query("SELECT id FROM note_pages WHERE noteId = :noteId ORDER BY pageIndex ASC")
+    suspend fun pageIdsInOrder(noteId: String): List<String>
+
+    @Query("SELECT MAX(pageIndex) FROM note_pages WHERE noteId = :noteId")
+    suspend fun lastPlace(noteId: String): Int?
+
+    /**
+     * Saves a page only while its note still exists, so a late answer can't crash on a deleted note.
+     *
+     * Two pages can't have the same place, and replacing would silently delete the page that was there. So a stored
+     * page keeps its place, and a new one goes to the end until [applyPageOrder] puts it where it belongs.
+     */
     @Transaction
     suspend fun savePageOfExistingNote(page: PageEntity, updatedAt: Long): Boolean {
         if (getNoteIncludingTrash(page.noteId) == null) return false
-        upsertPage(page)
+        val place = placeOfPage(page.id)
+        if (place != null) updatePage(page.copy(pageIndex = place))
+        else insertPage(page.copy(pageIndex = (lastPlace(page.noteId) ?: -1) + 1))
         touchNote(page.noteId, updatedAt)
         return true
     }
@@ -123,11 +146,16 @@ interface NoteDao {
     @Query("UPDATE note_pages SET pageIndex = :pageIndex WHERE id = :pageId")
     suspend fun setPageIndex(pageId: String, pageIndex: Int)
 
-    /** Applies a new page order. Goes through negative numbers because (noteId, pageIndex) is unique. */
+    /**
+     * Applies a new page order. Pages that aren't mentioned follow at the end, in the order they had.
+     * Goes through negative numbers because (noteId, pageIndex) is unique.
+     */
     @Transaction
-    suspend fun applyPageOrder(pageIds: List<String>) {
-        pageIds.forEachIndexed { index, id -> setPageIndex(id, -1 - index) }
-        pageIds.forEachIndexed { index, id -> setPageIndex(id, index) }
+    suspend fun applyPageOrder(noteId: String, pageIds: List<String>) {
+        val stored = pageIdsInOrder(noteId)
+        val order = pageIds.filter { it in stored } + stored.filterNot { it in pageIds }
+        order.forEachIndexed { index, id -> setPageIndex(id, -1 - index) }
+        order.forEachIndexed { index, id -> setPageIndex(id, index) }
     }
 
     /** Inserts a note together with its first page so a crash can never leave a page-less note. */

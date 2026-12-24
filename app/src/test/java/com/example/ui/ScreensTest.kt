@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Looper
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -56,6 +57,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -96,7 +98,11 @@ class ScreensTest {
             LiveMathsNoteTheme { CanvasScreen(vm, {}, {}, {}, {}, {}) }
         }
         compose.runOnUiThread { vm.openLatestNote() }
-        compose.waitUntil(15_000) { vm.uiState.value.isLoaded }
+        compose.waitUntil(15_000) {
+            // The database answers through the main thread
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.uiState.value.isLoaded
+        }
         compose.waitForIdle()
     }
 
@@ -153,7 +159,7 @@ class ScreensTest {
         compose.onNodeWithTag("show_tools_button").performClick()
         compose.onNodeWithTag("tool_pen").assertIsDisplayed()
         compose.onNodeWithTag("add_page_button").performClick()
-        compose.waitUntil(5_000) { vm.uiState.value.pages.size == 2 }
+        assertEquals(2, vm.uiState.value.pages.size)
         compose.onNodeWithTag("pages_button").performClick()
         compose.onNodeWithTag("page_thumbnail_1").assertIsDisplayed()
     }
@@ -222,7 +228,7 @@ class ScreensTest {
         compose.onNodeWithTag("connect_key").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("key_error", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("This key was refused").assertExists()
-        compose.onNodeWithTag("theme_dark").performScrollTo().performClick()
+        compose.onNodeWithTag("theme_dark").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals(ThemeMode.DARK, settings.settings.value.themeMode)
         compose.onNodeWithTag("save_backup").performScrollTo().assertIsEnabled()

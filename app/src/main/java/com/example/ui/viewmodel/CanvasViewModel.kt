@@ -1150,10 +1150,11 @@ class CanvasViewModel(
             it.copy(pages = it.pages.filterNot { p -> p.id == page.id }.reindexed(), currentPageIndex = current, selectedIds = emptySet(), openAnswerId = null)
         }
         refreshHistoryFlags()
-        viewModelScope.launch {
-            noteRepository.deletePage(page.id)
-            noteRepository.applyPageOrder(_uiState.value.pages.map { it.id })
+        saveQueue.thenRun {
+            // It may have been brought back before this had its turn
+            if (_uiState.value.pages.none { it.id == page.id }) noteRepository.deletePage(page.id)
         }
+        storePageOrder()
         showMessage("Page deleted", MessageAction.RESTORE_PAGE)
     }
 
@@ -1172,10 +1173,13 @@ class CanvasViewModel(
         _uiState.update { it.copy(pages = after) }
         val known = before.mapTo(HashSet()) { it.id }
         after.filter { it.id !in known }.forEach(saveQueue::submit)
-        viewModelScope.launch {
-            saveQueue.flush()
-            noteRepository.applyPageOrder(after.map { it.id })
-        }
+        storePageOrder()
+    }
+
+    private fun storePageOrder() {
+        val noteId = _uiState.value.noteId
+        val order = _uiState.value.pages.map { it.id }
+        saveQueue.thenRun { noteRepository.applyPageOrder(noteId, order) }
     }
 
     // --- What the canvas reports ---
