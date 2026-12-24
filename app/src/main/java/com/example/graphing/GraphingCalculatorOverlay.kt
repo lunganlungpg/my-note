@@ -19,17 +19,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -70,6 +75,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -117,14 +123,22 @@ fun GraphingCalculatorOverlay(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .testTag("graphing_calculator_overlay")
-                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)),
+                .imePadding(),
         ) {
+            // The curves use the whole screen; only buttons and text keep clear of the camera and the system's bars
+            val edges = WindowInsets.safeDrawing.asPaddingValues()
+            val direction = LocalLayoutDirection.current
+            val left = edges.calculateLeftPadding(direction)
+            val right = edges.calculateRightPadding(direction)
+            val top = edges.calculateTopPadding()
+            val bottom = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues().calculateBottomPadding()
             val beside = maxWidth >= 600.dp
             val paneWidth = if (maxWidth >= 900.dp) 380.dp else 310.dp
             // Measured without the keyboard, so typing leaves room for both
             val paneHeight = maxHeight * 0.52f
-            val plot: @Composable (Modifier) -> Unit = { plotModifier ->
+            val plot: @Composable (Modifier, PaddingValues) -> Unit = { plotModifier, clear ->
                 GraphPlotCanvas(
+                    clear = clear,
                     equations = uiState.equations,
                     selectedEquationId = uiState.selectedEquationId,
                     parameters = uiState.parameters,
@@ -141,13 +155,19 @@ fun GraphingCalculatorOverlay(
             }
             if (beside) {
                 Row(Modifier.fillMaxSize()) {
-                    plot(Modifier.weight(1f).fillMaxHeight())
-                    EquationsPane(uiState, controller, hasPairedAi, hasCanvasInk, onPlotFromCanvasPage, onOpenSettings, Modifier.width(paneWidth).fillMaxHeight())
+                    plot(Modifier.weight(1f).fillMaxHeight(), PaddingValues(start = left, top = top, bottom = bottom))
+                    EquationsPane(
+                        uiState, controller, hasPairedAi, hasCanvasInk, onPlotFromCanvasPage, onOpenSettings,
+                        Modifier.width(paneWidth + right).fillMaxHeight(), PaddingValues(top = top, end = right, bottom = bottom),
+                    )
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
-                    plot(Modifier.weight(1f).fillMaxWidth())
-                    EquationsPane(uiState, controller, hasPairedAi, hasCanvasInk, onPlotFromCanvasPage, onOpenSettings, Modifier.fillMaxWidth().heightIn(max = paneHeight))
+                    plot(Modifier.weight(1f).fillMaxWidth(), PaddingValues(start = left, top = top, end = right))
+                    EquationsPane(
+                        uiState, controller, hasPairedAi, hasCanvasInk, onPlotFromCanvasPage, onOpenSettings,
+                        Modifier.fillMaxWidth().heightIn(max = paneHeight), PaddingValues(start = left, end = right, bottom = bottom),
+                    )
                 }
             }
         }
@@ -163,9 +183,10 @@ private fun EquationsPane(
     onPlotFromCanvasPage: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier,
+    clear: PaddingValues,
 ) {
     var writing by rememberSaveable { mutableStateOf(false) }
-    Column(modifier.background(MaterialTheme.colorScheme.surface)) {
+    Column(modifier.background(MaterialTheme.colorScheme.surface).padding(clear)) {
         PanelHeader("Graph", controller::close) {
             if (state.isRecognizingHandwriting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             ToolButton(ToolIcons.Pen, "Write an equation", { if (hasPairedAi) writing = !writing else onOpenSettings() }, Modifier.testTag("graph_write"), selected = writing)

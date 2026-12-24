@@ -71,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
@@ -92,6 +93,7 @@ import com.example.ui.components.MessageBar
 import com.example.ui.components.RenameDialog
 import com.example.ui.components.ScreenScaffold
 import com.example.ui.components.ToolButton
+import com.example.ui.components.windowWidth
 import com.example.ui.viewmodel.LibraryFilter
 import com.example.ui.viewmodel.LibrarySortOrder
 import com.example.ui.viewmodel.NotesLibraryUiState
@@ -129,16 +131,25 @@ fun NotesLibraryScreen(
         ScreenScaffold(
             "Notes", "library_screen", onBack = null, maxWidth = 1400.dp,
             actions = {
+                val narrow = windowWidth() < 190.dp + 120.dp * LocalDensity.current.fontScale
                 ToolButton(Icons.Filled.Today, "Today's note", onOpenToday, Modifier.testTag("library_today"))
-                ToolButton(Icons.Filled.CalendarMonth, "Daily notes calendar", onOpenCalendar, Modifier.testTag("library_calendar"))
-                ToolButton(Icons.Filled.AutoAwesome, "AI assistant", onOpenAiStudio, Modifier.testTag("library_ai"))
-                LibraryMenu(state, viewModel, onOpenTrash = { showTrash = true }, onSaveBackup, onRestoreBackup, onOpenSettings)
+                if (!narrow) {
+                    ToolButton(Icons.Filled.CalendarMonth, "Daily notes calendar", onOpenCalendar, Modifier.testTag("library_calendar"))
+                    ToolButton(Icons.Filled.AutoAwesome, "AI assistant", onOpenAiStudio, Modifier.testTag("library_ai"))
+                }
+                LibraryMenu(state, viewModel, onOpenTrash = { showTrash = true }, onSaveBackup, onRestoreBackup, onOpenSettings) { close ->
+                    if (narrow) {
+                        MenuItem("Daily notes calendar", Icons.Filled.CalendarMonth, "library_calendar") { close(); onOpenCalendar() }
+                        MenuItem("AI assistant", Icons.Filled.AutoAwesome, "library_ai") { close(); onOpenAiStudio() }
+                        HorizontalDivider()
+                    }
+                }
             },
         ) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             val bottom = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(156.dp),
+                columns = GridCells.Adaptive(136.dp),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottom + 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -207,7 +218,7 @@ private fun SearchBar(state: NotesLibraryUiState, viewModel: NotesLibraryViewMod
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
             text, { text = it; viewModel.setQuery(it) },
-            placeholder = { Text("Search titles, text and answers") },
+            placeholder = { Text("Search titles, text and answers", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = { if (text.isNotEmpty()) ToolButton(Icons.Filled.Close, "Clear search", { text = ""; viewModel.setQuery("") }) },
             singleLine = true, shape = RoundedCornerShape(16.dp),
@@ -226,11 +237,13 @@ private fun LibraryMenu(
     onSaveBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onOpenSettings: () -> Unit,
+    first: @Composable (close: () -> Unit) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
         ToolButton(Icons.Filled.MoreVert, "More", { open = true }, Modifier.testTag("library_menu"))
         DropdownMenu(open, { open = false }) {
+            first { open = false }
             for (order in LibrarySortOrder.entries) {
                 DropdownMenuItem(
                     { Text(order.label) }, { viewModel.setSort(order); open = false },

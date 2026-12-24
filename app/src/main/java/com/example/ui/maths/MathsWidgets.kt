@@ -66,8 +66,8 @@ fun spoken(key: String): String = SPOKEN[key] ?: key.removeSuffix("(")
 
 /** Symbols that are slow to find on a phone keyboard. */
 @Composable
-fun SymbolKeys(keys: List<String>, onKey: (String) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+fun SymbolKeys(keys: List<String>, onKey: (String) -> Unit, modifier: Modifier = Modifier, scrolls: Boolean = true) {
+    Row(modifier.then(if (scrolls) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (key in keys) {
             Box(
                 contentAlignment = Alignment.Center,

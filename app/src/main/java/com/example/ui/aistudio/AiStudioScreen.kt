@@ -83,6 +83,7 @@ import com.example.ui.components.ChoiceRow
 import com.example.ui.components.ScreenScaffold
 import com.example.ui.components.ToolButton
 import com.example.ui.components.copyText
+import com.example.ui.components.isCramped
 import com.example.ui.viewmodel.AiStudioUiState
 import com.example.ui.viewmodel.AiStudioViewModel
 import com.example.ui.viewmodel.StudioMessage
@@ -106,7 +107,7 @@ fun AiStudioScreen(
     val tools = StudioTools(viewModel, page, fonts, onOpenSettings, onPutOnPage, onNotice = { notice = it })
 
     ScreenScaffold("AI assistant", "ai_studio_screen", onBack, maxWidth = 760.dp, actions = { ModelMenu(viewModel, state.chosenModel) }) {
-        ChoiceRow(StudioTab.entries, state.tab, { it.label }, viewModel::setTab, Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp), tag = { "studio_tab_${it.name.lowercase()}" })
+        if (!isCramped()) ChoiceRow(StudioTab.entries, state.tab, { it.label }, viewModel::setTab, Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp), tag = { "studio_tab_${it.name.lowercase()}" })
         notice?.let {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
@@ -194,7 +195,7 @@ private fun ColumnScope.ChatTab(state: AiStudioUiState, tools: StudioTools) {
             }
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+    if (!isCramped()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
         ChoiceMenu("Style", state.role, ChatRolePreset.entries, { it.title }, viewModel::setRole)
         TextButton({ viewModel.setThinkLonger(!state.thinkLonger) }) { Text(if (state.thinkLonger) "Think longer: on" else "Think longer: off") }
         if (state.messages.isNotEmpty()) TextButton(viewModel::clearChat) { Text("New chat") }

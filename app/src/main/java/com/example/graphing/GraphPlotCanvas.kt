@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -53,8 +54,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
-import com.example.ui.theme.CobaltPrimary
 import com.example.render.InkPalette
+import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalIsDark
 import com.example.ui.theme.SlateInk
@@ -89,6 +90,8 @@ fun GraphPlotCanvas(
     onToggleTrace: () -> Unit,
     onToggleKeyPoints: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Kept free of buttons and text; the curves are drawn there too. */
+    clear: PaddingValues = PaddingValues(0.dp),
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -508,6 +511,7 @@ fun GraphPlotCanvas(
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .align(Alignment.TopStart)
+                    .padding(clear)
                     .padding(10.dp)
                     .testTag("graph_trace_readout"),
             ) {
@@ -544,6 +548,7 @@ fun GraphPlotCanvas(
             shadowElevation = 4.dp,
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .padding(clear)
                 .padding(8.dp),
         ) {
             Row(
@@ -639,6 +644,7 @@ fun GraphPlotCanvas(
             border = BorderStroke(1.dp, StudioBorder),
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .padding(clear)
                 .padding(8.dp),
         ) {
             Text(

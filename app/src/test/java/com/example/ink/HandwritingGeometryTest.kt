@@ -11,6 +11,7 @@ import com.example.model.SolveState
 import com.example.model.Stroke
 import com.example.model.computeBounds
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -173,5 +174,69 @@ class HandwritingGeometryTest {
         assertGroups("two definitions on one line", definitions, listOf(setOf("a", "a=1", "a=2", "five"), setOf("b", "b=1", "b=2", "seven")), listOf(true, true), known = true)
         val notEqual = listOf(digit("x", 60f, 100f)) + equals("q", 120f, 130f) + stroke("slash", 160f to 100f, 128f to 160f) + digit("y", 200f, 100f)
         assertGroups("a not-equal sign", notEqual, emptyList())
+    }
+
+    // --- What only looks like an equals sign ---
+
+    /** Writes stroke by stroke, as the app sees it. @return the pairs taken for an equals sign on the way. */
+    private fun write(strokes: List<Stroke>, page: MutableList<Stroke> = ArrayList()): List<Pair<String, String>> {
+        val found = ArrayList<Pair<String, String>>()
+        for (stroke in strokes) {
+            page += stroke
+            EqualsSignDetector.detect(page, DENSITY, 1f, found.flatMapTo(HashSet()) { listOf(it.first, it.second) })?.let { found += it.equalsStrokeIds }
+        }
+        return found
+    }
+
+    private fun plus(id: String, x: Float, middle: Float) = listOf(stroke("$id-", x to middle, x + 36f to middle), stroke("$id|", x + 18f to middle - 19f, x + 18f to middle + 19f))
+    private fun one(id: String, x: Float, y: Float, h: Float = 60f) = stroke(id, x to y, x + 2f to y + h)
+
+    @Test
+    fun `digits under a sum are not an equals sign`() {
+        val top = row("a", 100f)
+        val expected = listOf("a=1" to "a=2")
+        assertEquals("11", expected, write(top + listOf(one("i", 70f, 200f), one("j", 96f, 201f))))
+        assertEquals("1 + 1", expected, write(top + one("i", 70f, 200f) + plus("p", 92f, 230f) + one("j", 150f, 200f)))
+        // A two made of separate strokes, with an upright side
+        val two = listOf(stroke("2a", 100f to 206f, 136f to 200f), stroke("2b", 136f to 200f, 137f to 228f), stroke("2c", 136f to 228f, 100f to 260f), stroke("2d", 100f to 260f, 142f to 261f))
+        assertEquals("12", expected, write(top + listOf(one("i", 76f, 200f)) + two))
+        val list = listOf(digit("n1", 70f, 40f), digit("n2", 70f, 130f), one("i", 72f, 220f), one("j", 98f, 220f))
+        assertEquals("a list of numbers", emptyList<Any>(), write(list))
+    }
+
+    @Test
+    fun `letters, tables and underlines are not equals signs`() {
+        val stem = stroke("stem", 60f to 100f, 60f to 160f)
+        val bars = listOf(stroke("top", 60f to 100f, 96f to 100f), stroke("mid", 60f to 128f, 88f to 128f))
+        assertEquals("F", emptyList<Any>(), write(listOf(digit("m", 10f, 100f), stem) + bars))
+        assertEquals("E", emptyList<Any>(), write(listOf(digit("m", 10f, 100f), stem) + bars + stroke("low", 60f to 160f, 96f to 160f)))
+        // With the stem last, the bars look like "=" for a moment
+        val late = bars + stem
+        assertFalse(EqualsSignDetector.isStillEquals("top" to "mid", late, DENSITY))
+        assertTrue("1 = is one", write(listOf(one("i", 60f, 100f)) + equals("e", 74f, 130f)).isNotEmpty())
+
+        val heading = listOf(digit("h1", 80f, 40f), digit("h2", 130f, 40f))
+        val table = listOf(stroke("line1", 60f to 120f, 460f to 121f), stroke("line2", 60f to 200f, 460f to 201f), stroke("line3", 60f to 280f, 460f to 281f))
+        assertEquals("table lines", emptyList<Any>(), write(heading + table))
+
+        val result = row("a", 100f, answered = true)
+        val underline = listOf(stroke("u1", 60f to 185f, 360f to 186f), stroke("u2", 60f to 200f, 360f to 201f))
+        assertEquals("a double underline under a finished line", listOf("a=1" to "a=2"), write(result + underline))
+    }
+
+    @Test
+    fun `sideways and column sums still work`() {
+        val column = listOf(digit("two", 100f, 60f)) + plus("p", 98f, 165f) + digit("three", 100f, 205f)
+        val sideways = listOf(stroke("l", 106f to 290f, 107f to 340f), stroke("r", 128f to 291f, 129f to 341f))
+        assertEquals("2, +, 3, ‖", listOf("l" to "r"), write(column + sideways))
+        val sum = listOf(digit("c1", 140f, 60f), digit("c2", 180f, 60f)) + plus("p", 80f, 165f) + listOf(digit("c3", 140f, 135f), digit("c4", 180f, 135f)) + equals("k", 80f, 225f, 150f, 20f)
+        assertEquals("a column sum", listOf("k=1" to "k=2"), write(sum))
+    }
+
+    @Test
+    fun `a page written stroke by stroke has one equals sign per line`() {
+        val page = ArrayList<Stroke>()
+        val found = write((0..5).flatMap { row("r$it", 60f + it * 110f, answered = it % 2 == 1) }, page)
+        assertEquals((0..5).map { "r$it=1" to "r$it=2" }, found)
     }
 }

@@ -2,6 +2,7 @@ package com.example.ui.maths
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.LocalTextStyle
@@ -45,15 +47,25 @@ import com.example.maths.ComputedValue
 import com.example.maths.NotSupported
 import com.example.maths.Numbers
 import com.example.ui.components.copyText
+import com.example.ui.components.windowHeight
 import kotlinx.coroutines.awaitCancellation
 
-private val EXTRA_KEYS = listOf("sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "log(", "e", "!", "%", "|", ",")
+private val EXTRA_KEYS = listOf("ln(", "log(", "e", "!", "%", "sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "|", ",")
 private val KEYPAD = listOf(
     listOf("(", ")", "√(", "^", "⌫"),
     listOf("7", "8", "9", "÷", "sin("),
     listOf("4", "5", "6", "×", "cos("),
     listOf("1", "2", "3", "−", "tan("),
-    listOf("0", ".", "π", "+", "ln("),
+    listOf("0", ".", "π", "+", "="),
+)
+
+// On a phone held sideways: four rows, so everything is visible at once
+private val LOW_EXTRA_KEYS = listOf("log(", "%", "sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "|", ",")
+private val LOW_KEYPAD = listOf(
+    listOf("7", "8", "9", "÷", "(", ")", "⌫"),
+    listOf("4", "5", "6", "×", "√(", "^", "ln("),
+    listOf("1", "2", "3", "−", "sin(", "cos(", "tan("),
+    listOf("0", ".", "π", "+", "e", "!", "="),
 )
 
 /** The value of what has been typed so far, or null while it is unfinished. */
@@ -76,8 +88,18 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
     val result = remember(input.text, inDegrees) { if (input.text.isBlank()) null else calculate(input.text, inDegrees) }
     val value = result?.getOrNull()
     val hasSum = input.text.any { !it.isDigit() && it != '.' }
+    val room = windowHeight()
+    val low = room < 480.dp
 
     fun press(key: String) {
+        if (key == "=") {
+            finished = true
+            if (value != null && hasSum) {
+                val line = "${input.text.trim()} = ${value.display()}"
+                history = (listOf(line) + history.filterNot { it == line }).take(20)
+            }
+            return
+        }
         input = when {
             key == "⌫" -> if (finished) TextFieldValue("") else input.backspaced()
             // After = a digit starts afresh, an operator carries on with the result
@@ -89,7 +111,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
     }
 
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp, vertical = if (room < 680.dp) 4.dp else 10.dp),
     ) {
         // The keypad below replaces the phone's keyboard, but the cursor and a real keyboard still work
         InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
@@ -101,7 +123,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
                 modifier = Modifier.fillMaxWidth().heightIn(min = 30.dp).semantics { contentDescription = "Calculation" }.testTag("calculator_input"),
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = if (low) 30.dp else 38.dp)) {
             value?.alternate()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Text(
                 when {
@@ -116,26 +138,24 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
             )
         }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ onDegrees(!inDegrees) }, Modifier.testTag("angle_unit")) { Text(if (inDegrees) "Degrees" else "Radians") }
-        TextButton({ input = TextFieldValue(""); finished = false }, enabled = input.text.isNotEmpty()) { Text("Clear") }
-        TextButton({ value?.let { context.copyText(it.display()) } }, enabled = value != null) { Text("Copy") }
-        TextButton(
-            { value?.let { onInsert(if (hasSum) "${input.text.trim()} = ${it.display()}" else it.display()) } },
-            enabled = value != null, modifier = Modifier.testTag("insert_result"),
-        ) { Text("Put on page") }
+    val actions: @Composable () -> Unit = {
+        Action("Put on page", { value?.let { onInsert(if (hasSum) "${input.text.trim()} = ${it.display()}" else it.display()) } }, Modifier.testTag("insert_result"), enabled = value != null)
+        Action("Copy", { value?.let { context.copyText(it.display()) } }, enabled = value != null)
+        Action("Clear", { input = TextFieldValue(""); finished = false }, enabled = input.text.isNotEmpty())
+        Action(if (inDegrees) "Angles: degrees" else "Angles: radians", { onDegrees(!inDegrees) }, Modifier.testTag("angle_unit"))
     }
-    SymbolKeys(EXTRA_KEYS, ::press)
-    for (row in KEYPAD) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (key in row) Key(key, Modifier.weight(1f)) { press(key) }
+    if (low) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            actions()
+            SymbolKeys(LOW_EXTRA_KEYS, ::press, scrolls = false)
         }
+    } else {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { actions() }
+        SymbolKeys(EXTRA_KEYS, ::press)
     }
-    Key("=", Modifier.fillMaxWidth(), strong = true) {
-        finished = true
-        if (value != null && hasSum) {
-            val line = "${input.text.trim()} = ${value.display()}"
-            history = (listOf(line) + history.filterNot { it == line }).take(20)
+    for (row in if (low) LOW_KEYPAD else KEYPAD) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (key in row) Key(key, Modifier.weight(1f).height(if (low) 42.dp else if (room < 680.dp) 40.dp else 48.dp), strong = key == "=") { press(key) }
         }
     }
     if (history.isNotEmpty()) {
@@ -152,12 +172,15 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
 }
 
 @Composable
+private fun Action(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
+    TextButton(onClick, modifier, enabled = enabled) { Text(text, maxLines = 1, softWrap = false) }
+
+@Composable
 private fun Key(key: String, modifier: Modifier, strong: Boolean = false, onClick: () -> Unit) {
     val digit = key.first().isDigit() || key == "."
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(46.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(
                 when {
@@ -171,7 +194,7 @@ private fun Key(key: String, modifier: Modifier, strong: Boolean = false, onClic
             .testTag("key_${if (key == "⌫") "delete" else key.removeSuffix("(").ifEmpty { "open" }}"),
     ) {
         Text(
-            if (key == "(") key else key.removeSuffix("("), style = MaterialTheme.typography.titleLarge,
+            if (key == "(") key else key.removeSuffix("("), style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false,
             color = if (strong) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
         )
     }

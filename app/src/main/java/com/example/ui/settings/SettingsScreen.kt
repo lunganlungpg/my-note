@@ -3,6 +3,7 @@ package com.example.ui.settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -42,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -152,6 +154,12 @@ private fun KeySetup(hasKey: Boolean, test: ConnectionTestUiState, onKey: (Strin
     var others by rememberSaveable { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
     val testing = test is ConnectionTestUiState.Testing
+    val focus = LocalFocusManager.current
+    fun connect() {
+        // Without the keyboard there is room to see what happens
+        focus.clearFocus()
+        if (typed.isNotBlank()) onKey(typed)
+    }
 
     if (!open) {
         ConnectionStatus(test, hint)
@@ -184,8 +192,8 @@ private fun KeySetup(hasKey: Boolean, test: ConnectionTestUiState, onKey: (Strin
                 typed, { typed = it; hint = null }, label = { Text("Or type a key") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (typed.isNotBlank()) onKey(typed) }),
-                trailingIcon = { if (typed.isNotBlank()) TextButton({ onKey(typed) }, enabled = !testing, modifier = Modifier.testTag("connect_key")) { Text("Connect") } },
+                keyboardActions = KeyboardActions(onDone = { connect() }),
+                trailingIcon = { if (typed.isNotBlank()) TextButton(::connect, enabled = !testing, modifier = Modifier.testTag("connect_key")) { Text("Connect") } },
                 modifier = Modifier.fillMaxWidth().testTag("api_key_field"),
             )
             Text(
@@ -258,7 +266,7 @@ private fun ProviderCard(provider: PairedAiProvider, all: List<PairedAiProvider>
             }
             val names = chosen.ifEmpty { listOf(provider.fastModelId) }.joinToString { FreeModelCatalog.friendlyModelName(it) }
             Text(if (chosen.isEmpty()) "Model: automatic ($names)" else "Model: $names", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow {
                 TextButton({ showModels = !showModels }) { Text(if (showModels) "Hide models" else "Choose models") }
                 TextButton({ viewModel.scanModelsForProvider(provider.id) }, enabled = !isChecking) { Text(if (isChecking) "Checking…" else "Check again") }
                 TextButton({ removing = true }) { Text("Remove", color = MaterialTheme.colorScheme.error) }

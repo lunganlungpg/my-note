@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -32,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,7 +129,12 @@ fun PanelHeader(title: String, onClose: () -> Unit, modifier: Modifier = Modifie
     }
 }
 
-/** A row of choices where exactly one is active. Scrolls sideways when it doesn't fit. */
+/**
+ * A row of choices where exactly one is active. Scrolls sideways when it doesn't fit.
+ *
+ * @param inset space at both ends that scrolls along, so the row runs to the edge of its panel.
+ * @param follow scrolls the active choice into view. Not for rows inside a list, which would move too.
+ */
 @Composable
 fun <T> ChoiceRow(
     options: List<T>,
@@ -135,10 +143,14 @@ fun <T> ChoiceRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     tag: ((T) -> String)? = null,
+    inset: Dp = 0.dp,
+    follow: Boolean = false,
 ) {
+    val activeChoice = remember { BringIntoViewRequester() }
+    if (follow) LaunchedEffect(selected) { activeChoice.bringIntoView() }
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = modifier.horizontalScroll(rememberScrollState()),
+        modifier = modifier.horizontalScroll(rememberScrollState()).padding(horizontal = inset),
     ) {
         for (option in options) {
             val active = option == selected
@@ -146,6 +158,7 @@ fun <T> ChoiceRow(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .then(if (tag != null) Modifier.testTag(tag(option)) else Modifier)
+                    .then(if (active) Modifier.bringIntoViewRequester(activeChoice) else Modifier)
                     .heightIn(min = 40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)

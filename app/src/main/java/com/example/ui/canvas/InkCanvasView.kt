@@ -719,7 +719,9 @@ class InkCanvasView(context: Context) : View(context) {
         for (region in model.page.mathRegions.asReversed()) {
             if (region.state != SolveState.PREVIEW && region.state != SolveState.ERROR) continue
             val placed = placed(region, model)
-            if (hypot(at.x - placed.badge.x, at.y - placed.badge.y) < reach) {
+            // The button reaches wide, for fingers, but never over the answer: tapping that keeps it
+            val from = if (region.state == SolveState.PREVIEW) (placed.bounds.right + placed.badge.x - placed.badgeRadius) / 2f else Float.NEGATIVE_INFINITY
+            if (at.x > from && hypot(at.x - placed.badge.x, at.y - placed.badge.y) < reach) {
                 if (region.state == SolveState.PREVIEW) listener.onRetryTapped(region.id) else listener.onAnswerTapped(region.id)
                 return true
             }

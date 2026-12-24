@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.DrawingTool
 import com.example.render.InkPalette
@@ -85,6 +86,8 @@ fun BoxScope.CanvasChrome(
     mathsOpen: Boolean,
     showTitle: Boolean,
     compact: Boolean,
+    /** Smaller on narrow or short screens, so that every tool is in reach. */
+    toolSize: Dp,
     showTools: Boolean,
     aside: StepAside,
 ) {
@@ -107,14 +110,14 @@ fun BoxScope.CanvasChrome(
                 Island(Modifier.stepsAside("more", aside)) { MoreButton(actions) }
             }
             if (showTools) Island(Modifier.align(Alignment.BottomCenter).padding(6.dp).stepsAside("tools", aside)) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp)) { Tools(state, palette, actions, mathsOpen) }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp)) { Tools(state, palette, actions, mathsOpen, toolSize) }
             }
         }
         ChromeLayout.SIDES -> {
             val toolSide = if (toolsOnRight) Alignment.CenterEnd else Alignment.CenterStart
             val otherSide = if (toolsOnRight) Alignment.CenterStart else Alignment.CenterEnd
             Island(Modifier.align(toolSide).padding(6.dp).stepsAside("tools", aside)) {
-                Column(Modifier.verticalScroll(rememberScrollState())) { Tools(state, palette, actions, mathsOpen) }
+                Column(Modifier.verticalScroll(rememberScrollState())) { Tools(state, palette, actions, mathsOpen, toolSize) }
             }
             Island(Modifier.align(otherSide).padding(6.dp).stepsAside("more", aside)) {
                 Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -139,7 +142,7 @@ fun BoxScope.CanvasChrome(
                         }
                     }
                 }
-                Island(Modifier.stepsAside("tools", aside)) { Row(Modifier.padding(horizontal = 2.dp)) { Tools(state, palette, actions, mathsOpen) } }
+                Island(Modifier.stepsAside("tools", aside)) { Row(Modifier.padding(horizontal = 2.dp)) { Tools(state, palette, actions, mathsOpen, toolSize) } }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     Island(Modifier.stepsAside("more", aside)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -221,24 +224,24 @@ private fun PageControls(state: CanvasUiState, actions: ChromeActions, vertical:
 }
 
 @Composable
-private fun Tools(state: CanvasUiState, palette: InkPalette, actions: ChromeActions, mathsOpen: Boolean) {
+private fun Tools(state: CanvasUiState, palette: InkPalette, actions: ChromeActions, mathsOpen: Boolean, size: Dp) {
     val tool = state.activeTool
     val pen = if (tool == DrawingTool.CALLIGRAPHY) DrawingTool.CALLIGRAPHY else DrawingTool.PEN
     ToolButton(
         if (pen == DrawingTool.CALLIGRAPHY) ToolIcons.Calligraphy else ToolIcons.Pen, if (pen == DrawingTool.CALLIGRAPHY) "Calligraphy pen" else "Pen",
-        { actions.tool(pen) }, Modifier.testTag("tool_pen"), selected = tool == pen,
+        { actions.tool(pen) }, Modifier.testTag("tool_pen"), size = size, selected = tool == pen,
         marker = Color(palette.ink(if (pen == DrawingTool.CALLIGRAPHY) state.pen.calligraphyColor else state.pen.penColor)),
     )
     ToolButton(
-        ToolIcons.Highlighter, "Highlighter", { actions.tool(DrawingTool.HIGHLIGHTER) }, Modifier.testTag("tool_highlighter"),
+        ToolIcons.Highlighter, "Highlighter", { actions.tool(DrawingTool.HIGHLIGHTER) }, Modifier.testTag("tool_highlighter"), size = size,
         selected = tool == DrawingTool.HIGHLIGHTER, marker = Color(state.pen.highlighterColor).copy(alpha = 0.95f),
     )
-    ToolButton(ToolIcons.Eraser, "Eraser", { actions.tool(DrawingTool.ERASER) }, Modifier.testTag("tool_eraser"), selected = tool == DrawingTool.ERASER)
-    ToolButton(ToolIcons.Lasso, "Select", { actions.tool(DrawingTool.LASSO) }, Modifier.testTag("tool_lasso"), selected = tool == DrawingTool.LASSO)
-    ToolButton(ToolIcons.Text, "Type text", { actions.tool(DrawingTool.TEXT) }, Modifier.testTag("tool_text"), selected = tool == DrawingTool.TEXT)
-    ToolButton(ToolIcons.Maths, "Maths tools", actions.maths, Modifier.testTag("maths_button"), selected = mathsOpen)
+    ToolButton(ToolIcons.Eraser, "Eraser", { actions.tool(DrawingTool.ERASER) }, Modifier.testTag("tool_eraser"), size = size, selected = tool == DrawingTool.ERASER)
+    ToolButton(ToolIcons.Lasso, "Select", { actions.tool(DrawingTool.LASSO) }, Modifier.testTag("tool_lasso"), size = size, selected = tool == DrawingTool.LASSO)
+    ToolButton(ToolIcons.Text, "Type text", { actions.tool(DrawingTool.TEXT) }, Modifier.testTag("tool_text"), size = size, selected = tool == DrawingTool.TEXT)
+    ToolButton(ToolIcons.Maths, "Maths tools", actions.maths, Modifier.testTag("maths_button"), size = size, selected = mathsOpen)
     ToolButton(
-        ToolIcons.Solve, "Solve this page", actions.solve, Modifier.testTag("solve_page_button"),
+        ToolIcons.Solve, "Solve this page", actions.solve, Modifier.testTag("solve_page_button"), size = size,
         tint = MaterialTheme.colorScheme.primary,
     )
 }

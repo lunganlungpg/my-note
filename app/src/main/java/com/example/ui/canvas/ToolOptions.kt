@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -230,7 +231,7 @@ private fun Thickness(state: CanvasUiState, palette: InkPalette, range: ClosedFl
         Slider(width.coerceIn(range), onChange, valueRange = range, modifier = Modifier.weight(1f).testTag("ink_width"))
         Text(
             String.format(Locale.getDefault(), "%.1f mm", width / PageSpace.REFERENCE_DENSITY * 0.15875f),
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(52.dp),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 52.dp),
         )
     }
 }

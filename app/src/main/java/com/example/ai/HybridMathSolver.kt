@@ -163,7 +163,7 @@ class HybridMathSolver(private val client: AiClient = AiClient()) : MathSolverEn
                 is ModelScanResult.Success -> return AutoPairResult.Success(
                     provider, scan.fastModelId, scan.accuracyModelId, scan.responsiveModels, scan.fastestLatencyMs,
                 )
-                is ModelScanResult.Error -> problem = scan.message
+                is ModelScanResult.Error -> problem = scan.message.replace("Check it in Settings.", "Copy the whole key and paste it again.")
             }
         }
         return AutoPairResult.Error(

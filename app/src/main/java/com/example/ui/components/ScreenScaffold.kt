@@ -26,12 +26,25 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/** Size of the app's window, which is smaller than the screen in split screen. */
+@Composable
+fun windowWidth(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+
+@Composable
+fun windowHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+
+/** Typing on a phone held sideways leaves about 150 dp: only what is being typed should use it. */
+@Composable
+fun isCramped(): Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0 && windowHeight() < 480.dp
 
 /** A full screen with a title bar. Content is centred and never wider than [maxWidth], so it reads well on tablets. */
 @Composable
@@ -53,7 +66,7 @@ fun ScreenScaffold(
     ) {
         // The keyboard makes the screen shorter, so a list scrolls the field you type in into view
         Column(Modifier.widthIn(max = maxWidth).fillMaxSize().imePadding()) {
-            Row(
+            if (!isCramped()) Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 18.dp else 4.dp, end = 4.dp),
             ) {

@@ -126,6 +126,7 @@ class ScreensTest {
 
     @Test fun `every tool fits on a common phone`() = everyToolFits("w411dp-h891dp-port")
     @Test fun `every tool fits on a small phone`() = everyToolFits("w360dp-h592dp-port")
+    @Test fun `every tool fits on a very small phone`() = everyToolFits("w320dp-h533dp-port")
     @Test fun `every tool fits on a phone on its side`() = everyToolFits("w800dp-h360dp-land")
     @Test fun `every tool fits on a foldable`() = everyToolFits("w673dp-h841dp-port")
     @Test fun `every tool fits on a tablet`() = everyToolFits("w800dp-h1280dp-port")
@@ -171,7 +172,7 @@ class ScreensTest {
     private fun showMaths(degrees: Boolean = false) {
         val converter = ConverterController(CoroutineScope(Dispatchers.Main), CurrencyRatesRepository(context)) {}
         compose.setContent {
-            LiveMathsNoteTheme(ThemeMode.DARK) { Column { MathsPanel(converter, degrees, {}, { inserted += it }, {}) } }
+            LiveMathsNoteTheme(ThemeMode.DARK) { Column { MathsPanel(converter, degrees, {}, { inserted += it }, {}, {}) } }
         }
     }
 
@@ -187,6 +188,18 @@ class ScreensTest {
         compose.onNodeWithTag("key_+").performClick()
         compose.onNodeWithTag("key_1").performClick()
         compose.onNodeWithTag("calculator_result").assertTextContains("= 11/6")
+    }
+
+    @Test
+    fun `the whole calculator is visible on a phone on its side`() {
+        RuntimeEnvironment.setQualifiers("w800dp-h360dp-land")
+        val vm = canvasViewModel()
+        showCanvas(vm)
+        compose.onNodeWithTag("maths_button").performClick()
+        for (key in listOf("7", "delete", "0", "=", "tan")) compose.onNodeWithTag("key_$key").assertInside("key $key")
+        for (key in listOf("7", "×", "8", "=")) compose.onNodeWithTag("key_$key").performClick()
+        compose.onNodeWithTag("insert_result").performClick()
+        assertEquals("7×8 = 56", vm.uiState.value.currentPage!!.calligraphyItems.single().text)
     }
 
     @Test

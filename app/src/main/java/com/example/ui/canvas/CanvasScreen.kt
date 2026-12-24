@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,11 +63,13 @@ import com.example.render.InkPalette
 import com.example.ui.components.Island
 import com.example.ui.components.MessageBar
 import com.example.ui.components.PanelHeader
+import com.example.ui.components.PanelPlace
 import com.example.ui.components.RenameDialog
 import com.example.ui.components.ToolButton
 import com.example.ui.components.ToolIcons
 import com.example.ui.components.ToolPanel
 import com.example.ui.components.copyText
+import com.example.ui.components.isCramped
 import com.example.ui.maths.MathsPanel
 import com.example.ui.theme.LocalIsDark
 import com.example.ui.viewmodel.CanvasUiState
@@ -159,6 +162,11 @@ fun CanvasScreen(
         // Room the toolbars take at the bottom, so cards and messages sit above them
         val dock = if (layout == ChromeLayout.PHONE && !toolsHidden) 66.dp else 8.dp
         val sides = if (layout == ChromeLayout.SIDES && !toolsHidden) 68.dp else 8.dp
+        val toolSize = ((if (layout == ChromeLayout.SIDES) maxHeight - 20.dp else maxWidth - 18.dp) / 7).coerceIn(40.dp, 48.dp)
+        // Panels at the side start below the toolbars, so undo and the page buttons stay in reach
+        val sidePanelRoom = PaddingValues(
+            top = if (toolsHidden || maxWidth < 600.dp) 0.dp else when (layout) { ChromeLayout.PHONE -> 56.dp; ChromeLayout.WIDE -> 62.dp; ChromeLayout.SIDES -> 0.dp },
+        )
         val covered = panel != null || state.textDraft != null || graph.isOpen
 
         if (page != null) {
@@ -187,6 +195,7 @@ fun CanvasScreen(
                     mathsOpen = panel == Panel.MATHS,
                     showTitle = showTitle,
                     compact = compact,
+                    toolSize = toolSize,
                     // A tall panel at the bottom covers the tools anyway
                     showTools = layout != ChromeLayout.PHONE || panel == null || panel == Panel.OPTIONS,
                     aside = aside,
@@ -226,7 +235,18 @@ fun CanvasScreen(
 
         ToolPanel(
             panel == Panel.OPTIONS && state.textDraft == null, "Tool options", { panel = null }, tag = "tool_options",
-            sideOnLeft = layout == ChromeLayout.SIDES && !settings.toolbarOnRight, bottomGap = if (toolsHidden) 0.dp else 60.dp,
+            place = when (layout) {
+                ChromeLayout.PHONE -> PanelPlace.BOTTOM
+                ChromeLayout.WIDE -> PanelPlace.TOP
+                ChromeLayout.SIDES -> if (settings.toolbarOnRight) PanelPlace.END else PanelPlace.START
+            },
+            clear = when {
+                toolsHidden -> PaddingValues(0.dp)
+                layout == ChromeLayout.PHONE -> PaddingValues(bottom = 58.dp)
+                layout == ChromeLayout.WIDE -> PaddingValues(top = 62.dp)
+                settings.toolbarOnRight -> PaddingValues(end = 58.dp)
+                else -> PaddingValues(start = 58.dp)
+            },
         ) {
             PanelHeader(toolTitle(state.activeTool), { panel = null })
             ToolOptions(
@@ -248,7 +268,7 @@ fun CanvasScreen(
                 ),
             )
         }
-        ToolPanel(panel == Panel.MORE, "More", { panel = null }, tag = "more_menu") {
+        ToolPanel(panel == Panel.MORE, "More", { panel = null }, tag = "more_menu", clear = sidePanelRoom) {
             PanelHeader("More", { panel = null })
             MoreMenu(
                 state, zoom,
@@ -268,7 +288,7 @@ fun CanvasScreen(
                 ),
             )
         }
-        ToolPanel(panel == Panel.PAGES, "Pages", { panel = null }, tag = "pages_panel", tall = true) {
+        ToolPanel(panel == Panel.PAGES, "Pages", { panel = null }, tag = "pages_panel", tall = true, clear = sidePanelRoom) {
             PanelHeader("Pages", { panel = null })
             PagesGrid(
                 state, fonts, palette,
@@ -279,9 +299,9 @@ fun CanvasScreen(
                 onDelete = viewModel::deletePage,
             )
         }
-        ToolPanel(panel == Panel.MATHS && !graph.isOpen, "Maths tools", { panel = null }, tag = "maths_panel", tall = true) {
-            PanelHeader("Maths tools", { panel = null })
+        ToolPanel(panel == Panel.MATHS && !graph.isOpen, "Maths tools", { panel = null }, tag = "maths_panel", tall = true, clear = sidePanelRoom) {
             MathsPanel(
+                onClose = { panel = null },
                 converter = viewModel.converter,
                 inDegrees = settings.angleInDegrees,
                 onDegrees = { on -> viewModel.updateSettings { it.copy(angleInDegrees = on) } },
@@ -292,7 +312,7 @@ fun CanvasScreen(
                 },
             )
         }
-        ToolPanel(state.textDraft != null, "Text", viewModel::cancelText, tag = "text_editor") {
+        ToolPanel(state.textDraft != null, "Text", viewModel::cancelText, tag = "text_editor", clear = if (isCramped()) PaddingValues(0.dp) else sidePanelRoom) {
             val draft = state.textDraft
             if (draft != null) {
                 PanelHeader(if (draft.itemId == null) "New text" else "Text", viewModel::cancelText)

@@ -558,6 +558,11 @@ class CanvasViewModel(
         solving[regionId] = viewModelScope.launch {
             val page = page(pageId) ?: return@launch
             val before = page.mathRegions.firstOrNull { it.id == regionId } ?: return@launch
+            // Look again now that the pen has rested: two bars may have become an F, or a slash made it "not equal"
+            if (!careful && !wide && !isStillEquals(before, page)) {
+                removeRegion(pageId, regionId)
+                return@launch
+            }
             val cluster = StrokeClusterer.clusterEquation(before.equalsStrokeIds, before.lineHeight, page.strokes, page.mathRegions, DENSITY)
             if (cluster.clusteredStrokeIds.size <= 2) {
                 removeRegion(pageId, regionId)
@@ -579,6 +584,11 @@ class CanvasViewModel(
                 fail(pageId, before, working, "Something went wrong while solving this.")
             }
         }
+    }
+
+    private fun isStillEquals(region: MathRegion, page: NotePageData): Boolean {
+        val zoom = viewports[page.id]?.zoom ?: 1f
+        return listOf(zoom, 1f, 4f).any { EqualsSignDetector.isStillEquals(region.equalsStrokeIds, page.strokes, DENSITY, it) }
     }
 
     private suspend fun askSolver(
