@@ -673,6 +673,16 @@ def part_drawing():
         expect("the font is saved", find(tag="saved_font"))
 
 
+def press(label, wait=1.0):
+    """Taps something by its exact words. Dialogs and menus are windows of their own, where tags aren't visible."""
+    node = wait_for(lambda: next((n for n in nodes() if n.text == label), None), 6)
+    if not node:
+        log("  ! not found:", label)
+        return
+    sh("input tap {} {}".format(*node.center))
+    time.sleep(wait)
+
+
 def pull(pattern):
     """Copies the newest matching file from the phone's Downloads. @return its path here, or None."""
     names = [n for n in sh(f"ls -t /sdcard/Download/").split("\n") if re.search(pattern, n)]
@@ -690,7 +700,7 @@ def part_files():
     tap("more_button", wait=1.0)
     tap("export_pdf_button", wait=1.2)
     shot("90_export")
-    tap("export_save", wait=4.0)
+    press("Save", wait=4.0)
     shot("91_save_dialog")
     tap("button1", wait=4.0)
     pdf = pull(r"\.pdf$")
@@ -700,7 +710,7 @@ def part_files():
 
     back(1.5) if not find(tag="library_screen") else None
     tap("library_menu", wait=1.0)
-    tap("library_backup", wait=4.0)
+    press("Save a backup", wait=4.0)
     tap("button1", wait=4.0)
     shot("92_backup_saved")
     archive = pull(r"\.zip$")
@@ -714,7 +724,7 @@ def part_files():
     tap("note_card_menu", wait=0.8)
     tap(text="Delete", wait=1.2)
     tap("library_menu", wait=1.0)
-    tap("library_restore", wait=4.0)
+    press("Restore a backup", wait=4.0)
     shot("93_open_dialog")
     tap(text=".zip", wait=5.0)
     shot("94_restored")
