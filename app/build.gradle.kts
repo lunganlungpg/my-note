@@ -86,6 +86,9 @@ android {
         it.maxHeapSize = "3g"
         // A hanging test must fail, not block the build for an hour
         it.timeout.set(Duration.ofMinutes(15))
+        // Google's mirror of Maven Central, which limits how often build servers may download from it directly
+        it.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
+        it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
         it.testLogging {
           events("passed", "failed", "skipped")
           exceptionFormat = TestExceptionFormat.FULL
