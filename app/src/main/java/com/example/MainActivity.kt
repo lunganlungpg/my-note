@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.ai.AiEndpoints
 import com.example.calendar.CalendarDateUtil
 import com.example.data.backup.NoteBackup
 import com.example.render.InkPalette
@@ -79,7 +78,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        useTestServer(intent)
+        QaHooks.handle(intent, container, canvas::openLatestNote)
         setContent {
             val settings by canvas.settings.collectAsStateWithLifecycle()
             val dark = isDarkTheme(settings.themeMode)
@@ -100,12 +99,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        useTestServer(intent)
-    }
-
-    /** Only the QA build has a switch for this; see [AiEndpoints]. */
-    private fun useTestServer(intent: Intent?) {
-        if (BuildConfig.ALLOW_TEST_SERVER) intent?.getStringExtra("qa_ai_base")?.let(AiEndpoints::useTestServer)
+        QaHooks.handle(intent, container, canvas::openLatestNote)
     }
 
     override fun onResume() {

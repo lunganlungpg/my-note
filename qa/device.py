@@ -5,7 +5,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-PKG = os.environ.get("QA_PKG", "com.aistudio.livemathsnote.kxmpzr")
+PKG = os.environ.get("QA_PKG", "com.aistudio.livemathsnote.kxmpzr.qa")
 ACTIVITY = f"{PKG}/com.example.MainActivity"
 OUT = os.environ.get("QA_OUT", "qa-out")
 os.makedirs(OUT, exist_ok=True)
@@ -100,8 +100,9 @@ def screen_size():
     return tuple(int(v) for v in match[-1])
 
 
-def launch(wait=5.0):
-    result = sh(f"am start -W -n {ACTIVITY}")
+def launch(wait=3.0, **extras):
+    options = " ".join(f"--es {key} '{value}'" for key, value in extras.items())
+    result = sh(f"am start -W -n {ACTIVITY} {options}")
     time.sleep(wait)
     return result
 
@@ -117,6 +118,37 @@ def foreground():
 
 def line(x1, y1, x2, y2, ms=90, source=""):
     sh(f"input {source} swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} {ms}")
+
+
+def path(points, step_ms=0):
+    """One continuous stroke through several points. Needs Android 11 or later."""
+    (x0, y0), rest = points[0], points[1:]
+    parts = [f"input motionevent DOWN {int(x0)} {int(y0)}"]
+    parts += [f"input motionevent MOVE {int(x)} {int(y)}" for x, y in rest]
+    parts.append(f"input motionevent UP {int(rest[-1][0])} {int(rest[-1][1])}")
+    sh("; ".join(parts), timeout=180)
+
+
+# Digits and signs as straight lines in a 1 × 1 box, enough to look like writing to the app
+SEGMENTS = {
+    "1": [(0.5, 0, 0.5, 1)],
+    "2": [(0, 0.1, 0.6, 0), (0.6, 0, 0.6, 0.45), (0.6, 0.45, 0, 1), (0, 1, 0.7, 1)],
+    "7": [(0, 0, 0.7, 0), (0.7, 0, 0.25, 1)],
+    "8": [(0.35, 0, 0.05, 0.25), (0.05, 0.25, 0.65, 0.75), (0.65, 0.75, 0.35, 1), (0.35, 1, 0.05, 0.75), (0.05, 0.75, 0.65, 0.25), (0.65, 0.25, 0.35, 0)],
+    "+": [(0.05, 0.55, 0.65, 0.55), (0.35, 0.25, 0.35, 0.85)],
+    "x": [(0.1, 0.35, 0.6, 0.85), (0.6, 0.35, 0.1, 0.85)],
+    "=": [(0.05, 0.42, 0.7, 0.42), (0.05, 0.68, 0.7, 0.68)],
+}
+
+
+def draw(text, x, y, size):
+    """Writes text with its top left corner at x, y. @return x after the last letter."""
+    for ch in text:
+        if ch != " ":
+            for x1, y1, x2, y2 in SEGMENTS[ch]:
+                line(x + x1 * size, y + y1 * size, x + x2 * size, y + y2 * size, 70)
+        x += size * (0.5 if ch == " " else 0.95)
+    return x
 
 
 def crash_report(label):
