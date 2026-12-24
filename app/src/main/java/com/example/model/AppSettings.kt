@@ -37,6 +37,8 @@ data class AppSettings(
     val autoCalligraphyEnabled: Boolean = true,
     val activeCalligraphyFontId: String = BuiltinCalligraphyFont.GREAT_VIBES.id,
     val useCalligraphyFontForMath: Boolean = false,
+    /** Font for typed text. */
+    val textFontId: String = BuiltinCalligraphyFont.CAVEAT.id,
     /** Fingers scroll the page and only the pen writes. Switched on by itself the first time a pen is used. */
     val stylusOnlyMode: Boolean = false,
     val stylusSeen: Boolean = false,

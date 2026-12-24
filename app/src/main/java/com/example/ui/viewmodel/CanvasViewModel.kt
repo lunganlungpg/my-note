@@ -154,7 +154,7 @@ class CanvasViewModel(
     private val settingsRepository: EncryptedSettingsRepository,
     private val customFontRepository: CustomHandwritingFontRepository,
     private val mathSolver: MathSolverEngine,
-    saveQueue: PageSaveQueue? = null,
+    private val saveQueue: PageSaveQueue,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
@@ -162,7 +162,6 @@ class CanvasViewModel(
     val graph = GraphController(viewModelScope, mathSolver) { settings.value }
     val converter = ConverterController(viewModelScope, CurrencyRatesRepository(appContext)) { showMessage(it) }
 
-    private val saveQueue = saveQueue ?: PageSaveQueue(noteRepository::savePage, viewModelScope)
     private val _uiState = MutableStateFlow(CanvasUiState(pen = settings.value.pen))
     val uiState: StateFlow<CanvasUiState> = _uiState.asStateFlow()
 
@@ -1030,7 +1029,7 @@ class CanvasViewModel(
     private fun measured(item: CalligraphyItem) = item.copy(bounds = AnswerLayout.placeText(appContext, item, customFonts.value))
 
     fun startText(x: Float, y: Float) = _uiState.update {
-        it.copy(textDraft = TextDraft(null, x, y, "", settings.value.activeCalligraphyFontId, it.pen.penColor, 22f * DENSITY))
+        it.copy(textDraft = TextDraft(null, x, y, "", settings.value.textFontId, it.pen.penColor, 22f * DENSITY))
     }
 
     fun editText(itemId: String) {
@@ -1065,7 +1064,7 @@ class CanvasViewModel(
         )
         remember(page)
         putPage(page.copy(calligraphyItems = if (existing == null) page.calligraphyItems + item else page.calligraphyItems.map { if (it.id == item.id) item else it }))
-        updateSettings { it.copy(activeCalligraphyFontId = draft.fontId) }
+        selectTextFont(draft.fontId)
         _uiState.update { it.copy(reveal = item.bounds) }
     }
 
@@ -1293,8 +1292,17 @@ class CanvasViewModel(
 
     fun selectFont(fontId: String) {
         val isPersonal = fontId.startsWith("drawn:") || fontId.startsWith("ttf:")
-        updateSettings { it.copy(activeCalligraphyFontId = fontId, useCalligraphyFontForMath = isPersonal || it.useCalligraphyFontForMath) }
+        updateSettings {
+            it.copy(
+                activeCalligraphyFontId = fontId,
+                // Your own handwriting is meant for everything; a decorative font only for the calligraphy pen
+                useCalligraphyFontForMath = isPersonal || it.useCalligraphyFontForMath,
+                textFontId = if (isPersonal) fontId else it.textFontId,
+            )
+        }
     }
+
+    fun selectTextFont(fontId: String) = updateSettings { it.copy(textFontId = fontId) }
 
     fun saveDrawnHandwritingFont(existingId: String?, name: String, glyphs: Map<String, List<List<PointF>>>, strokeWeightScale: Float) {
         viewModelScope.launch {
@@ -1322,9 +1330,11 @@ class CanvasViewModel(
         viewModelScope.launch {
             customFontRepository.deleteFont(fontId)
             CalligraphyFontRenderer.forget(fontId)
-            if (settings.value.activeCalligraphyFontId == fontId) {
-                updateSettings { it.copy(activeCalligraphyFontId = BuiltinCalligraphyFont.GREAT_VIBES.id, useCalligraphyFontForMath = false) }
+            val defaults = AppSettings()
+            updateSettings {
+                if (it.activeCalligraphyFontId == fontId) it.copy(activeCalligraphyFontId = defaults.activeCalligraphyFontId, useCalligraphyFontForMath = false) else it
             }
+            if (settings.value.textFontId == fontId) selectTextFont(defaults.textFontId)
         }
     }
 

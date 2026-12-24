@@ -10,7 +10,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -29,6 +29,7 @@ import com.example.ai.ModelScanResult
 import com.example.calligraphy.CustomHandwritingFontRepository
 import com.example.converter.ConverterController
 import com.example.converter.CurrencyRatesRepository
+import com.example.data.PageSaveQueue
 import com.example.data.local.AppDatabase
 import com.example.data.local.EncryptedSettingsRepository
 import com.example.data.local.NoteRepository
@@ -86,7 +87,9 @@ class ScreensTest {
     @After
     fun finish() = db.close()
 
-    private fun canvasViewModel() = CanvasViewModel(context, notes, settings, CustomHandwritingFontRepository(context), NoAi)
+    private fun canvasViewModel() = CanvasViewModel(
+        context, notes, settings, CustomHandwritingFontRepository(context), NoAi, PageSaveQueue(notes::savePage, CoroutineScope(Dispatchers.Default)),
+    )
 
     private fun showCanvas(vm: CanvasViewModel) {
         compose.setContent {

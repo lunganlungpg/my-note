@@ -1,31 +1,21 @@
 name: Emulator QA
 
 # Uses the app on real Android systems. It takes a while, so it runs when asked:
-# by hand, for a version tag, or for a commit whose message contains [emulator].
+# by hand, or for a commit whose message contains [emulator].
 on:
   push:
     branches: ['**']
   workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: emulator-qa-${{ github.ref }}
-  cancel-in-progress: true
+  contents: read
 
 jobs:
-  emulator:
+  build:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emulator]')
-    name: Android ${{ matrix.api }}
+    name: Build
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6 }
-          - { api: 24, target: default, arch: x86, profile: pixel }
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -39,17 +29,44 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
+      - name: Build the qa version
+        run: |
+          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          ./gradlew :app:assembleQa --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-apk
+          path: app/build/outputs/apk/qa/app-qa.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  emulator:
+    needs: build
+    name: Android ${{ matrix.api }}, ${{ matrix.parts }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'first_use solving tools' }
+          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'maths other_screens' }
+          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'looks' }
+          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'safety' }
+          - { api: 24, target: default, arch: x86, profile: pixel, parts: 'first_use solving tools' }
+          - { api: 24, target: default, arch: x86, profile: pixel, parts: 'maths other_screens safety' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-apk
       - name: Allow hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Build
-        run: |
-          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
-            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          ./gradlew :app:assembleQa --console=plain
-          pip install --quiet -r qa/requirements.txt pillow
+          pip install --quiet -r qa/requirements.txt
       - name: Use the app
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -62,9 +79,9 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            adb install -r app/build/outputs/apk/qa/app-qa.apk
-            cd qa && QA_OUT=../qa-out python3 walkthrough.py
-      - name: Publish screenshots to a scratch branch
+            adb install -r app-qa.apk
+            cd qa && QA_OUT=../qa-out python3 walkthrough.py ${{ matrix.parts }}
+      - name: Shrink the screenshots
         if: always()
         run: |
           mkdir -p qa-out && python3 - <<'PY'
@@ -79,5 +96,25 @@ jobs:
               im.resize((int(im.width * scale), int(im.height * scale)), Image.LANCZOS).save(path[:-4] + '.jpg', quality=84)
               os.remove(path)
           PY
-          cd qa-out && git init -q -b out && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A && git commit -q -m "qa output" && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "HEAD:refs/heads/qa-output/api${{ matrix.api }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api${{ matrix.api }}-${{ strategy.job-index }}
+          path: qa-out/
+          retention-days: 7
+
+  publish:
+    needs: emulator
+    if: always() && needs.build.result != 'skipped' && needs.emulator.result != 'skipped'
+    name: Publish screenshots to a scratch branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: api*
+          path: out
+      - run: |
+          cd out && git init -q -b out && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "qa output" && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "HEAD:refs/heads/qa-output"

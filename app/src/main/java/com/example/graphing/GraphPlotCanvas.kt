@@ -217,7 +217,8 @@ fun GraphPlotCanvas(
         ) {
             val w = size.width
             val h = size.height
-            if (w <= 4f || h <= 4f) return@Canvas
+            // With the keyboard open on a small screen there may be no room for a plot
+            if (w < 64f * density || h < 48f * density) return@Canvas
 
             val bounds = GraphViewportMath.computeVisibleBounds(viewport, w, h)
             val majorStep = GraphViewportMath.computeNiceGridStep(bounds.width, w, targetSpacingPx = 86f * density / 2f)

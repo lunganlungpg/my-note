@@ -76,6 +76,7 @@ class ToolOptionActions(
     val setEraserSize: (Float) -> Unit,
     val setAutoText: (Boolean) -> Unit,
     val setFont: (String) -> Unit,
+    val setTextFont: (String) -> Unit,
     val openFontStudio: () -> Unit,
     val selectAll: () -> Unit,
     val paste: () -> Unit,
@@ -139,7 +140,7 @@ fun ColumnScope.ToolOptions(
                     style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Colors(PenColorSwatches + state.pen.customColors, state.pen.penColor, palette, actions)
-                FontRow(settings.activeCalligraphyFontId, fonts, actions.setFont)
+                FontRow(settings.textFontId, fonts, actions.setTextFont)
             }
         }
     }

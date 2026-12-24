@@ -3,6 +3,8 @@ package com.example
 import android.content.Intent
 import android.util.Log
 import com.example.ai.AiEndpoints
+import com.example.model.AiProviderType
+import com.example.model.PairedAiProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -13,6 +15,10 @@ internal object QaHooks {
     fun handle(intent: Intent?, container: AppContainer, onRestored: () -> Unit) {
         if (!BuildConfig.ALLOW_TEST_SERVER || intent == null) return
         intent.getStringExtra("qa_ai_base")?.let(AiEndpoints::useTestServer)
+        intent.getStringExtra("qa_key")?.let { key ->
+            val provider = PairedAiProvider("qa", AiProviderType.GOOGLE_GEMINI, key, modelsCheckedAt = System.currentTimeMillis())
+            container.settings.updateSettings { it.copy(pairedProviders = listOf(provider), activeProviderId = provider.id) }
+        }
         intent.getStringExtra("qa_backup")?.let { address ->
             container.scope.launch(Dispatchers.IO) {
                 runCatching { URL(address).openStream().use { container.backup.read(it) } }

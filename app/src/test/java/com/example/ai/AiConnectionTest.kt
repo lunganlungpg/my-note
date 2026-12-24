@@ -54,7 +54,8 @@ class AiConnectionTest {
     @After
     fun stop() {
         AiEndpoints.useTestServer(null)
-        server.shutdown()
+        // A reply that was still being held back makes this complain
+        runCatching { server.shutdown() }
     }
 
     private fun gemini(text: String) = MockResponse().setBody(

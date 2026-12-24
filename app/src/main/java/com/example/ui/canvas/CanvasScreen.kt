@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -184,6 +185,8 @@ fun CanvasScreen(
                     mathsOpen = panel == Panel.MATHS,
                     showTitle = showTitle,
                     compact = compact,
+                    // A tall panel at the bottom covers the tools anyway
+                    showTools = layout != ChromeLayout.PHONE || panel == null || panel == Panel.OPTIONS,
                     aside = aside,
                     actions = ChromeActions(
                         back = onOpenLibrary,
@@ -218,7 +221,10 @@ fun CanvasScreen(
             )
         }
 
-        ToolPanel(panel == Panel.OPTIONS && state.textDraft == null, "Tool options", { panel = null }, tag = "tool_options", sideOnLeft = layout == ChromeLayout.SIDES && !settings.toolbarOnRight) {
+        ToolPanel(
+            panel == Panel.OPTIONS && state.textDraft == null, "Tool options", { panel = null }, tag = "tool_options",
+            sideOnLeft = layout == ChromeLayout.SIDES && !settings.toolbarOnRight, bottomGap = if (toolsHidden) 0.dp else 60.dp,
+        ) {
             PanelHeader(toolTitle(state.activeTool), { panel = null })
             ToolOptions(
                 state, settings, customFonts, palette,
@@ -231,6 +237,7 @@ fun CanvasScreen(
                     setEraserSize = viewModel::setEraserSize,
                     setAutoText = { on -> viewModel.updateSettings { it.copy(autoCalligraphyEnabled = on) } },
                     setFont = viewModel::selectFont,
+                    setTextFont = viewModel::selectTextFont,
                     openFontStudio = { panel = null; onOpenFontStudio() },
                     selectAll = { panel = null; viewModel.selectAll() },
                     paste = { panel = null; viewModel.paste() },
@@ -390,12 +397,17 @@ private fun describe(page: NotePageData, state: CanvasUiState): String = buildSt
 @Composable
 private fun FullScreenWhile(active: Boolean) {
     val window = LocalActivity.current?.window ?: return
-    DisposableEffect(window, active) {
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (active) {
+    val controller = remember(window) { WindowCompat.getInsetsController(window, window.decorView) }
+    // Before Android 11 the bars come back for good after the keyboard or a dialog was open, so hide them again
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(controller, active, focused, typing) {
+        if (active && focused && !typing) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
+    }
+    DisposableEffect(controller, active) {
         onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
     }
 }

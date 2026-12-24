@@ -78,7 +78,7 @@ fun SymbolKeys(keys: List<String>, onKey: (String) -> Unit, modifier: Modifier =
                     .clickable(role = Role.Button) { onKey(key) }
                     .semantics { contentDescription = spoken(key) }
                     .padding(horizontal = 10.dp),
-            ) { Text(key.removeSuffix("("), style = MaterialTheme.typography.titleMedium) }
+            ) { Text(if (key == "(") key else key.removeSuffix("("), style = MaterialTheme.typography.titleMedium) }
         }
     }
 }

@@ -116,11 +116,13 @@ fun GraphingCalculatorOverlay(
         BoxWithConstraints(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
                 .pointerInput(Unit) { detectTapGestures { } }
-                .testTag("graphing_calculator_overlay"),
+                .testTag("graphing_calculator_overlay")
+                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)),
         ) {
             val beside = maxWidth >= 600.dp
             val paneWidth = if (maxWidth >= 900.dp) 380.dp else 310.dp
-            val paneHeight = maxHeight * 0.46f
+            // Measured without the keyboard, so typing leaves room for both
+            val paneHeight = maxHeight * 0.52f
             val plot: @Composable (Modifier) -> Unit = { plotModifier ->
                 GraphPlotCanvas(
                     equations = uiState.equations,
@@ -137,14 +139,13 @@ fun GraphingCalculatorOverlay(
                     modifier = plotModifier,
                 )
             }
-            val insets = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime))
             if (beside) {
-                Row(insets.fillMaxSize()) {
+                Row(Modifier.fillMaxSize()) {
                     plot(Modifier.weight(1f).fillMaxHeight())
                     EquationsPane(uiState, controller, hasPairedAi, hasCanvasInk, onPlotFromCanvasPage, onOpenSettings, Modifier.width(paneWidth).fillMaxHeight())
                 }
             } else {
-                Column(insets.fillMaxSize()) {
+                Column(Modifier.fillMaxSize()) {
                     plot(Modifier.weight(1f).fillMaxWidth())
                     EquationsPane(uiState, controller, hasPairedAi, hasCanvasInk, onPlotFromCanvasPage, onOpenSettings, Modifier.fillMaxWidth().heightIn(max = paneHeight))
                 }

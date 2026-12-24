@@ -82,6 +82,7 @@ class EncryptedSettingsRepository(context: Context) {
             autoCalligraphyEnabled = prefs.getBoolean("auto_calligraphy_v4", defaults.autoCalligraphyEnabled),
             activeCalligraphyFontId = prefs.getString("active_calligraphy_font_v4", null) ?: defaults.activeCalligraphyFontId,
             useCalligraphyFontForMath = prefs.getBoolean("use_calligraphy_for_math_v4", defaults.useCalligraphyFontForMath),
+            textFontId = prefs.getString("text_font", null) ?: defaults.textFontId,
             stylusOnlyMode = prefs.getBoolean("stylus_only_mode_v4", defaults.stylusOnlyMode),
             stylusSeen = prefs.getBoolean("stylus_seen", defaults.stylusSeen),
             pressureEnabled = prefs.getBoolean("pressure", defaults.pressureEnabled),
@@ -120,6 +121,7 @@ class EncryptedSettingsRepository(context: Context) {
             .putBoolean("auto_calligraphy_v4", s.autoCalligraphyEnabled)
             .putString("active_calligraphy_font_v4", s.activeCalligraphyFontId)
             .putBoolean("use_calligraphy_for_math_v4", s.useCalligraphyFontForMath)
+            .putString("text_font", s.textFontId)
             .putBoolean("stylus_only_mode_v4", s.stylusOnlyMode)
             .putBoolean("stylus_seen", s.stylusSeen)
             .putBoolean("pressure", s.pressureEnabled)

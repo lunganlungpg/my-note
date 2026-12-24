@@ -19,10 +19,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
 import com.example.model.NotePageData
 import com.example.model.PaperStyle
 import com.example.render.InkPalette
@@ -44,17 +43,16 @@ fun InkCanvas(
     modifier: Modifier = Modifier,
 ) {
     AndroidView(
-        factory = { context -> InkCanvasView(context).also(onViewReady) },
+        factory = { context -> InkCanvasView(context).apply { id = R.id.math_ink_canvas }.also(onViewReady) },
         update = { view ->
+            // Compose semantics don't reach an embedded view, so the description is set on the view itself
+            if (view.contentDescription != description) view.contentDescription = description
             view.listener = listener
             view.setContentInsets(insets.left, insets.top, insets.right, insets.bottom)
             view.show(model)
         },
         onRelease = { it.release() },
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("math_ink_canvas")
-            .semantics { contentDescription = description },
+        modifier = modifier.fillMaxSize().testTag("math_ink_canvas"),
     )
 }
 

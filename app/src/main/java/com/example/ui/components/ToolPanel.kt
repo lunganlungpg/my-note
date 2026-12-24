@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -50,6 +51,8 @@ fun ToolPanel(
     tag: String = "tool_panel",
     tall: Boolean = false,
     sideOnLeft: Boolean = false,
+    /** Keeps toolbars below a bottom panel in reach. */
+    bottomGap: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onClose)
@@ -62,7 +65,7 @@ fun ToolPanel(
             exit = fadeOut() + if (beside) slideOutHorizontally { if (sideOnLeft) -it / 3 else it / 3 } else slideOutVertically { it / 3 },
             modifier = Modifier.align(if (beside) (if (sideOnLeft) Alignment.CenterStart else Alignment.CenterEnd) else Alignment.BottomCenter),
         ) {
-            Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)).padding(8.dp)) {
+            Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)).padding(8.dp).padding(bottom = if (beside) 0.dp else bottomGap)) {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface,

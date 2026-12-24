@@ -85,6 +85,7 @@ fun BoxScope.CanvasChrome(
     mathsOpen: Boolean,
     showTitle: Boolean,
     compact: Boolean,
+    showTools: Boolean,
     aside: StepAside,
 ) {
     when (layout) {
@@ -105,7 +106,7 @@ fun BoxScope.CanvasChrome(
                 Island(Modifier.stepsAside("undo", aside)) { Row { UndoRedo(state, actions) } }
                 Island(Modifier.stepsAside("more", aside)) { MoreButton(actions) }
             }
-            Island(Modifier.align(Alignment.BottomCenter).padding(6.dp).stepsAside("tools", aside)) {
+            if (showTools) Island(Modifier.align(Alignment.BottomCenter).padding(6.dp).stepsAside("tools", aside)) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp)) { Tools(state, palette, actions, mathsOpen) }
             }
         }

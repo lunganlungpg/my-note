@@ -12,6 +12,7 @@ import com.example.ai.MathSolveResult
 import com.example.ai.MathSolverEngine
 import com.example.ai.ModelScanResult
 import com.example.calligraphy.CustomHandwritingFontRepository
+import com.example.data.PageSaveQueue
 import com.example.data.local.AppDatabase
 import com.example.data.local.EncryptedSettingsRepository
 import com.example.data.local.NoteRepository
@@ -24,6 +25,8 @@ import com.example.model.Point
 import com.example.model.SolveState
 import com.example.ui.viewmodel.CanvasViewModel
 import com.example.ui.viewmodel.MessageAction
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -76,7 +79,9 @@ class CanvasViewModelTest {
         waitFor("the note to open") { vm.uiState.value.isLoaded }
     }
 
-    private fun newViewModel() = CanvasViewModel(context, notes, settings, CustomHandwritingFontRepository(context), solver)
+    private fun newViewModel() = CanvasViewModel(
+        context, notes, settings, CustomHandwritingFontRepository(context), solver, PageSaveQueue(notes::savePage, CoroutineScope(Dispatchers.Default)),
+    )
 
     @After
     fun stop() {

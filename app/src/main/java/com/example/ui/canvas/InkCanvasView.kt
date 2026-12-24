@@ -98,6 +98,10 @@ class InkCanvasView(context: Context) : View(context) {
 
     var listener: CanvasListener = object : CanvasListener {}
 
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
+
     private val density = resources.displayMetrics.density
     private val baseScale = PageSpace.baseScale(density)
     private val painter = ElementPainter(context)

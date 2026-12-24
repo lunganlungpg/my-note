@@ -14,7 +14,7 @@ import ink
 from device import *  # noqa: F401,F403
 
 API = int(sh("getprop ro.build.version.sdk").strip() or 0)
-PART = sys.argv[1] if len(sys.argv) > 1 else "all"
+PARTS = sys.argv[1:]
 W, H = screen_size()
 KEY = "AIzaSyFAKEKEYFORTESTS0123456789"
 results = []
@@ -60,7 +60,13 @@ def hide_keyboard():
 
 def restore(notes):
     fake_ai.files["/qa/notes.zip"] = ink.backup(notes)
-    launch(3.5, qa_ai_base=fake_ai.BASE, qa_backup=f"{fake_ai.BASE}/qa/notes.zip")
+    launch(4, qa_ai_base=fake_ai.BASE, qa_key=KEY, qa_backup=f"{fake_ai.BASE}/qa/notes.zip")
+
+
+def ready():
+    """Starts the app with a key, for the parts that aren't about setting it up."""
+    if not find(tag="math_ink_canvas"):
+        launch(4, qa_ai_base=fake_ai.BASE, qa_key=KEY)
 
 
 def wm(size=None, density=None, rotation=0, wait=3.0):
@@ -127,8 +133,10 @@ def part_first_use():
     shot("02_settings")
     tap("api_key_field")
     type_text("AIzaSyWRONG000000000000BAD")
-    tap("connect_key", wait=3)
-    hide_keyboard()
+    tap("connect_key", wait=0.6)
+    shot("03_trying")
+    time.sleep(2.5)
+    log("requests so far:", fake_ai.log)
     expect("a wrong key is explained", wait_for(lambda: find(tag="key_error")))
     shot("03_wrong_key")
     tap("api_key_field")
@@ -144,6 +152,7 @@ def part_first_use():
 
 def part_solving():
     log("== solving")
+    ready()
     size = W * 0.075
     top = H * 0.2
     fake_ai.answers.append({"read_as": "7*8", "answer_text": "56"})
@@ -166,7 +175,8 @@ def part_solving():
     expect("a wrong AI answer is corrected on the phone", wait_for(lambda: "84" in page_text()), page_text())
     expect("the wrong value is gone", "82" not in page_text(), page_text())
 
-    fake_ai.answers.extend([503, {"read_as": "7+8", "answer_text": "15"}])
+    # One retry for the same model, then the next model
+    fake_ai.answers.extend([503, 503, {"read_as": "7+8", "answer_text": "15"}])
     draw("7 + 8 =", W * 0.08, top + size * 4.4, size)
     expect("another model steps in when one is busy", wait_for(lambda: "15" in page_text(), 20), page_text())
     shot("08_three_answers")
@@ -192,6 +202,7 @@ def part_solving():
 
 def part_tools():
     log("== tools")
+    ready()
     tap("tool_pen")
     if not find(tag="tool_options"):
         tap("tool_pen")
@@ -245,6 +256,7 @@ def part_tools():
 
 def part_maths():
     log("== maths tools")
+    ready()
     tap("maths_button", wait=1.2)
     for key in ("1", "÷", "2", "+", "1", "÷", "3"):
         tap(f"key_{key}", wait=0.15)
@@ -306,6 +318,14 @@ def part_maths():
 
 def part_other_screens():
     log("== other screens")
+    ready()
+    if "Pythagoras" not in page_text():
+        tap("tool_text")
+        sh(f"input tap {int(W * 0.12)} {int(H * 0.5)}")
+        time.sleep(1.2)
+        type_text("Pythagoras")
+        tap("text_save")
+        tap("tool_pen")
     back(1.5)
     expect("Back from the page opens the library", find(tag="library_screen"))
     shot("30_library")
@@ -461,18 +481,20 @@ def run(name, part):
 
 fake_ai.start()
 adb("logcat", "-c")
+# Android explains full screen once per phone, on top of whichever app is first; that has been seen before here
+sh("settings put secure immersive_mode_confirmations confirmed")
 log("device", W, H, "android", API, sh("wm density").strip())
 parts = {
     "first_use": part_first_use, "solving": part_solving, "tools": part_tools, "maths": part_maths,
     "other_screens": part_other_screens, "looks": part_looks, "safety": part_safety,
 }
 for name, part in parts.items():
-    if PART in ("all", name):
+    if not PARTS or name in PARTS:
         run(name, part)
 wm()
 bad = [name for ok, name in results if not ok]
 log(f"\n{len(results) - len(bad)} of {len(results)} checks passed")
 log("requests to the AI:", json.dumps(fake_ai.log[-60:]))
-with open(os.path.join(OUT, "report.txt"), "w") as handle:
+with open(os.path.join(OUT, "report.txt"), "a") as handle:
     handle.write("\n".join(("ok    " if ok else "FAIL  ") + name for ok, name in results) + "\n")
 sys.exit(1 if bad else 0)
