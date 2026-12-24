@@ -21,7 +21,7 @@ They run on every push and need no phone. The maths tests check properties rathe
 | Screens | every tool is inside the window and big enough to tap on seven window sizes |
 | Whole app | opens and goes everywhere on five window sizes, in the dark and with large text |
 
-The last one, `WholeAppTest`, also draws every place it visits into `app/build/looks`, with notes from [`qa/samples.py`](../qa/samples.py). That is the quickest way to see a change in the design, and where the pictures in the README come from.
+The last one, `WholeAppTest`, also draws every place it visits into `app/build/looks`, with notes from [`qa/samples.py`](../qa/samples.py). That is the quickest way to see a change in the design.
 
 ## On real Android systems
 
@@ -46,6 +46,7 @@ cd qa && python walkthrough.py            # or only some parts: python walkthrou
 | `files` | PDF and backup through Android's own dialogs, and restoring |
 | `looks`, `sizes` | dark, sideways, large text; small phone, tablet, foldable, split screen |
 | `motion` | short films of everything that moves |
+| `pictures` | the screenshots in the README, framed by [`docs/images/pictures.py`](images/pictures.py) |
 | `safety` | killing the app, a page with 1,500 strokes, time per frame |
 | `monkey` | 10,500 random actions |
 

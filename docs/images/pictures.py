@@ -1,14 +1,14 @@
-"""Makes the framed pictures on the project page from those that WholeAppTest draws.
+"""Makes the framed pictures on the project page from screenshots of a real Android system.
 
     pip install pillow
-    ./gradlew :app:testDebugUnitTest --tests '*WholeAppTest*'
-    python docs/images/pictures.py app/build/looks docs/images
+    (cd qa && python walkthrough.py pictures)
+    python docs/images/pictures.py qa/qa-out docs/images
 """
 import sys
 from pathlib import Path
 from PIL import Image, ImageDraw
 
-LOOKS, OUT = Path(sys.argv[1]), Path(sys.argv[2])
+SHOTS, OUT = Path(sys.argv[1]), Path(sys.argv[2])
 INK = (38, 42, 52, 255)
 
 
@@ -33,14 +33,14 @@ def framed(path, width, corner, edge):
 
 
 OUT.mkdir(parents=True, exist_ok=True)
-for name, source, width, corner, edge in (
-    ("page", "phone_01_page", 540, 40, 9),
-    ("theorem", "theorem_01_page", 540, 40, 9),
-    ("notes", "phone_06_notes", 540, 40, 9),
-    ("maths", "phone_03_calculator", 540, 40, 9),
-    ("tablet", "wide_03_calculator", 1500, 34, 14),
+for name, width, corner, edge in (
+    ("page", 540, 40, 9),
+    ("theorem", 540, 40, 9),
+    ("notes", 540, 40, 9),
+    ("maths", 540, 40, 9),
+    ("tablet", 1500, 34, 14),
 ):
-    picture = framed(LOOKS / f"{source}.png", width, corner, edge)
+    picture = framed(SHOTS / f"readme_{name}.png", width, corner, edge)
     target = OUT / f"{name}.png"
     picture.save(target, optimize=True)
     print(name, picture.size, round(target.stat().st_size / 1024), "KB")

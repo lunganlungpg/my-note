@@ -601,17 +601,41 @@ def part_sizes():
     wm("1600x2560", 320)
     look("52_tablet", "maths", "pen", "pages", "library", "settings")
     wm("1600x2560", 320, rotation=1)
-    fresh()
-    tap("maths_button", wait=1.2)
-    for key in ("1", "÷", "2", "+", "1", "÷", "3"):
-        tap(f"key_{key}", wait=0.1)
-    time.sleep(1.5)
-    shot("readme_tablet")
     look("53_tablet_landscape", "maths", "pen", "graph", "library", "calendar", "assistant")
     wm("1812x2176", 420)
     look("54_foldable", "maths", "pen", "library")
     wm("1080x1100", 420)
     look("55_split_screen", "maths", "pen", "library")
+    wm()
+
+
+def part_pictures():
+    """The pictures on the project page, for docs/images/pictures.py."""
+    log("== pictures")
+    restore(samples.library())
+
+    def calculate():
+        tap("maths_button", wait=1.2)
+        for key in ("1", "÷", "2", "+", "1", "÷", "3"):
+            tap(f"key_{key}", wait=0.1)
+        time.sleep(1.5)
+
+    time.sleep(1.5)
+    shot("readme_page")
+    calculate()
+    shot("readme_maths")
+    back()
+    tap("open_library_button", wait=3.0)
+    shot("readme_notes")
+    tap(text="Theorems", wait=3.0)
+    shot("readme_theorem")
+    expect("the theorem is open", "Pythagoras" in page_text(), page_text())
+    tap("open_library_button", wait=1.5)
+    tap(text="Homework", wait=1.0)
+    wm("1600x2560", 320, rotation=1)
+    fresh()
+    calculate()
+    shot("readme_tablet")
     wm()
 
 
@@ -861,7 +885,7 @@ log("device", W, H, "android", API, sh("wm density").strip())
 parts = {
     "first_use": part_first_use, "solving": part_solving, "tools": part_tools, "maths": part_maths,
     "other_screens": part_other_screens, "looks": part_looks, "sizes": part_sizes, "safety": part_safety, "monkey": part_monkey,
-    "drawing": part_drawing, "files": part_files, "motion": part_motion,
+    "drawing": part_drawing, "files": part_files, "motion": part_motion, "pictures": part_pictures,
 }
 for name, part in parts.items():
     if not PARTS or name in PARTS:
