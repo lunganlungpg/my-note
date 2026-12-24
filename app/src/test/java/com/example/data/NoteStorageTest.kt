@@ -226,6 +226,12 @@ class NoteStorageTest {
         assertThrows(BackupFormatException::class.java) { runBlocking { backup.read(ByteArrayInputStream("not a zip".toByteArray())) } }
     }
 
+    @Test
+    fun `the backup isn't named like an archive, which the file dialog of Android 7 opens like a folder`() {
+        assertEquals("LiveMathsNote-2026-12-24.backup", NoteBackup.suggestedFileName("2026-12-24"))
+        assertEquals("application/octet-stream", NoteBackup.MIME_TYPE)
+    }
+
     // --- The save queue ---
 
     @Test

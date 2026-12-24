@@ -242,11 +242,11 @@ private fun Screens(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let { library.saveBackup(context, it) } }
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NoteBackup.MIME_TYPE)) { uri -> uri?.let { library.saveBackup(context, it) } }
     val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { library.restoreBackup(context, it) } }
     val noFilesApp = "This device has no app for choosing files."
     val onSaveBackup = { runCatching { saveBackup.launch(NoteBackup.suggestedFileName(CalendarDateUtil.todayKey())) }.onFailure { library.say(noFilesApp) }; Unit }
-    val onRestoreBackup = { runCatching { openBackup.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }.onFailure { library.say(noFilesApp) }; Unit }
+    val onRestoreBackup = { runCatching { openBackup.launch(arrayOf("*/*")) }.onFailure { library.say(noFilesApp) }; Unit }
 
     LaunchedEffect(current) {
         onCanvasOpen(current == Screen.CANVAS)
