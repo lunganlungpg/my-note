@@ -4,6 +4,7 @@ name: Emulator QA
 # by hand, or for a commit whose message contains
 #   [emulator]                  everything
 #   [emulator: drawing files]   only these parts, on every Android version
+#   [emulator 24: files]        only these parts, on the Android version with this API level
 #   [signed]                    the signed APK from the branch signed-apk/v<version>, as it will be published
 #   [looks]                     no emulator: only pictures of every screen, drawn by WholeAppTest
 on:
@@ -36,7 +37,7 @@ jobs:
           import json, os, re
           message = os.environ["MESSAGE"]
           signed = "[signed]" in message
-          chosen = re.search(r"\[emulator: ([a-z_ ]+)\]", message)
+          chosen = re.search(r"\[emulator(?: (\d+))?: ([a-z_ ]+)\]", message)
           full = {
               24: ["first_use solving tools", "maths other_screens safety", "monkey", "drawing files"],
               29: ["first_use solving tools safety", "maths other_screens looks", "drawing files"],
@@ -46,7 +47,7 @@ jobs:
           if signed:
               full = {api: ["maths tools drawing"] for api in full}
           elif chosen:
-              full = {api: [chosen[1]] for api in full}
+              full = {api: [chosen[2]] for api in full if chosen[1] in (None, str(api))}
           phone = {24: ("default", "x86", "pixel"), 29: ("default", "x86_64", "pixel_3a"), 34: ("google_apis", "x86_64", "pixel_6"), 36: ("google_apis", "x86_64", "pixel_6")}
           jobs = [dict(zip(("target", "arch", "profile"), phone[api]), api=api, parts=parts) for api, all_parts in full.items() for parts in all_parts]
           print("jobs=" + json.dumps(jobs))

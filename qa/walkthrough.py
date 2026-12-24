@@ -705,10 +705,11 @@ def part_drawing():
     tap("tool_pen")
     back(1.2)
     tap("library_settings", wait=1.4)
-    for _ in range(4):
-        if find(tag="open_font_studio"):
+    for _ in range(6):
+        row = find(tag="open_font_studio")
+        if row and H * 0.25 < row.center[1] < H * 0.8:
             break
-        line(W * 0.5, H * 0.8, W * 0.5, H * 0.3, 300); time.sleep(1.5)
+        line(W * 0.5, H * 0.75, W * 0.5, H * 0.5, 500); time.sleep(1.2)
     tap("open_font_studio", wait=1.5)
     shot("63_fonts")
     tap("draw_new_font", wait=1.2)
@@ -767,12 +768,18 @@ def part_files():
     press("Save", wait=4.0)
     choose_downloads()
     shot("91_save_dialog")
-    tap("button1", wait=4.0)
+    tap("button1", wait=0.7)
+    if API < 26:
+        show("save_tapped", 700)
+        log("button:", find(tag="button1") and find(tag="button1").box, "keyboard:", keyboard_is_open(), sh("dumpsys activity activities | grep mResumedActivity"))
+        tap("button1", quiet=True, wait=0.7)
+        show("save_tapped_again", 700)
+    time.sleep(3.5)
     pdf = pull(r"\.pdf$")
     data = open(pdf, "rb").read() if pdf else b""
     if not expect("a PDF is saved", data.startswith(b"%PDF") and len(data) > 5_000, f"{pdf} {len(data)} bytes"):
         log(sh("ls -ld /sdcard /sdcard/Download; ls -l /sdcard/Download; df /sdcard"))
-        log(sh("logcat -d -v brief | grep -iE 'documents|downloadstorage|SaveFragment|provider' | tail -25"))
+        log(sh("logcat -d -v time | grep -v AccessibilityNodeInfo | grep -iE 'documents|download|SaveFragment|provider|ActivityManager' | tail -30"))
     expect("the app says so", find(text="Saved") or find(tag="math_ink_canvas"))
 
     back(1.5) if not find(tag="library_screen") else None
