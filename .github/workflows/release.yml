@@ -65,6 +65,14 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Keep the simulated Android system for the tests
+        uses: actions/cache@v4
+        if: steps.signing.outputs.where == 'here'
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('**/libs.versions.toml') }}
+          restore-keys: robolectric-
+
       - name: Test, build and sign
         if: steps.signing.outputs.where == 'here'
         env:
