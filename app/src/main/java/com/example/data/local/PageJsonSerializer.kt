@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.graphics.PointF
 import android.graphics.RectF
+import com.example.model.AiNote
 import com.example.model.CalligraphyItem
 import com.example.model.MathRegion
 import com.example.model.Point
@@ -56,6 +57,12 @@ data class MathRegionDto(
     val frameRight: Float? = null,
     val expression: String? = null,
     val checkedOnDevice: Boolean = false,
+    val noteText: String? = null,
+    val noteLeft: Float = 0f,
+    val noteTop: Float = 0f,
+    val noteWidth: Float = 0f,
+    val noteHeight: Float = 0f,
+    val noteStep: Float = 0f,
 )
 
 @JsonClass(generateAdapter = true)
@@ -130,6 +137,12 @@ class PageJsonSerializer {
                 frameRight = r.frameRight,
                 expression = r.expression,
                 checkedOnDevice = r.checkedOnDevice,
+                noteText = r.note?.text,
+                noteLeft = r.note?.left ?: 0f,
+                noteTop = r.note?.top ?: 0f,
+                noteWidth = r.note?.width ?: 0f,
+                noteHeight = r.note?.height ?: 0f,
+                noteStep = r.note?.lineStep ?: 0f,
             )
         }
         return regionListAdapter.toJson(dtos)
@@ -141,10 +154,11 @@ class PageJsonSerializer {
             regionListAdapter.fromJson(json).orEmpty().map { dto ->
                 val parsedState = runCatching { SolveState.valueOf(dto.state) }
                     .getOrDefault(SolveState.PREVIEW)
-                val restoredState = if (parsedState == SolveState.SOLVING || parsedState == SolveState.DEBOUNCING) {
-                    SolveState.IDLE
-                } else {
-                    parsedState
+                val restoredState = when {
+                    parsedState != SolveState.SOLVING && parsedState != SolveState.DEBOUNCING -> parsedState
+                    // A longer version was on its way; the one that was there is still good
+                    !dto.noteText.isNullOrBlank() -> SolveState.ACCEPTED
+                    else -> SolveState.IDLE
                 }
                 MathRegion(
                     id = dto.id,
@@ -165,6 +179,8 @@ class PageJsonSerializer {
                     frameRight = dto.frameRight,
                     expression = dto.expression,
                     checkedOnDevice = dto.checkedOnDevice,
+                    note = dto.noteText?.takeIf { it.isNotBlank() && dto.noteWidth > 0f && dto.noteStep > 0f }
+                        ?.let { AiNote(it, dto.noteLeft, dto.noteTop, dto.noteWidth, dto.noteHeight, dto.noteStep) },
                 )
             }
         }.getOrDefault(emptyList())

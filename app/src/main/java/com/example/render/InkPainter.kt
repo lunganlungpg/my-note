@@ -12,14 +12,20 @@ enum class InkPalette(val isDark: Boolean) {
     LIGHT(false),
     DARK(true);
 
-    val paper: Int get() = if (isDark) 0xFF14171C.toInt() else 0xFFFDFCF9.toInt()
-    val line: Int get() = if (isDark) 0xFF252A32.toInt() else 0xFFE4E8EF.toInt()
-    val strongLine: Int get() = if (isDark) 0xFF343B46.toInt() else 0xFFCED6E2.toInt()
-    val margin: Int get() = if (isDark) 0x66E57373 else 0x73F28B82
-    val accent: Int get() = if (isDark) 0xFF8AB4F8.toInt() else 0xFF1D4ED8.toInt()
-    val muted: Int get() = if (isDark) 0xFFA7B0BE.toInt() else 0xFF64748B.toInt()
-    val error: Int get() = if (isDark) 0xFFF28B82.toInt() else 0xFFC62828.toInt()
-    val good: Int get() = if (isDark) 0xFF81C995.toInt() else 0xFF1B7F4B.toInt()
+    val paper: Int get() = if (isDark) 0xFF1A1B1F.toInt() else 0xFFFFFEFC.toInt()
+
+    /** Squares. */
+    val line: Int get() = if (isDark) 0xFF272B33.toInt() else 0xFFDCE6F1.toInt()
+
+    /** Dots and writing lines, which have more paper around them. */
+    val strongLine: Int get() = if (isDark) 0xFF353B46.toInt() else 0xFFC6D4E6.toInt()
+    val margin: Int get() = if (isDark) 0x59E57373 else 0x80EFA9A4.toInt()
+
+    /** The blue pen the app writes with. */
+    val accent: Int get() = if (isDark) 0xFF8FB0FF.toInt() else 0xFF2356D8.toInt()
+    val muted: Int get() = if (isDark) 0xFF8A909C.toInt() else 0xFF9298A5.toInt()
+    val error: Int get() = if (isDark) 0xFFFF9C9C.toInt() else 0xFFC2333B.toInt()
+    val good: Int get() = if (isDark) 0xFF7CCBA1.toInt() else 0xFF2E7D54.toInt()
 
     /** On dark paper dark inks become light and strong colours are lifted, so everything stays readable. */
     fun ink(color: Int): Int {

@@ -102,9 +102,11 @@ object StrokeClusterer {
             // Fraction bars and tall signs (integrals, brackets, roots) hold parts that sit well above or below the line
             var structured = false
             var found = false
-            for (pass in 0 until 10) {
+            // From "=" outwards, and as long as there is more: a question in words can fill the whole line
+            val outwards = if (toLeft) candidates.sortedByDescending { it.bounds.right } else candidates.sortedBy { it.bounds.left }
+            while (true) {
                 var added = false
-                for (stroke in candidates) {
+                for (stroke in outwards) {
                     if (stroke.id in included) continue
                     val b = stroke.bounds
                     if (toLeft) {

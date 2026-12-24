@@ -3,14 +3,8 @@ package com.example.graphing
 import androidx.compose.ui.graphics.Color
 import java.util.UUID
 
-val GraphCurvePalette: List<Color> = listOf(
-    Color(0xFF2563EB), // Studio Cobalt
-    Color(0xFFDC2626), // Vermilion Red
-    Color(0xFF059669), // Emerald
-    Color(0xFF7C3AED), // Violet
-    Color(0xFFD97706), // Warm Amber
-    Color(0xFF0891B2), // Cyan Teal
-)
+/** The pen colours, starting with the blue of the answers. */
+val GraphCurvePalette: List<Color> = listOf(0xFF2356D8, 0xFFC8323A, 0xFF23805A, 0xFF6B4BB8, 0xFFC4691F, 0xFF20242F).map { Color(it) }
 
 data class GraphPreset(
     val label: String,
@@ -23,7 +17,7 @@ val GraphQuickPresets: List<GraphPreset> = listOf(
     GraphPreset("Circle", "x^2 + y^2 = 16"),
     GraphPreset("Cubic", "y = x^3 - 3*x"),
     GraphPreset("Tangent", "y = tan(x)"),
-    GraphPreset("Wave Param", "y = a*sin(k*x) + b"),
+    GraphPreset("Wave with sliders", "y = a*sin(k*x) + b"),
     GraphPreset("Absolute", "y = |x - 2| - 1"),
     GraphPreset("Heart", "(x^2 + y^2 - 4)^3 - x^2 * y^3 = 0"),
 )
@@ -66,7 +60,7 @@ data class GraphingUiState(
         PlottedEquationEntry(
             id = "default_parabola",
             expressionText = "y = x^2 - 2",
-            colorArgb = 0xFF2563EB.toInt(),
+            colorArgb = 0xFF2356D8.toInt(),
             visible = true,
         ),
     ),

@@ -29,7 +29,9 @@ class HybridMathSolver(private val client: AiClient = AiClient()) : MathSolverEn
         effort: AiEffort,
         system: String,
         prompt: String,
-        jpeg: String,
+        jpeg: String?,
+        json: Boolean = true,
+        answerTokens: Int = 1024,
         read: (text: String, latencyMs: Long, badge: String) -> Pair<T?, String>,
     ): Outcome<T> {
         val routes = router.routes(settings, effort)
@@ -50,8 +52,8 @@ class HybridMathSolver(private val client: AiClient = AiClient()) : MathSolverEn
                     system = system,
                     messages = listOf(AiMessage(fromUser = true, text = prompt, jpegBase64 = jpeg)),
                     effort = effort,
-                    answerTokens = 1024,
-                    json = true,
+                    answerTokens = answerTokens,
+                    json = json,
                 ),
                 timeoutMs = minOf(left, if (effort == AiEffort.FAST) 20_000L else 60_000L),
             )
@@ -84,6 +86,7 @@ class HybridMathSolver(private val client: AiClient = AiClient()) : MathSolverEn
         val jpeg = encode(bitmap, quality = if (careful) 92 else 86)
         val effort = if (careful) AiEffort.ACCURATE else AiEffort.FAST
         val first = ask(jpeg, settings, effort)
+        if (first is MathSolveResult.Question) return explain(first.text, settings)
         if (first !is MathSolveResult.Success) return first
         val checked = checkOnDevice(first)
         if (checked != null) return checked
@@ -91,6 +94,21 @@ class HybridMathSolver(private val client: AiClient = AiClient()) : MathSolverEn
         if (effort == AiEffort.ACCURATE) return first
         val second = ask(jpeg, settings, AiEffort.ACCURATE) as? MathSolveResult.Success ?: return first
         return checkOnDevice(second) ?: second
+    }
+
+    /** Proofs are worth a moment's thought, so everything but a short note goes to the stronger model first. */
+    override suspend fun explain(question: String, settings: AppSettings, length: NoteLength, current: String?): MathSolveResult {
+        val outcome = firstGoodReply<MathSolveResult>(
+            settings, if (length == NoteLength.SHORT) AiEffort.FAST else AiEffort.ACCURATE,
+            ExplanationContract.SYSTEM_PROMPT, ExplanationContract.prompt(question, length, current), jpeg = null, json = false,
+            answerTokens = if (length == NoteLength.LONG) 4096 else 2048,
+        ) { text, latency, badge ->
+            ExplanationContract.tidy(text)?.let { MathSolveResult.Explanation(question, it, latency, badge) to "" } ?: (null to "The AI sent an empty answer.")
+        }
+        return when (outcome) {
+            is Outcome.Done -> outcome.answer.value
+            is Outcome.Failed -> MathSolveResult.Error(outcome.message, outcome.failure)
+        }
     }
 
     private suspend fun ask(jpeg: String, settings: AppSettings, effort: AiEffort): MathSolveResult {

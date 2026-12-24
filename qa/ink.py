@@ -2,6 +2,7 @@
 import io
 import json
 import math
+import os
 import random
 import struct
 import time
@@ -9,22 +10,25 @@ import uuid
 import zipfile
 import zlib
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 DP = 2.625  # page units per dp, see PageSpace.REFERENCE_DENSITY
-INK = 0xFF1E293B
-BLUE = 0xFF1D4ED8
-RED = 0xFFDC2626
+INK = 0xFF20242F
+BLUE = 0xFF2356D8
+RED = 0xFFC8323A
+
+with open(os.path.join(HERE, "letters.json"), encoding="utf-8") as handle:
+    LETTERS = json.load(handle)  # made by tools/letters.py
 
 
 class Pen:
-    """Writes text with single-line letters, softened and slightly uneven like a real hand."""
+    """Writes text with single-line letters, slightly uneven like a real hand."""
 
-    def __init__(self, seed=7, color=INK, width=6.0, slant=0.1):
-        from HersheyFonts import HersheyFonts
+    def __init__(self, seed=7, color=INK, width=6.0):
         self.random = random.Random(seed)
-        self.color, self.width, self.slant = color, width, slant
-        self.font = HersheyFonts()
-        self.font.load_default_font("futural")
+        self.color, self.width = color, width
         self.clock = 1_700_000_000_000
+        figure = [y for line in LETTERS["8"]["strokes"] for _, y in line]
+        self.figure = max(figure) - min(figure)
 
     def stroke(self, points, **extra):
         out = []
@@ -36,57 +40,33 @@ class Pen:
         self.clock += 120
         return {"id": str(uuid.UUID(int=self.random.getrandbits(128))), "points": out, "color": self.color, "width": self.width, **extra}
 
-    def soften(self, points):
-        """Rounds corners and adds enough points to look drawn, not plotted."""
-        dense = []
+    def dense(self, points):
+        """Enough points to look drawn, not plotted, with a slight tremor."""
+        out = []
         for a, b in zip(points, points[1:]):
             steps = max(1, int(math.dist(a, b) / 5))
-            dense += [(a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps) for k in range(steps)]
-        dense.append(points[-1])
-        for _ in range(4):
-            dense = [dense[0]] + [
-                ((p[0] + 2 * q[0] + r[0]) / 4, (p[1] + 2 * q[1] + r[1]) / 4) for p, q, r in zip(dense, dense[1:], dense[2:])
-            ] + [dense[-1]]
+            out += [(a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps) for k in range(steps)]
+        out.append(points[-1])
+        for _ in range(2):
+            out = [out[0]] + [((p[0] + 2 * q[0] + r[0]) / 4, (p[1] + 2 * q[1] + r[1]) / 4) for p, q, r in zip(out, out[1:], out[2:])] + [out[-1]]
         wobble = [self.random.uniform(0, 6.28) for _ in range(2)]
-        return [(x + 0.7 * math.sin(i / 7 + wobble[0]), y + 0.7 * math.sin(i / 9 + wobble[1])) for i, (x, y) in enumerate(dense)]
+        return [(x + 0.6 * math.sin(i / 7 + wobble[0]), y + 0.6 * math.sin(i / 9 + wobble[1])) for i, (x, y) in enumerate(out)]
 
     def write(self, text, x, y, height=72):
-        """@return strokes, and where the next letter would go. y is the baseline."""
+        """@param height of a figure. y is the baseline. @return strokes, and where the next letter would go."""
         strokes = []
+        size = height / self.figure
         for ch in text:
-            self.font.normalize_rendering(height)
             if ch == " ":
-                x += height * 0.36
+                x += size * 0.26
                 continue
-            if ch in "²³":
-                small, x = self.write("2" if ch == "²" else "3", x, y - height * 0.52, height * 0.6)
-                strokes += small
-                continue
-            if ch == "√":
-                strokes.append(self.stroke(self.soften([
-                    (x, y - height * 0.45), (x + height * 0.14, y - height * 0.5), (x + height * 0.3, y), (x + height * 0.5, y - height * 1.12), (x + height * 1.15, y - height * 1.14),
-                ])))
-                x += height * 0.52
-                continue
-            ch = {"×": "x", "−": "-"}.get(ch, ch)
-            if ch == "=":
-                w = height * self.random.uniform(0.62, 0.7)
-                for dy in (0.62, 0.36):
-                    tilt = self.random.uniform(-2, 2)
-                    strokes.append(self.stroke(self.soften([(x, y - height * dy + tilt), (x + w / 2, y - height * dy), (x + w, y - height * dy - tilt)])))
-                x += w + height * 0.2
-                continue
-            lines = [[(px, py) for px, py in line] for line in self.font.strokes_for_text(ch)]
-            if not lines:
-                continue
-            scale = self.random.uniform(0.95, 1.05)
-            lift = self.random.uniform(-0.03, 0.03) * height
-            left = min(px for line in lines for px, _ in line)
-            right = max(px for line in lines for px, _ in line)
-            for line in lines:
-                pts = [(x + (px - left) * scale + py * self.slant * 0.6, y - py * scale + lift) for px, py in line]
-                strokes.append(self.stroke(self.soften(pts) if len(pts) > 1 else pts))
-            x += (right - left) * scale + height * 0.17
+            letter = LETTERS[{"-": "−", "’": "'"}.get(ch, ch)]
+            scale = size * self.random.uniform(0.97, 1.03)
+            lift = self.random.uniform(-0.012, 0.012) * size
+            for line in letter["strokes"]:
+                points = [(x + px * scale, y + py * scale + lift) for px, py in line]
+                strokes.append(self.stroke(self.dense(points) if len(points) > 1 else points))
+            x += letter["advance"] * size
         return strokes, x
 
 
@@ -121,8 +101,10 @@ def encode(strokes):
     return bytes(out) + struct.pack(">I", zlib.crc32(bytes(out)) & 0xFFFFFFFF)
 
 
-def region(first, second, anchor, line_height, answer, state="ACCEPTED", expression=None, matrix=None, checked=True, provider="Gemini · 3.5 Flash Lite"):
+def region(first, second, anchor, line_height, answer, state="ACCEPTED", expression=None, matrix=None, checked=True, provider="Gemini · 3.5 Flash Lite", note=None):
+    """@param note for an explanation: dict with text, left, top, width, height and step."""
     return {
+        **({f"note{key.capitalize()}": value for key, value in note.items()} if note else {}),
         "id": str(uuid.uuid4()), "eqFirstId": first["id"], "eqSecondId": second["id"], "anchorX": anchor[0], "anchorY": anchor[1],
         "lineHeight": line_height, "state": state, "answerText": answer, "isMatrix": matrix is not None, "matrixRows": matrix or [],
         "strokeHash": "", "clusteredStrokeIds": [], "hasRightHandSide": False, "expression": expression, "checkedOnDevice": checked,

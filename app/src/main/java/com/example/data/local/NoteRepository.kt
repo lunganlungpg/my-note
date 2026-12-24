@@ -282,6 +282,7 @@ class NoteRepository(
             page.mathRegions.forEach { region ->
                 region.expression?.let { append(it).append('\n') }
                 region.answerText?.let { append(it).append('\n') }
+                region.note?.let { append(it.text).append('\n') }
             }
         }.trim()
 

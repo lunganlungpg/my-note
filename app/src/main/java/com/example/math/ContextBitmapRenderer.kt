@@ -64,7 +64,7 @@ object ContextBitmapRenderer {
 
         val fonts = PageFonts(BuiltinCalligraphyFont.CAVEAT.id, emptyList())
         val answers = acceptedRegions
-            .filter { it.equalsStrokeIds != equalsStrokeIds && (it.state == SolveState.ACCEPTED || (it.state == SolveState.PREVIEW && it.checkedOnDevice)) }
+            .filter { it.equalsStrokeIds != equalsStrokeIds && it.note == null && (it.state == SolveState.ACCEPTED || (it.state == SolveState.PREVIEW && it.checkedOnDevice)) }
             .map { region -> AnswerLayout.place(context, region, fonts.mathFontId, fonts.custom).let { AnswerElement(region, it, it.bounds) } }
             .filter { RectF.intersects(it.bounds, content) }
         answers.forEach { content.include(it.bounds) }

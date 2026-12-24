@@ -69,6 +69,20 @@ object CalligraphyFontRenderer {
     /** Call after a custom font was deleted or replaced, so a stale file is not drawn again. */
     fun forget(fontId: String) {
         typefaceCache.remove(fontId)
+        figureHeights.remove(fontId)
+    }
+
+    private val figureHeights = ConcurrentHashMap<String, Float>()
+
+    /** How tall the figures of a font are, as a share of its size. */
+    fun figureHeight(context: Context, fontId: String, customFonts: List<CustomHandwritingFont>): Float {
+        if (resolveDrawnFont(fontId, customFonts)?.glyphs?.isNotEmpty() == true) return DRAWN_FIGURE_HEIGHT
+        return figureHeights.getOrPut(fontId) {
+            val paint = Paint().apply { typeface = resolveTypeface(context, fontId, customFonts); textSize = 200f }
+            val box = android.graphics.Rect()
+            val heights = "4578".map { paint.getTextBounds(it.toString(), 0, 1, box); box.height() / 200f }
+            heights.average().toFloat().coerceIn(0.4f, 0.95f)
+        }
     }
 
     fun resolveDrawnFont(
@@ -532,6 +546,9 @@ object CalligraphyFontRenderer {
 
     /** Height of the writing line on the drawing pad, as a share of the pad's height. */
     const val GLYPH_BASELINE = 0.72f
+
+    /** Capitals and figures are drawn between the top line of the pad and the baseline. */
+    private const val DRAWN_FIGURE_HEIGHT = (GLYPH_BASELINE - 0.14f) * 0.92f
 
     /** One unit across a stored letter, in ems. One unit down is 0.92 em. */
     private const val GLYPH_EM_WIDTH = 0.62f

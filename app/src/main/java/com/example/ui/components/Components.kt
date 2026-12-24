@@ -13,11 +13,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -25,12 +24,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -45,33 +42,43 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.Handwritten
+import com.example.ui.theme.LocalIsDark
 
-/** A floating piece of toolbar above the page. */
+/** The thin edge around anything that lies on the paper. */
+@Composable
+fun paperEdge(): BorderStroke =
+    BorderStroke(0.8.dp, if (LocalIsDark.current) Color.White.copy(alpha = 0.08f) else Color(0xFF20242F).copy(alpha = 0.08f))
+
+/** A small piece of paper with tools on it, lying on the page. */
 @Composable
 fun Island(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(26.dp),
+    shape: Shape = RoundedCornerShape(24.dp),
     content: @Composable () -> Unit,
 ) {
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 3.dp,
-        modifier = modifier,
+        border = paperEdge(),
+        modifier = modifier.softShadow(shape),
         content = content,
     )
 }
 
-/** A 48 dp icon button. [marker] shows the tool's ink colour under the icon. */
+/** An icon to tap. The one that is switched on is underlined. */
 @Composable
 fun ToolButton(
     icon: ImageVector,
@@ -80,36 +87,24 @@ fun ToolButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     enabled: Boolean = true,
-    marker: Color? = null,
     size: Dp = 48.dp,
-    tint: Color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+    iconSize: Dp = 24.dp,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
+    val source = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(),
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            )
+            .clickable(source, ripple(), enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = label
                 if (selected) this.selected = true
             },
     ) {
-        if (selected) {
-            Box(Modifier.size(size - 8.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(15.dp)))
-        }
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(23.dp).alpha(if (enabled) 1f else 0.32f))
-        if (marker != null) {
-            Box(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp).size(width = 16.dp, height = 3.dp)
-                    .clip(CircleShape).background(marker),
-            )
+        Box(Modifier.pressable(source, 0.86f).penUnderline(selected).padding(horizontal = 1.dp, vertical = 5.dp)) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(iconSize).alpha(if (enabled) 1f else 0.28f))
         }
     }
 }
@@ -118,19 +113,19 @@ fun ToolButton(
 fun PanelHeader(title: String, onClose: () -> Unit, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 2.dp),
+        modifier = modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
     ) {
         Text(
-            title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).semantics { heading() },
         )
         actions()
-        ToolButton(Icons.Filled.Close, "Close", onClose, Modifier.testTag("panel_close"))
+        ToolButton(AppIcons.Close, "Close", onClose, Modifier.testTag("panel_close"), iconSize = 22.dp)
     }
 }
 
 /**
- * A row of choices where exactly one is active. Scrolls sideways when it doesn't fit.
+ * Words in a row where exactly one is chosen, underlined with the pen. Scrolls sideways when it doesn't fit.
  *
  * @param inset space at both ends that scrolls along, so the row runs to the edge of its panel.
  * @param follow scrolls the active choice into view. Not for rows inside a list, which would move too.
@@ -148,8 +143,9 @@ fun <T> ChoiceRow(
 ) {
     val activeChoice = remember { BringIntoViewRequester() }
     if (follow) LaunchedEffect(selected) { activeChoice.bringIntoView() }
+    val style = MaterialTheme.typography.titleMedium
     Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
         modifier = modifier.horizontalScroll(rememberScrollState()).padding(horizontal = inset),
     ) {
         for (option in options) {
@@ -159,23 +155,76 @@ fun <T> ChoiceRow(
                 modifier = Modifier
                     .then(if (tag != null) Modifier.testTag(tag(option)) else Modifier)
                     .then(if (active) Modifier.bringIntoViewRequester(activeChoice) else Modifier)
-                    .heightIn(min = 40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-                    .selectable(active, role = Role.RadioButton) { onSelect(option) }
-                    .padding(horizontal = 14.dp),
+                    .heightIn(min = 44.dp)
+                    .selectable(active, remember { MutableInteractionSource() }, indication = null, role = Role.RadioButton) { onSelect(option) },
             ) {
+                // The bold word holds the space, so nothing moves when another one is chosen
+                Text(label(option), style = style, fontWeight = FontWeight.ExtraBold, maxLines = 1, modifier = Modifier.alpha(0f).clearAndSetSemantics { })
                 Text(
-                    label(option),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    label(option), style = style, maxLines = 1,
+                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.penUnderline(active).padding(vertical = 7.dp),
                 )
             }
         }
     }
 }
 
+/** A second row of choices under a [ChoiceRow]: quieter, so the two levels don't look alike. */
+@Composable
+fun <T> ChipRow(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier, tag: ((T) -> String)? = null) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (option in options) {
+            val active = option == selected
+            val source = remember { MutableInteractionSource() }
+            Text(
+                label(option), style = MaterialTheme.typography.labelLarge, maxLines = 1, color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                modifier = Modifier
+                    .then(if (tag != null) Modifier.testTag(tag(option)) else Modifier)
+                    .pressable(source, 0.95f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (active) colors.surfaceContainerHighest else Color.Transparent)
+                    .selectable(active, source, indication = null, role = Role.RadioButton) { onSelect(option) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+/** Rows that belong together, on one sheet with thin lines between them. */
+class GroupScope {
+    internal val rows = mutableListOf<@Composable () -> Unit>()
+
+    fun row(content: @Composable () -> Unit) {
+        rows += content
+    }
+}
+
+@Composable
+fun Group(modifier: Modifier = Modifier, lineInset: Dp = 56.dp, build: GroupScope.() -> Unit) {
+    val rows = GroupScope().apply(build).rows
+    if (rows.isEmpty()) return
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface, modifier = modifier.fillMaxWidth()) {
+        Column {
+            rows.forEachIndexed { index, row ->
+                if (index > 0) HorizontalDivider(Modifier.padding(start = lineInset), thickness = 0.8.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                row()
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.RowText(title: String, detail: String?, color: Color) {
+    Column(Modifier.weight(1f)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = color)
+        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp))
+    }
+}
+
+/** Something that is on or off. @param inset space at the sides; rows in a [Group] need it, rows in a panel have their own. */
 @Composable
 fun SwitchRow(
     title: String,
@@ -183,25 +232,25 @@ fun SwitchRow(
     onChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     detail: String? = null,
+    icon: ImageVector? = null,
+    inset: Dp = 16.dp,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
             .toggleable(checked, role = Role.Switch, onValueChange = onChange)
-            .heightIn(min = 52.dp)
-            .padding(vertical = 8.dp),
+            .heightIn(min = 58.dp)
+            .padding(horizontal = inset, vertical = 9.dp),
     ) {
-        Column(Modifier.weight(1f).padding(end = 14.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = null)
+        if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
+        RowText(title, detail, MaterialTheme.colorScheme.onSurface)
+        Toggle(checked)
     }
 }
 
-/** A tappable line in a menu. */
+/** A line to tap. */
 @Composable
 fun MenuRow(
     icon: ImageVector,
@@ -211,70 +260,70 @@ fun MenuRow(
     detail: String? = null,
     danger: Boolean = false,
     enabled: Boolean = true,
+    leadsOn: Boolean = false,
+    inset: Dp = 16.dp,
 ) {
     val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .alpha(if (enabled) 1f else 0.4f)
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .heightIn(min = 54.dp)
+            .padding(horizontal = inset, vertical = 8.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = if (danger) color else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = color)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        RowText(title, detail, color)
+        if (leadsOn) Icon(AppIcons.CaretRight, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(17.dp))
     }
 }
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
-        text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(top = 18.dp, bottom = 4.dp).semantics { heading() },
+        text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(start = 6.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
     )
 }
 
-/** Friendly explanation for a screen with nothing on it yet. */
+/** Friendly explanation for a screen with nothing on it yet, written like a remark in pencil. */
 @Composable
 fun EmptyState(title: String, detail: String, modifier: Modifier = Modifier, action: @Composable ColumnScope.() -> Unit = {}) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier.fillMaxWidth().padding(28.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 44.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        Text(detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(title, fontFamily = Handwritten, fontSize = 34.sp, lineHeight = 38.sp, textAlign = TextAlign.Center)
+        Text(
+            detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 380.dp).padding(bottom = 8.dp),
+        )
         action()
     }
 }
 
-/** A round colour sample. */
+/** A round colour sample; the chosen one has a ring around it. */
 @Composable
 fun ColorDot(color: Color, label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(44.dp)
+            .size(46.dp)
             .clip(CircleShape)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected, source, indication = null, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = label },
     ) {
         Box(
-            Modifier.size(30.dp)
-                .then(if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, CircleShape).padding(4.5.dp) else Modifier.padding(1.dp))
-                .clip(CircleShape).background(color).border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), CircleShape),
+            Modifier.size(38.dp)
+                .pressable(source, 0.86f)
+                .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                .padding(4.5.dp)
+                .background(color, CircleShape)
+                .border(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f), CircleShape),
         )
     }
 }
-
-@Composable
-fun VerticalGap(size: Dp) = Box(Modifier.height(size))
-
-@Composable
-fun HorizontalGap(size: Dp) = Box(Modifier.width(size))

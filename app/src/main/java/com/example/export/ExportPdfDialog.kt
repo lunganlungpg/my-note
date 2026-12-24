@@ -10,13 +10,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +27,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.NoteDocument
 import com.example.render.PageFonts
-import com.example.ui.components.ChoiceRow
+import com.example.ui.components.AppButton
+import com.example.ui.components.AppDialog
+import com.example.ui.components.AppIcons
+import com.example.ui.components.ButtonLook
+import com.example.ui.components.Segmented
 import com.example.ui.components.SwitchRow
 import kotlinx.coroutines.launch
 
@@ -64,22 +66,12 @@ fun ExportPdfDialog(document: NoteDocument, currentPageIndex: Int?, fonts: PageF
         }
     }
 
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Save or share as PDF") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (canChoose) {
-                    ChoiceRow(listOf(true, false), wholeNote, { if (it) "All ${document.pages.size} pages" else "This page" }, { wholeNote = it })
-                }
-                SwitchRow("Show the paper's lines", paper, { paper = it })
-                if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                else Text("A4 pages with sharp lines, ready to print.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
+    AppDialog(
+        "Save or share as PDF", { if (!busy) onDismiss() }, modifier = Modifier.testTag("export_pdf_dialog"),
+        confirm = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppButton(
+                    "Save",
                     {
                         try {
                             save.launch(NotePdfExporter.fileName(document.title, options, document.pages.size))
@@ -87,14 +79,21 @@ fun ExportPdfDialog(document: NoteDocument, currentPageIndex: Int?, fonts: PageF
                             onMessage("This device has no app for saving files. Use Share instead.")
                         }
                     },
-                    enabled = !busy, modifier = Modifier.testTag("export_save"),
-                ) { Text("Save") }
-                Button(::share, enabled = !busy, modifier = Modifier.testTag("export_share")) { Text("Share") }
+                    Modifier.testTag("export_save"), icon = AppIcons.Save, enabled = !busy,
+                )
+                AppButton("Share", ::share, Modifier.testTag("export_share"), ButtonLook.MAIN, AppIcons.Share, enabled = !busy)
             }
         },
-        dismissButton = { TextButton(onDismiss, enabled = !busy) { Text("Cancel") } },
-        modifier = Modifier.testTag("export_pdf_dialog"),
-    )
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (canChoose) {
+                Segmented(listOf(true, false), wholeNote, { if (it) "All ${document.pages.size} pages" else "This page" }, { wholeNote = it }, Modifier.fillMaxWidth())
+            }
+            SwitchRow("Show the paper's lines", paper, { paper = it }, inset = 0.dp)
+            if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            else Text("A4 pages with sharp lines, ready to print.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 private fun sharePdf(context: Context, uri: Uri, title: String) {

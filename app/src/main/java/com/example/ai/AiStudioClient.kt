@@ -28,11 +28,11 @@ enum class StudioResearchMode(val label: String, val explanation: String) {
 enum class ChatRolePreset(val title: String, val systemInstruction: String) {
     MATH_TUTOR(
         "Tutor",
-        "You are a patient maths tutor. Explain step by step in short steps. If a picture of handwritten work is attached, check each line, say exactly where a mistake is and how to fix it, then give the final answer. $PLAIN_MATHS",
+        "You are a patient tutor for any subject: maths, science, languages, history and everything else a student may ask. Explain step by step in short steps. If a picture of handwritten work is attached, check each line, say exactly where a mistake is and how to fix it, then give the final answer. $PLAIN_MATHS",
     ),
     HINTS_ONLY(
         "Hints only",
-        "You help a student solve maths problems themselves. Give one hint or question at a time and don't reveal the answer unless they ask for it directly. $PLAIN_MATHS",
+        "You help a student find answers themselves, in maths and any other subject. Give one hint or question at a time and don't reveal the answer unless they ask for it directly. $PLAIN_MATHS",
     ),
     DEEP_PROOF(
         "Proofs",
@@ -40,7 +40,7 @@ enum class ChatRolePreset(val title: String, val systemInstruction: String) {
     ),
     QUICK_HELPER(
         "Quick answers",
-        "You are a fast study helper. Reply in a few lines: the formula, the definition or the answer. $PLAIN_MATHS",
+        "You are a fast study helper for any subject. Reply in a few lines: the formula, the definition or the answer. $PLAIN_MATHS",
     ),
 }
 

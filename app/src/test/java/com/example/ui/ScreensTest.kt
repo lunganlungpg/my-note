@@ -181,13 +181,13 @@ class ScreensTest {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         showMaths()
         for (key in listOf("1", "÷", "2", "+", "1", "÷", "3")) compose.onNodeWithTag("key_$key").performClick()
-        compose.onNodeWithTag("calculator_result").assertTextContains("= 5/6")
+        compose.onNodeWithTag("calculator_result").assertTextContains("5/6")
         compose.onNodeWithTag("insert_result").performClick()
         assertEquals(listOf("1÷2+1÷3 = 5/6"), inserted)
         compose.onNodeWithTag("key_=").performScrollTo().performClick()
         compose.onNodeWithTag("key_+").performClick()
         compose.onNodeWithTag("key_1").performClick()
-        compose.onNodeWithTag("calculator_result").assertTextContains("= 11/6")
+        compose.onNodeWithTag("calculator_result").assertTextContains("11/6")
     }
 
     @Test
@@ -256,7 +256,7 @@ class ScreensTest {
         var opened: String? = null
         val canvas = canvasViewModel()
         compose.setContent {
-            LiveMathsNoteTheme { NotesLibraryScreen(library, canvas.pageFonts(), InkPalette.LIGHT, { opened = it }, {}, {}, {}, {}, {}, {}, {}) }
+            LiveMathsNoteTheme { NotesLibraryScreen(library, canvas.pageFonts(), InkPalette.LIGHT, { opened = it }, {}, {}, {}, {}) }
         }
         fun cards() = compose.onAllNodesWithTag("note_card").fetchSemanticsNodes().size
         compose.waitUntil(10_000) { cards() == 2 }

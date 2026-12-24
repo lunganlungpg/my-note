@@ -3,6 +3,7 @@ package com.example.render
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import com.example.calligraphy.CalligraphyFontRenderer
 import com.example.model.AppSettings
@@ -31,6 +32,9 @@ class TextElement(val item: CalligraphyItem, bounds: RectF) : PageElement(item.i
 
 class AnswerElement(val region: MathRegion, val placed: PlacedAnswer, bounds: RectF) : PageElement(region.id, bounds, 3)
 
+/** One line of an explanation. Separate lines let a PDF turn the page between them. */
+class NoteLineElement(val region: MathRegion, val line: PlacedNote.Line, val fontSize: Float, bounds: RectF) : PageElement(region.id, bounds, 3)
+
 /** Fonts used on the page. */
 data class PageFonts(val mathFontId: String, val custom: List<CustomHandwritingFont>) {
     companion object {
@@ -48,12 +52,12 @@ data class PageFonts(val mathFontId: String, val custom: List<CustomHandwritingF
 class PageScene(private val context: Context, val fonts: PageFonts) {
     private var strokes = IdentityHashMap<Stroke, InkElement>()
     private var texts = HashMap<CalligraphyItem, TextElement>()
-    private var answers = HashMap<MathRegion, AnswerElement>()
+    private var answers = HashMap<MathRegion, List<PageElement>>()
 
     fun elements(page: NotePageData): List<PageElement> {
         val nextStrokes = IdentityHashMap<Stroke, InkElement>(page.strokes.size)
         val nextTexts = HashMap<CalligraphyItem, TextElement>()
-        val nextAnswers = HashMap<MathRegion, AnswerElement>()
+        val nextAnswers = HashMap<MathRegion, List<PageElement>>()
         val out = ArrayList<PageElement>(page.strokes.size + page.calligraphyItems.size + page.mathRegions.size)
         for (stroke in page.strokes) {
             if (stroke.points.isEmpty()) continue
@@ -69,17 +73,24 @@ class PageScene(private val context: Context, val fonts: PageFonts) {
         }
         for (region in page.mathRegions) {
             if (!AnswerLayout.hasAnswer(region)) continue
-            val element = answers[region] ?: run {
+            val parts = answers[region] ?: region.note?.let { noteLines(region, NoteLayout.place(context, it, fonts.mathFontId, fonts.custom)) } ?: run {
                 val placed = AnswerLayout.place(context, region, fonts.mathFontId, fonts.custom)
-                AnswerElement(region, placed, coveredArea(region, placed))
+                listOf(AnswerElement(region, placed, coveredArea(region, placed)))
             }
-            nextAnswers[region] = element
-            out += element
+            nextAnswers[region] = parts
+            out += parts
         }
         strokes = nextStrokes
         texts = nextTexts
         answers = nextAnswers
         return out
+    }
+
+    private fun noteLines(region: MathRegion, note: PlacedNote): List<PageElement> = note.lines.map { line ->
+        val above = note.fontSize * 0.98f
+        val below = note.fontSize * 0.42f
+        val side = note.fontSize * 0.3f
+        NoteLineElement(region, line, note.fontSize, RectF(line.x - side, line.baseline - above, line.x + line.width + side, line.baseline + below))
     }
 
     private fun coveredArea(region: MathRegion, placed: PlacedAnswer): RectF {
@@ -115,7 +126,7 @@ class ElementPainter(private val context: Context, palette: InkPalette = InkPale
         strokeJoin = Paint.Join.ROUND
     }
 
-    /** @param forPrint leaves out buttons and other screen-only marks, and draws suggested answers as normal ink. */
+    /** @param forPrint leaves out buttons and other screen-only marks. */
     fun draw(canvas: Canvas, element: PageElement, fonts: PageFonts, forPrint: Boolean = false) {
         when (element) {
             is InkElement -> ink.draw(canvas, element.shape, palette.ink(element.stroke.color), element.stroke.width)
@@ -126,14 +137,33 @@ class ElementPainter(private val context: Context, palette: InkPalette = InkPale
                 )
             }
             is AnswerElement -> drawAnswer(canvas, element, fonts, forPrint)
+            is NoteLineElement -> drawNoteLine(canvas, element, fonts)
         }
     }
+
+    private fun drawNoteLine(canvas: Canvas, element: NoteLineElement, fonts: PageFonts) {
+        val at = element.line
+        CalligraphyFontRenderer.drawStyledText(canvas, context, at.text, at.x, at.middle, element.fontSize, palette.accent, fonts.mathFontId, fonts.custom)
+        if (!at.isHeading) return
+        // Underlined by hand: not quite straight
+        line.color = palette.accent
+        line.strokeWidth = element.fontSize * 0.065f
+        val y = at.baseline + element.fontSize * 0.2f
+        val dip = element.fontSize * 0.045f
+        underline.rewind()
+        underline.moveTo(at.x, y)
+        underline.cubicTo(at.x + at.width * 0.3f, y - dip, at.x + at.width * 0.65f, y + dip, at.x + at.width * 1.02f, y - dip)
+        canvas.drawPath(underline, line)
+    }
+
+    private val underline = Path()
 
     private fun drawAnswer(canvas: Canvas, element: AnswerElement, fonts: PageFonts, forPrint: Boolean) {
         val region = element.region
         val placed = element.placed
         val isSuggestion = region.state == SolveState.PREVIEW && !forPrint
-        val color = if (isSuggestion) palette.accent else palette.ink(ACCEPTED_INK)
+        // The app writes in blue, like a teacher would, so your own writing and its answers are easy to tell apart
+        val color = palette.accent
         if (region.isMatrix && placed.matrix != null) {
             drawMatrix(canvas, region, placed.matrix, color, fonts)
         } else {
@@ -177,9 +207,5 @@ class ElementPainter(private val context: Context, palette: InkPalette = InkPale
         val tipY = placed.badge.y - r * 0.62f * 0.643f
         canvas.drawLine(tipX, tipY, tipX + r * 0.02f, tipY - r * 0.42f, line)
         canvas.drawLine(tipX, tipY, tipX - r * 0.42f, tipY - r * 0.02f, line)
-    }
-
-    companion object {
-        const val ACCEPTED_INK: Int = 0xFF1E293B.toInt()
     }
 }

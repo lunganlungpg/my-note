@@ -493,13 +493,13 @@ object EqualsSignDetector {
         if (!stem.isVertical) return false
         val (upper, lower) = if (b1.cy <= b2.cy) b1 to b2 else b2 to b1
         val near = 0.14f * min(b1.length, b2.length) + 2f * unitScale
-        fun touches(side: Float): Boolean = listOf(upper, lower).all { bar ->
-            val x = bar.cx + side * bar.tx * bar.length / 2f
-            val y = bar.cy + side * bar.ty * bar.length / 2f
-            abs(x - (stem.cx + (y - stem.cy) * stem.tx / stem.ty.let { if (abs(it) < 0.01f) 0.01f else it })) <= near &&
-                y >= other.bounds.top - near && y <= other.bounds.bottom + near
+        // In a quick F the bars often begin a little before the stem, so it may meet them anywhere in their first part
+        fun meets(side: Float): Boolean = listOf(upper, lower).all { bar ->
+            val x = stem.cx + (bar.cy - stem.cy) * stem.tx / stem.ty.let { if (abs(it) < 0.01f) 0.01f else it }
+            val y = bar.cy + (x - bar.cx) * bar.ty / bar.tx.let { if (abs(it) < 0.01f) 0.01f else it }
+            (x - bar.cx) * side in 0.1f * bar.length..0.5f * bar.length + near && y >= other.bounds.top - near && y <= other.bounds.bottom + near
         }
-        if (!touches(-1f) && !touches(1f)) return false
+        if (!meets(-1f) && !meets(1f)) return false
         // A "1" right before "=" stands beside the middle of the sign; a stem starts or ends at one of its bars
         val slack = 0.2f * stem.length
         return abs(upper.cy - other.bounds.top) <= slack || abs(lower.cy - other.bounds.bottom) <= slack

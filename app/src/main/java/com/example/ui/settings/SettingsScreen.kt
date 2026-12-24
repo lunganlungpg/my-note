@@ -1,40 +1,37 @@
 package com.example.ui.settings
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.FileUpload
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -55,28 +53,42 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.model.AiProviderType
+import com.example.model.AppSettings
 import com.example.model.FreeModelCatalog
 import com.example.model.PairedAiProvider
-import com.example.model.PaperStyle
 import com.example.model.ThemeMode
+import com.example.ui.components.AppButton
+import com.example.ui.components.AppField
+import com.example.ui.components.AppIcons
+import com.example.ui.components.AppSlider
 import com.example.ui.components.BottomInsetSpacer
-import com.example.ui.components.ChoiceRow
+import com.example.ui.components.ButtonLook
+import com.example.ui.components.ConfirmDialog
+import com.example.ui.components.Group
 import com.example.ui.components.MenuRow
+import com.example.ui.components.MessageBar
+import com.example.ui.components.PaperChoice
+import com.example.ui.components.SCREEN_EDGE
 import com.example.ui.components.ScreenScaffold
 import com.example.ui.components.SectionTitle
+import com.example.ui.components.Segmented
 import com.example.ui.components.SwitchRow
 import com.example.ui.components.currentLocale
 import com.example.ui.components.pasteText
 import com.example.ui.components.rememberCloseKeyboard
+import com.example.ui.theme.Handwritten
+import com.example.ui.viewmodel.CanvasUiState
 import com.example.ui.viewmodel.CanvasViewModel
 import com.example.ui.viewmodel.ConnectionTestUiState
+import kotlinx.coroutines.delay
 
 const val SOURCE_CODE_URL = "https://github.com/lunganlungpg/my-note"
 
+/** @param onBack null when Settings was opened from the bar of places. */
 @Composable
 fun SettingsScreen(
     viewModel: CanvasViewModel,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onOpenFontStudio: () -> Unit,
     onSaveBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
@@ -86,62 +98,138 @@ fun SettingsScreen(
     val update = viewModel::updateSettings
     DisposableEffect(Unit) { onDispose { viewModel.resetConnectionTestState() } }
 
-    ScreenScaffold("Settings", "settings_screen", onBack) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).testTag("settings_list")) {
-            SectionTitle("AI key", Modifier.padding(top = 0.dp))
-            for (provider in settings.pairedProviders) {
-                ProviderCard(
-                    provider, settings.pairedProviders,
-                    isActive = settings.activePairedProvider()?.id == provider.id,
-                    isChecking = state.scanningProviderId == provider.id,
-                    viewModel = viewModel,
-                )
-            }
-            KeySetup(hasKey = settings.pairedProviders.isNotEmpty(), test = state.connectionTestState, onKey = { viewModel.autoPairApiKey(it) }, onReset = viewModel::resetConnectionTestState)
-            if (settings.pairedProviders.isNotEmpty()) {
-                SwitchRow("Free models only", settings.freeModelsOnly, { on -> update { it.copy(freeModelsOnly = on) } }, detail = "Never switch to a model that can cost money unless you picked it yourself.")
-                SwitchRow("Try another model when one is busy", settings.autoFailoverEnabled, { on -> update { it.copy(autoFailoverEnabled = on) } })
-                SwitchRow("Careful answers", settings.carefulAnswers, { on -> update { it.copy(carefulAnswers = on) } }, detail = "Uses the stronger model first. Slower, better for long problems.")
-            }
+    Box(Modifier.fillMaxSize()) {
+        ScreenScaffold("Settings", "settings_screen", onBack) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = SCREEN_EDGE).testTag("settings_list")) {
+                AiKey(settings, state, viewModel, Modifier.padding(top = 6.dp))
 
-            SectionTitle("Writing")
-            SwitchRow("Solve when I write =", settings.autoSolveEnabled, { on -> update { it.copy(autoSolveEnabled = on) } }, Modifier.testTag("auto_solve_switch"), detail = "When off, use the solve button.")
-            if (settings.autoSolveEnabled) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Wait", style = MaterialTheme.typography.bodyLarge)
-                    Slider(settings.debounceMs / 1000f, { v -> update { it.copy(debounceMs = (v * 20).toInt() * 50L) } }, valueRange = 0.2f..2f, modifier = Modifier.weight(1f))
-                    Text(String.format(currentLocale(), "%.1f s", settings.debounceMs / 1000f), style = MaterialTheme.typography.labelLarge)
+                SectionTitle("Answers")
+                Group {
+                    row {
+                        Column {
+                            SwitchRow(
+                                "Answer when I write =", settings.autoSolveEnabled, { on -> update { it.copy(autoSolveEnabled = on) } }, Modifier.testTag("auto_solve_switch"),
+                                detail = if (settings.autoSolveEnabled) null else "Tap the blue = button to get answers", icon = AppIcons.Equals,
+                            )
+                            if (settings.autoSolveEnabled) WaitBeforeAnswering(settings.debounceMs) { ms -> update { it.copy(debounceMs = ms) } }
+                        }
+                    }
+                    row { SwitchRow("Careful answers", settings.carefulAnswers, { on -> update { it.copy(carefulAnswers = on) } }, detail = "Slower, better for long problems", icon = AppIcons.Careful) }
+                    row { SwitchRow("Angles in degrees", settings.angleInDegrees, { on -> update { it.copy(angleInDegrees = on) } }, detail = "Radians when off", icon = AppIcons.Angle) }
                 }
+
+                SectionTitle("Writing")
+                Group {
+                    row {
+                        SwitchRow(
+                            "Pen writes, finger scrolls", settings.stylusOnlyMode, { on -> update { it.copy(stylusOnlyMode = on) } }, Modifier.testTag("stylus_only_switch"),
+                            detail = "Turns on by itself when you first use a pen", icon = AppIcons.Finger,
+                        )
+                    }
+                    row { SwitchRow("Pen pressure", settings.pressureEnabled, { on -> update { it.copy(pressureEnabled = on) } }, detail = "Press harder for a thicker line", icon = AppIcons.Pressure) }
+                    row { SwitchRow("Hold to straighten shapes", settings.holdToSnapShapes, { on -> update { it.copy(holdToSnapShapes = on) } }, detail = "Keep still at the end of a line, circle or box", icon = AppIcons.Shapes) }
+                    row { MenuRow(AppIcons.Fonts, "Handwriting fonts", onOpenFontStudio, Modifier.testTag("open_font_studio"), detail = "Draw your own letters or load a font", leadsOn = true) }
+                    row { SwitchRow("Answers in my font", settings.useCalligraphyFontForMath, { on -> update { it.copy(useCalligraphyFontForMath = on) } }, icon = AppIcons.Pen) }
+                }
+
+                SectionTitle("Paper")
+                Group {
+                    row {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Text("For new notes", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 11.dp))
+                            PaperChoice(settings.defaultPaperStyle, { style -> update { it.copy(defaultPaperStyle = style) } })
+                        }
+                    }
+                    row { SwitchRow("Dark paper in dark mode", settings.darkPaper, { on -> update { it.copy(darkPaper = on) } }, detail = "PDFs always have white paper", icon = AppIcons.Moon) }
+                }
+
+                SectionTitle("Screen")
+                Group {
+                    row {
+                        Segmented(
+                            ThemeMode.entries, settings.themeMode, { it.label }, { mode -> update { it.copy(themeMode = mode) } },
+                            Modifier.fillMaxWidth().padding(14.dp), tag = { "theme_${it.name.lowercase()}" },
+                        )
+                    }
+                    row { SwitchRow("Full screen while writing", settings.hideSystemBars, { on -> update { it.copy(hideSystemBars = on) } }, detail = "Swipe from the edge to see the clock", icon = AppIcons.FullScreen) }
+                    row { SwitchRow("Tools make room for the pen", settings.fadeToolsWhileWriting, { on -> update { it.copy(fadeToolsWhileWriting = on) } }, detail = "They fade while you write next to them", icon = AppIcons.Aside) }
+                    row { SwitchRow("Tools on the right in landscape", settings.toolbarOnRight, { on -> update { it.copy(toolbarOnRight = on) } }, icon = AppIcons.Side) }
+                }
+
+                SectionTitle("Your notes")
+                Group {
+                    row { MenuRow(AppIcons.Save, "Save a backup", onSaveBackup, Modifier.testTag("save_backup"), detail = "Every note and font in one file, without AI keys", leadsOn = true) }
+                    row { MenuRow(AppIcons.Load, "Restore a backup", onRestoreBackup, Modifier.testTag("restore_backup"), detail = "Adds its notes to the ones you have", leadsOn = true) }
+                }
+                Remark("Notes are stored only on this device. Save a backup before you change phones or remove the app.")
+
+                SectionTitle("About")
+                val links = LocalUriHandler.current
+                Group {
+                    row { MenuRow(AppIcons.OpenLink, "LiveMaths Note ${BuildConfig.VERSION_NAME}", { runCatching { links.openUri(SOURCE_CODE_URL) } }, detail = "New versions, source code and licences") }
+                }
+                BottomInsetSpacer()
+                Box(Modifier.size(20.dp))
             }
-            SwitchRow("Pen writes, finger scrolls", settings.stylusOnlyMode, { on -> update { it.copy(stylusOnlyMode = on) } }, Modifier.testTag("stylus_only_switch"), detail = "Turns on by itself the first time a pen touches the screen.")
-            SwitchRow("Pen pressure", settings.pressureEnabled, { on -> update { it.copy(pressureEnabled = on) } }, detail = "Press harder for a thicker line, if your pen supports it.")
-            SwitchRow("Hold to straighten shapes", settings.holdToSnapShapes, { on -> update { it.copy(holdToSnapShapes = on) } }, detail = "Draw a line, circle, triangle or rectangle and keep still at the end.")
-            SwitchRow("Answers in my handwriting font", settings.useCalligraphyFontForMath, { on -> update { it.copy(useCalligraphyFontForMath = on) } })
-            MenuRow(Icons.Filled.TextFields, "Handwriting fonts", onOpenFontStudio, Modifier.testTag("open_font_studio"), detail = "Draw your own letters or load a font file")
-            SwitchRow("Angles in degrees", settings.angleInDegrees, { on -> update { it.copy(angleInDegrees = on) } }, detail = "For sin, cos and tan. Radians when off.")
-
-            SectionTitle("Screen")
-            ChoiceRow(ThemeMode.entries, settings.themeMode, { it.label }, { mode -> update { it.copy(themeMode = mode) } }, tag = { "theme_${it.name.lowercase()}" })
-            SwitchRow("Dark paper in dark mode", settings.darkPaper, { on -> update { it.copy(darkPaper = on) } }, detail = "Colours are only changed on screen. PDFs always have white paper.")
-            SwitchRow("Full screen while writing", settings.hideSystemBars, { on -> update { it.copy(hideSystemBars = on) } }, detail = "Hides the clock and navigation bar. Swipe from the edge to see them.")
-            SwitchRow("Move tools away from the pen", settings.fadeToolsWhileWriting, { on -> update { it.copy(fadeToolsWhileWriting = on) } }, detail = "A toolbar disappears while you write next to it.")
-            SwitchRow("Tools on the right in landscape", settings.toolbarOnRight, { on -> update { it.copy(toolbarOnRight = on) } })
-            Text("Paper for new notes", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
-            ChoiceRow(PaperStyle.entries, settings.defaultPaperStyle, { it.label }, { style -> update { it.copy(defaultPaperStyle = style) } })
-
-            SectionTitle("Backup")
-            Text(
-                "Notes are stored only on this device. Save a backup before you change phones or reinstall the app.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            MenuRow(Icons.Filled.Download, "Save a backup", onSaveBackup, Modifier.testTag("save_backup"), detail = "All notes and fonts in one file. AI keys are not included.")
-            MenuRow(Icons.Filled.FileUpload, "Restore a backup", onRestoreBackup, Modifier.testTag("restore_backup"), detail = "Adds the notes to the ones you have.")
-
-            SectionTitle("About")
-            val links = LocalUriHandler.current
-            MenuRow(Icons.AutoMirrored.Filled.OpenInNew, "LiveMaths Note ${BuildConfig.VERSION_NAME}", { runCatching { links.openUri(SOURCE_CODE_URL) } }, detail = "Source code, new versions and font licences")
-            BottomInsetSpacer()
         }
+        Messages(state, viewModel, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp))
+    }
+}
+
+@Composable
+private fun Remark(text: String, modifier: Modifier = Modifier) = Text(
+    text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp),
+)
+
+@Composable
+private fun WaitBeforeAnswering(waitMs: Long, onChange: (Long) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.padding(start = 56.dp, end = 16.dp, bottom = 6.dp),
+    ) {
+        Text("after", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AppSlider(waitMs / 1000f, { onChange((it * 20).toInt() * 50L) }, 0.2f..2f, "Wait before answering", Modifier.weight(1f))
+        Text(
+            String.format(currentLocale(), "%.1f s", waitMs / 1000f), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 34.dp),
+        )
+    }
+}
+
+/** What the app has to say about models and keys, which would otherwise wait on the page. */
+@Composable
+private fun Messages(state: CanvasUiState, viewModel: CanvasViewModel, modifier: Modifier) {
+    val message = state.message?.takeIf { it.action == null }
+    if (message != null) {
+        LaunchedEffect(message.id) {
+            delay(4000)
+            viewModel.dismissMessage(message.id)
+        }
+    }
+    AnimatedVisibility(message != null, modifier, enter = fadeIn(), exit = fadeOut()) {
+        if (message != null) MessageBar(message.text, null, onAction = {})
+    }
+}
+
+@Composable
+private fun AiKey(settings: AppSettings, state: CanvasUiState, viewModel: CanvasViewModel, modifier: Modifier) {
+    val update = viewModel::updateSettings
+    val keys = settings.pairedProviders
+    Column(modifier) {
+        if (keys.isNotEmpty()) {
+            Group {
+                for (provider in keys) row {
+                    ProviderRow(
+                        provider, keys, isActive = settings.activePairedProvider()?.id == provider.id,
+                        isChecking = state.scanningProviderId == provider.id, viewModel = viewModel,
+                    )
+                }
+                row { SwitchRow("Free models only", settings.freeModelsOnly, { on -> update { it.copy(freeModelsOnly = on) } }, detail = "Never uses one that can cost money unless you pick it", icon = AppIcons.Free) }
+                row { SwitchRow("Switch when one is busy", settings.autoFailoverEnabled, { on -> update { it.copy(autoFailoverEnabled = on) } }, detail = "Another model answers instead", icon = AppIcons.Swap) }
+            }
+        }
+        KeySetup(hasKey = keys.isNotEmpty(), test = state.connectionTestState, onKey = { viewModel.autoPairApiKey(it) }, onReset = viewModel::resetConnectionTestState)
     }
 }
 
@@ -163,48 +251,55 @@ private fun KeySetup(hasKey: Boolean, test: ConnectionTestUiState, onKey: (Strin
     }
 
     if (!open) {
-        ConnectionStatus(test, hint)
-        TextButton({ open = true; onReset() }, Modifier.testTag("add_another_key")) { Text("Add another key") }
+        ConnectionStatus(test, hint, Modifier.padding(start = 6.dp, top = 10.dp))
+        AppButton("Add another key", { open = true; onReset() }, Modifier.padding(top = 10.dp).testTag("add_another_key"), ButtonLook.PAPER, AppIcons.Plus, small = true)
         return
     }
-    Surface(
-        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("key_setup"),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!hasKey) Text("The app reads your handwriting with an AI service. Google offers one for free; you only need a key, which is like a password for the app.", style = MaterialTheme.typography.bodyLarge)
-            Step(1, "Open Google AI Studio and sign in.")
-            OutlinedButton({ runCatching { links.openUri(AiProviderType.GOOGLE_GEMINI.apiKeyPortalUrl) } }, Modifier.testTag("get_google_key")) { Text("Get a free key") }
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(top = if (hasKey) 12.dp else 0.dp).testTag("key_setup")) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (!hasKey) {
+                Text("One thing to set up", fontFamily = Handwritten, style = MaterialTheme.typography.headlineLarge)
+                Text(
+                    "An AI service reads your handwriting and writes the answers. Google offers one for free. You only need a key, which is like a password for the app.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            } else {
+                Text("Another key", style = MaterialTheme.typography.titleLarge)
+            }
+            Step(1, "Open Google AI Studio and sign in.") {
+                AppButton("Get a free key", { runCatching { links.openUri(AiProviderType.GOOGLE_GEMINI.apiKeyPortalUrl) } }, Modifier.testTag("get_google_key"), icon = AppIcons.OpenLink)
+            }
             Step(2, "Tap “Create API key” and copy it.")
-            Step(3, "Come back here and paste it.")
-            Button(
-                {
-                    val text = context.pasteText()?.trim().orEmpty()
-                    hint = null
-                    if (text.length < 16 || text.any { it.isWhitespace() }) hint = "What you copied doesn't look like a key. Copy the key again, then tap Paste." else onKey(text)
-                },
-                enabled = !testing, modifier = Modifier.testTag("paste_key"),
-            ) {
-                Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text("  Paste my key")
+            Step(3, "Come back here and paste it.") {
+                AppButton(
+                    "Paste my key",
+                    {
+                        val text = context.pasteText()?.trim().orEmpty()
+                        hint = null
+                        if (text.length < 16 || text.any { it.isWhitespace() }) hint = "What you copied doesn't look like a key. Copy the key again, then tap Paste." else onKey(text)
+                    },
+                    Modifier.testTag("paste_key"), ButtonLook.MAIN, AppIcons.Paste, enabled = !testing,
+                )
             }
             ConnectionStatus(test, hint)
-            OutlinedTextField(
-                typed, { typed = it; hint = null }, label = { Text("Or type a key") }, singleLine = true,
+            AppField(
+                typed, { typed = it; hint = null }, Modifier.fillMaxWidth().testTag("api_key_field"), hint = "Or type the key",
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { connect() }),
-                trailingIcon = { if (typed.isNotBlank()) TextButton(::connect, enabled = !testing, modifier = Modifier.testTag("connect_key")) { Text("Connect") } },
-                modifier = Modifier.fillMaxWidth().testTag("api_key_field"),
+                trailing = if (typed.isBlank()) null else {
+                    { AppButton("Connect", ::connect, Modifier.padding(end = 7.dp).testTag("connect_key"), ButtonLook.MAIN, enabled = !testing, small = true) }
+                },
             )
             Text(
-                "Your key is encrypted on this device and sent only to the service it belongs to. Handwriting you solve is sent to that service as a picture.",
+                "The key is encrypted on this device and goes only to the service it belongs to. What you want answered is sent there as a picture.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton({ others = !others }) { Text(if (others) "Hide other services" else "Use another service") }
+            HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            MenuRow(if (others) AppIcons.CaretUp else AppIcons.CaretDown, if (others) "Hide the other services" else "Use another service", { others = !others }, inset = 0.dp)
             if (others) {
                 for (type in AiProviderType.entries.filter { it != AiProviderType.GOOGLE_GEMINI }) {
-                    MenuRow(Icons.AutoMirrored.Filled.OpenInNew, type.displayName, { runCatching { links.openUri(type.apiKeyPortalUrl) } }, detail = type.summary)
+                    MenuRow(AppIcons.OpenLink, type.displayName, { runCatching { links.openUri(type.apiKeyPortalUrl) } }, detail = type.summary, inset = 0.dp)
                 }
             }
         }
@@ -212,16 +307,19 @@ private fun KeySetup(hasKey: Boolean, test: ConnectionTestUiState, onKey: (Strin
 }
 
 @Composable
-private fun Step(number: Int, text: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("$number.", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-        Text(text, style = MaterialTheme.typography.bodyLarge)
+private fun Step(number: Int, text: String, action: (@Composable () -> Unit)? = null) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("$number.", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.widthIn(min = 16.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(text, style = MaterialTheme.typography.bodyLarge)
+            action?.invoke()
+        }
     }
 }
 
 @Composable
-private fun ConnectionStatus(test: ConnectionTestUiState, hint: String?) {
-    val live = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+private fun ConnectionStatus(test: ConnectionTestUiState, hint: String?, modifier: Modifier = Modifier) {
+    val live = modifier.semantics { liveRegion = LiveRegionMode.Polite }
     when {
         hint != null -> StatusLine(hint, error = true, live)
         test is ConnectionTestUiState.Testing -> Row(live, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -236,66 +334,70 @@ private fun ConnectionStatus(test: ConnectionTestUiState, hint: String?) {
 @Composable
 private fun StatusLine(text: String, error: Boolean, modifier: Modifier) {
     val color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
-    Row(modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(if (error) Icons.Filled.ErrorOutline else Icons.Filled.CheckCircle, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Icon(if (error) AppIcons.Problem else AppIcons.Done, contentDescription = null, tint = color, modifier = Modifier.padding(top = 1.dp).size(21.dp))
         Text(text, style = MaterialTheme.typography.bodyLarge, color = color)
     }
 }
 
 @Composable
-private fun ProviderCard(provider: PairedAiProvider, all: List<PairedAiProvider>, isActive: Boolean, isChecking: Boolean, viewModel: CanvasViewModel) {
-    var showModels by rememberSaveable(provider.id) { mutableStateOf(false) }
+private fun ProviderRow(provider: PairedAiProvider, all: List<PairedAiProvider>, isActive: Boolean, isChecking: Boolean, viewModel: CanvasViewModel) {
+    var open by rememberSaveable(provider.id) { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     val chosen = provider.effectiveSelectedModels()
-    Surface(
-        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(if (isActive) 1.5.dp else 1.dp, if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).testTag("provider_card_${provider.provider.name.lowercase()}"),
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(provider.displayLabel(all), style = MaterialTheme.typography.titleMedium)
-                    Text(provider.maskedKey(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (isActive) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Text(" In use", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                } else {
-                    TextButton({ viewModel.selectActiveProvider(provider.id) }) { Text("Use this one") }
-                }
+    Column(Modifier.testTag("provider_card_${provider.provider.name.lowercase()}")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MenuRow(
+                AppIcons.Key, provider.displayLabel(all), { open = !open }, Modifier.weight(1f),
+                detail = when {
+                    isChecking -> "Checking…"
+                    chosen.isEmpty() -> "Picks the model by itself"
+                    else -> chosen.joinToString { FreeModelCatalog.friendlyModelName(it) }
+                },
+            )
+            if (isActive) {
+                Icon(AppIcons.Done, contentDescription = "In use", tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(end = 18.dp).size(24.dp))
+            } else {
+                AppButton("Use this one", { viewModel.selectActiveProvider(provider.id) }, Modifier.padding(end = 12.dp), small = true)
             }
-            val names = chosen.ifEmpty { listOf(provider.fastModelId) }.joinToString { FreeModelCatalog.friendlyModelName(it) }
-            Text(if (chosen.isEmpty()) "Model: automatic ($names)" else "Model: $names", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-            FlowRow {
-                TextButton({ showModels = !showModels }) { Text(if (showModels) "Hide models" else "Choose models") }
-                TextButton({ viewModel.scanModelsForProvider(provider.id) }, enabled = !isChecking) { Text(if (isChecking) "Checking…" else "Check again") }
-                TextButton({ removing = true }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
-            }
-            if (showModels) {
-                SwitchRow("Automatic", chosen.isEmpty(), { if (it) viewModel.chooseModelsAutomatically(provider.id) else viewModel.toggleModel(provider.id, provider.fastModelId) }, detail = "The app picks the quickest model that can read handwriting.")
+        }
+        AnimatedVisibility(open) {
+            Column(Modifier.padding(start = 56.dp, end = 16.dp, bottom = 14.dp)) {
+                Text(provider.maskedKey(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ModelRow("Pick the model by itself", "The quickest one that can read handwriting", chosen.isEmpty()) { on ->
+                    if (on) viewModel.chooseModelsAutomatically(provider.id) else viewModel.toggleModel(provider.id, provider.fastModelId)
+                }
                 for (model in provider.effectiveAllModels()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(model in chosen, { viewModel.toggleModel(provider.id, model) })
-                        Column {
-                            Text(FreeModelCatalog.friendlyModelName(model), style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                if (FreeModelCatalog.isFreeModel(provider.provider, model)) "Free tier" else "May cost money",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    ModelRow(
+                        FreeModelCatalog.friendlyModelName(model),
+                        if (FreeModelCatalog.isFreeModel(provider.provider, model)) "Free" else "May cost money", model in chosen,
+                    ) { viewModel.toggleModel(provider.id, model) }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    AppButton(if (isChecking) "Checking…" else "Look for new models", { viewModel.scanModelsForProvider(provider.id) }, icon = AppIcons.Again, enabled = !isChecking, small = true)
+                    AppButton("Remove key", { removing = true }, look = ButtonLook.DANGER, small = true)
                 }
             }
         }
     }
     if (removing) {
-        AlertDialog(
-            onDismissRequest = { removing = false },
-            title = { Text("Remove this key?") },
-            text = { Text("The app forgets the key. It still exists in your ${provider.provider.displayName} account, where you can delete it.") },
-            confirmButton = { TextButton({ removing = false; viewModel.removePairedProvider(provider.id) }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton({ removing = false }) { Text("Keep") } },
+        ConfirmDialog(
+            "Remove this key?", "The app forgets the key. It still exists in your ${provider.provider.displayName} account, where you can delete it.",
+            "Remove", { removing = false; viewModel.removePairedProvider(provider.id) }, { removing = false },
         )
+    }
+}
+
+@Composable
+private fun ModelRow(name: String, detail: String, chosen: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth().toggleable(chosen, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 50.dp).padding(vertical = 5.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleSmall)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box(Modifier.size(22.dp)) { if (chosen) Icon(AppIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
     }
 }

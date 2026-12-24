@@ -2,10 +2,6 @@ package com.example.ui.maths
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +19,10 @@ import com.example.maths.EquationSolver
 import com.example.maths.NotSupported
 import com.example.maths.Numbers
 import com.example.maths.Solution
-import com.example.ui.components.ChoiceRow
+import com.example.ui.components.AppButton
+import com.example.ui.components.AppIcons
+import com.example.ui.components.ButtonLook
+import com.example.ui.components.ChipRow
 
 private val EQUATION_KEYS = listOf("x", "y", "=", "²", "^", "√(", "(", ")", "÷", "−", "π")
 private val FUNCTION_KEYS = listOf("x", "²", "^", "√(", "sin(", "cos(", "tan(", "ln(", "e", "π", "(", ")", "÷")
@@ -39,13 +38,13 @@ fun EquationTool(onInsert: (String) -> Unit, onOpenGraph: (String?) -> Unit) {
     )
     SymbolKeys(EQUATION_KEYS, { input = input.typed(it); result = null })
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ result = EquationSolver.solve(input.text) }, enabled = input.text.isNotBlank(), modifier = Modifier.testTag("equation_solve")) { Text("Solve") }
+        AppButton("Solve", { result = EquationSolver.solve(input.text) }, Modifier.testTag("equation_solve"), ButtonLook.MAIN, enabled = input.text.isNotBlank())
         val single = input.text.lines().singleOrNull { it.isNotBlank() }
-        TextButton({ onOpenGraph(single) }, enabled = single != null) { Text("Show graph") }
+        AppButton("Show graph", { onOpenGraph(single) }, icon = AppIcons.Graph, enabled = single != null)
     }
     val shown = result?.map { it.inline() }
     ResultCard(shown, onInsert = { shown?.getOrNull()?.let { onInsert(input.text.lines().filter(String::isNotBlank).joinToString("\n") + "\n" + it) } }) {
-        result?.getOrNull()?.notes?.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        result?.getOrNull()?.notes?.forEach { Hint(it) }
     }
     if (result == null) Hint("For two unknowns, write one equation per line:\nx + y = 10\n2x − y = 2")
 }
@@ -59,7 +58,7 @@ fun CalculusTool(onInsert: (String) -> Unit, onOpenGraph: (String?) -> Unit) {
     var from by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("0")) }
     var to by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("1")) }
 
-    ChoiceRow(CalculusTask.entries, task, { it.label }, { task = it }, tag = { "calculus_${it.name.lowercase()}" })
+    ChipRow(CalculusTask.entries, task, { it.label }, { task = it }, tag = { "calculus_${it.name.lowercase()}" })
     MathsField(function, { function = it }, "f(x) =", Modifier.testTag("calculus_input"), hint = "x² sin(x)")
     SymbolKeys(FUNCTION_KEYS, { function = function.typed(it) })
     if (task == CalculusTask.AREA) {
@@ -71,9 +70,9 @@ fun CalculusTool(onInsert: (String) -> Unit, onOpenGraph: (String?) -> Unit) {
     val text = function.text.trim()
     val result = remember(text, task, from.text, to.text) { if (text.isEmpty()) null else calculus(task, text, from.text, to.text) }
     ResultCard(result, onInsert = { result?.getOrNull()?.let { onInsert("f(x) = $text\n$it") } }) {
-        if (task == CalculusTask.AREA) Text("Worked out numerically.", style = MaterialTheme.typography.bodyMedium)
+        if (task == CalculusTask.AREA) Hint("Worked out numerically.")
     }
-    if (text.isNotEmpty()) TextButton({ onOpenGraph("y = $text") }) { Text("Show graph") }
+    if (text.isNotEmpty()) AppButton("Show graph", { onOpenGraph("y = $text") }, icon = AppIcons.Graph)
 }
 
 private fun parse(text: String): MathExprNode =

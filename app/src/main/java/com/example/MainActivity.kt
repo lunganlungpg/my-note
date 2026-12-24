@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -12,7 +13,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
@@ -45,6 +58,11 @@ import com.example.ui.aistudio.AiStudioScreen
 import com.example.ui.calendar.CalendarNotesScreen
 import com.example.ui.calligraphy.FontStudioScreen
 import com.example.ui.canvas.CanvasScreen
+import com.example.ui.components.AppFrame
+import com.example.ui.components.Motion
+import com.example.ui.components.Place
+import com.example.ui.components.SheetPlaces
+import com.example.ui.components.growingSheet
 import com.example.ui.library.LibraryMessageBar
 import com.example.ui.library.NotesLibraryScreen
 import com.example.ui.settings.SettingsScreen
@@ -80,6 +98,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Before the window is shown, or the area around the camera stays black. The colours follow with the theme below.
         enableEdgeToEdge()
+        useSmoothestScreenMode()
         QaHooks.handle(intent, container, canvas::openLatestNote)
         setContent {
             val settings by canvas.settings.collectAsStateWithLifecycle()
@@ -97,6 +116,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Many phones show apps at 60 pictures a second unless asked. Ink follows the pen better at 90 or 120. */
+    private fun useSmoothestScreenMode() {
+        @Suppress("DEPRECATION")
+        val screen = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay) ?: return
+        val now = screen.mode
+        val best = screen.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxByOrNull { it.refreshRate } ?: return
+        if (best.modeId != now.modeId) window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -136,6 +164,29 @@ class MainActivity : ComponentActivity() {
 
 private enum class Screen { LIBRARY, CANVAS, AI_STUDIO, CALENDAR, SETTINGS, FONTS }
 
+private val Screen.place: Place?
+    get() = when (this) {
+        Screen.LIBRARY -> Place.NOTES
+        Screen.CALENDAR -> Place.CALENDAR
+        Screen.AI_STUDIO -> Place.ASSISTANT
+        Screen.SETTINGS -> Place.SETTINGS
+        Screen.CANVAS, Screen.FONTS -> null
+    }
+
+private val Place.screen: Screen
+    get() = when (this) {
+        Place.NOTES -> Screen.LIBRARY
+        Place.CALENDAR -> Screen.CALENDAR
+        Place.ASSISTANT -> Screen.AI_STUDIO
+        Place.SETTINGS -> Screen.SETTINGS
+    }
+
+/** What lies on top: the desk with the bar of places, an open page, or the workshop for fonts. */
+private enum class Layer { DESK, PAGE, FONTS }
+
+/** Not the id of any note, so a new page comes up from below instead of growing out of a sheet. */
+private const val NEW_NOTE = ""
+
 /** The app opens on the last note, with the library behind it. */
 @Composable
 private fun Screens(
@@ -150,12 +201,20 @@ private fun Screens(
     val current = stack.last()
     fun open(screen: Screen) { stack = stack.filterNot { it == screen } + screen }
     fun back() { if (stack.size > 1) stack = stack.dropLast(1) else onExit() }
-    fun openCanvas() { stack = listOf(Screen.LIBRARY, Screen.CANVAS) }
+    fun go(place: Place) { stack = if (place == Place.NOTES) listOf(Screen.LIBRARY) else stack.filter { it == Screen.LIBRARY || it == Screen.CANVAS } + place.screen }
 
     val settings by canvas.settings.collectAsStateWithLifecycle()
     val customFonts by canvas.customFonts.collectAsStateWithLifecycle()
     val fonts = remember(settings.activeCalligraphyFontId, settings.useCalligraphyFontForMath, customFonts) { canvas.pageFonts() }
     val palette = if (LocalIsDark.current && settings.darkPaper) InkPalette.DARK else InkPalette.LIGHT
+
+    // The sheet a page grows out of: the one that was tapped, later the one of the open note
+    val places = remember { SheetPlaces() }
+    var tapped by remember { mutableStateOf<String?>(null) }
+    fun openCanvas(from: String = NEW_NOTE) {
+        tapped = from
+        stack = listOf(Screen.LIBRARY, Screen.CANVAS)
+    }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let { library.saveBackup(context, it) } }
@@ -176,48 +235,92 @@ private fun Screens(
     BackHandler(enabled = stack.size > 1, onBack = ::back)
 
     val holder = rememberSaveableStateHolder()
-    Crossfade(current, label = "screens") { screen ->
-        holder.SaveableStateProvider(screen.name) {
-            when (screen) {
-                Screen.LIBRARY -> NotesLibraryScreen(
-                    library, fonts, palette,
-                    onOpenNote = { canvas.loadNote(it); openCanvas() },
-                    onNewNote = { canvas.createAndOpenNewNote(); openCanvas() },
-                    onOpenToday = { canvas.openDailyNote(); openCanvas() },
-                    onOpenCalendar = { open(Screen.CALENDAR) },
-                    onOpenAiStudio = { open(Screen.AI_STUDIO) },
-                    onOpenSettings = { open(Screen.SETTINGS) },
-                    onSaveBackup = onSaveBackup,
-                    onRestoreBackup = onRestoreBackup,
-                )
-                Screen.CANVAS -> CanvasScreen(
-                    canvas,
-                    onOpenLibrary = { stack = listOf(Screen.LIBRARY) },
-                    onOpenCalendar = { open(Screen.CALENDAR) },
-                    onOpenSettings = { open(Screen.SETTINGS) },
-                    onOpenAiStudio = { open(Screen.AI_STUDIO) },
-                    onOpenFontStudio = { open(Screen.FONTS) },
-                )
-                Screen.AI_STUDIO -> {
-                    val state by canvas.uiState.collectAsStateWithLifecycle()
-                    AiStudioScreen(
-                        studio, state.currentPage, fonts, onBack = ::back,
-                        onOpenSettings = { open(Screen.SETTINGS) },
-                        onPutOnPage = { canvas.insertText(it); openCanvas() },
-                    )
+    // Only offered where there is a page to go back to; the bar leads everywhere else
+    val backToPage: (() -> Unit)? = if (Screen.CANVAS in stack) ::back else null
+
+    val desk: @Composable (Screen) -> Unit = { screen ->
+        AppFrame(screen.place ?: Place.NOTES, ::go, onNew = { canvas.createAndOpenNewNote(); openCanvas() }) {
+            AnimatedContent(
+                screen,
+                transitionSpec = {
+                    val way = if ((targetState.place?.ordinal ?: 0) > (initialState.place?.ordinal ?: 0)) 1 else -1
+                    (fadeIn(tween(190, delayMillis = 40)) + slideInHorizontally(Motion.soft()) { way * it / 16 }) togetherWith fadeOut(tween(90))
+                },
+                label = "places",
+            ) { shown ->
+                holder.SaveableStateProvider(shown.name) {
+                    when (shown) {
+                        Screen.CALENDAR -> CalendarNotesScreen(
+                            calendar, onBack = backToPage,
+                            onOpenDailyNote = { canvas.openDailyNote(it); openCanvas() },
+                            onOpenNote = { canvas.loadNote(it); openCanvas() },
+                            onCreateNoteForDate = { canvas.createAndOpenNoteForDate(it); openCanvas() },
+                        )
+                        Screen.AI_STUDIO -> {
+                            val state by canvas.uiState.collectAsStateWithLifecycle()
+                            AiStudioScreen(
+                                studio, state.currentPage, fonts, onBack = backToPage,
+                                onOpenSettings = { go(Place.SETTINGS) },
+                                onPutOnPage = { canvas.insertText(it); openCanvas() },
+                            )
+                        }
+                        Screen.SETTINGS -> Box(Modifier.fillMaxSize()) {
+                            SettingsScreen(canvas, onBack = backToPage, onOpenFontStudio = { open(Screen.FONTS) }, onSaveBackup = onSaveBackup, onRestoreBackup = onRestoreBackup)
+                            LibraryMessageBar(library, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp))
+                        }
+                        else -> NotesLibraryScreen(
+                            library, fonts, palette,
+                            onOpenNote = { canvas.loadNote(it); openCanvas(from = it) },
+                            onNewNote = { canvas.createAndOpenNewNote(); openCanvas() },
+                            onOpenToday = { canvas.openDailyNote(); openCanvas() },
+                            onSaveBackup = onSaveBackup,
+                            onRestoreBackup = onRestoreBackup,
+                            places = places,
+                        )
+                    }
                 }
-                Screen.CALENDAR -> CalendarNotesScreen(
-                    calendar, onBack = ::back,
-                    onOpenDailyNote = { canvas.openDailyNote(it); openCanvas() },
-                    onOpenNote = { canvas.loadNote(it); openCanvas() },
-                    onCreateNoteForDate = { canvas.createAndOpenNoteForDate(it); openCanvas() },
-                )
-                Screen.SETTINGS -> Box(Modifier.fillMaxSize()) {
-                    SettingsScreen(canvas, onBack = ::back, onOpenFontStudio = { open(Screen.FONTS) }, onSaveBackup = onSaveBackup, onRestoreBackup = onRestoreBackup)
-                    LibraryMessageBar(library, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp))
-                }
-                Screen.FONTS -> FontStudioScreen(canvas, onBack = ::back)
             }
+        }
+    }
+
+    // The desk keeps showing its last place while a page grows over it
+    var lastPlace by rememberSaveable { mutableStateOf(Screen.LIBRARY) }
+    if (current.place != null) lastPlace = current
+    val layer = when (current) { Screen.CANVAS -> Layer.PAGE; Screen.FONTS -> Layer.FONTS; else -> Layer.DESK }
+    AnimatedContent(
+        layer,
+        transitionSpec = {
+            // Pages and the font workshop always lie above the desk, coming and going
+            when {
+                targetState == Layer.FONTS -> ContentTransform(slideInHorizontally(Motion.soft()) { it / 5 } + fadeIn(tween(180)), fadeOut(tween(1, delayMillis = 220)), 2f, null)
+                initialState == Layer.FONTS -> ContentTransform(EnterTransition.None, slideOutHorizontally(tween(200)) { it / 5 } + fadeOut(tween(180)), 0f, null)
+                else -> ContentTransform(EnterTransition.None, ExitTransition.None, if (targetState == Layer.PAGE) 1f else 0f, null)
+            }
+        },
+        label = "layers",
+    ) { shown ->
+        when (shown) {
+            Layer.DESK -> {
+                // Holds the desk in place until the page covers it
+                val here = transition.animateFloat({ tween(420) }, label = "desk") { if (it == EnterExitState.Visible) 1f else 0f }
+                Box(Modifier.graphicsLayer { alpha = 0.55f + 0.45f * here.value }) { desk(if (current.place != null) current else lastPlace) }
+            }
+            Layer.PAGE -> {
+                val grown = transition.animateFloat({ Motion.soft() }, label = "page") { if (it == EnterExitState.Visible) 1f else 0f }
+                Box(Modifier.growingSheet(open = { grown.value }, from = { places[tapped ?: canvas.uiState.value.noteId] })) {
+                    holder.SaveableStateProvider(Screen.CANVAS.name) {
+                        CanvasScreen(
+                            canvas,
+                            onOpenLibrary = { tapped = null; go(Place.NOTES) },
+                            onOpenCalendar = { open(Screen.CALENDAR) },
+                            onOpenSettings = { open(Screen.SETTINGS) },
+                            onOpenAiStudio = { open(Screen.AI_STUDIO) },
+                            onOpenFontStudio = { open(Screen.FONTS) },
+                        )
+                    }
+                }
+            }
+            Layer.FONTS -> holder.SaveableStateProvider(Screen.FONTS.name) { FontStudioScreen(canvas, onBack = ::back) }
         }
     }
 }

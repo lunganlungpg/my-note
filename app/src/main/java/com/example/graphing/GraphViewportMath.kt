@@ -163,7 +163,7 @@ object GraphViewportMath {
         return when {
             abs(clean) >= 1000.0 -> String.format(java.util.Locale.US, "%.1f", clean)
             abs(clean - clean.toLong()) < 1e-3 && abs(clean) < 1e9 -> clean.toLong().toString()
-            else -> String.format(java.util.Locale.US, "%.2f", clean).trimEnd('0').trimEnd('.')
+            else -> String.format(java.util.Locale.US, "%.2f", clean).trimEnd('0').trimEnd('.').let { if (it == "-0") "0" else it }
         }
     }
 

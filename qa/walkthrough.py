@@ -12,6 +12,7 @@ import zipfile
 
 import fake_ai
 import ink
+import samples
 from device import *  # noqa: F401,F403
 
 API = int(sh("getprop ro.build.version.sdk").strip() or 0)
@@ -146,49 +147,6 @@ def wm(size=None, density=None, rotation=0, wait=3.0):
         W, H = max(W, H), min(W, H)
 
 
-def showcase():
-    """A page of homework, for screenshots and to try the solver on."""
-    dp = ink.DP
-    pen = ink.Pen(seed=11)
-    strokes, regions, texts = [], [], []
-    y = 74 * dp
-    texts.append(ink.text_item("Homework", 24 * dp, 34 * dp, 30 * dp, "dancing_script", ink.BLUE))
-    lines = [
-        ("7 × 8 =", "7*8", "56", None),
-        ("1/2 + 1/3 =", "1/2+1/3", "5/6", None),
-        ("12 (3 + 4) =", "12*(3+4)", "84", None),
-        ("x² − 5x + 6 = 0", "x^2-5*x+6=0", None, "x = 2, 3"),
-        ("√2 × √8 =", "sqrt(2)*sqrt(8)", "4", None),
-    ]
-    height = 30 * dp
-    for text, expression, answer, solutions in lines:
-        y += 62 * dp
-        drawn, end = pen.write(text, 26 * dp, y, height)
-        bars = [s for s in drawn if len(s["points"]) > 3]
-        strokes += drawn
-        # The equals sign is the pair written for "="
-        left = text.split("=")[0]
-        before, _ = ink.Pen(seed=1).write(left, 0, 0, height)
-        first, second = drawn[len(before)], drawn[len(before) + 1]
-        right = max(p[0] for p in second["points"])
-        middle = (first["points"][0][1] + second["points"][0][1]) / 2
-        if solutions:
-            right = end
-        regions.append(ink.region(first, second, (right + 12 * dp, middle), height, answer or solutions, expression=expression))
-    return {"title": "Homework", "pages": [{"strokes": strokes, "regions": regions, "texts": texts}, {}], "pinned": True}
-
-
-def dense_page(count=1100):
-    pen = ink.Pen(seed=5)
-    strokes = []
-    row = 0
-    while len(strokes) < count:
-        drawn, _ = pen.write("3x + 17y − 42 = 8 (a + b) 95 + 26 =", 20, 90 + row * 78, 52)
-        strokes += drawn
-        row += 1
-    return {"title": "Dense page", "pages": [{"strokes": strokes[:count]}]}
-
-
 # --- The parts ---
 
 def part_first_use():
@@ -268,6 +226,23 @@ def part_solving():
     tap("undo_button")
     expect("undo brings it back", "56" in page_text(), page_text())
     tap("tool_pen")
+
+    # Words before the "=": the statement and the proof are written below
+    tap("add_page_button", wait=1.0)
+    fake_ai.answers.append({"needs_note": True, "read_as": "Pythagoras theorem", "answer_text": ""})
+    draw("7 + 7 =", W * 0.08, top, size)
+    expect("a theorem is answered with its statement and proof", wait_for(lambda: "Proof" in page_text(), 20), page_text())
+    time.sleep(2.5)
+    shot("10b_theorem")
+    sh(f"input tap {int(W * 0.4)} {int(top + size * 3.2)}")
+    time.sleep(0.9)
+    if expect("tapping it offers a shorter or longer version", find(tag="note_shorter")):
+        shot("10c_theorem_card")
+        tap("note_shorter", wait=1.0)
+        expect("the short version takes its place", wait_for(lambda: "Proof" not in page_text(), 20), page_text())
+        shot("10d_theorem_short")
+        tap("undo_button")
+        expect("undo brings the long one back", "Proof" in page_text(), page_text())
 
 
 def part_tools():
@@ -431,7 +406,6 @@ def part_other_screens():
         cards = [n for n in nodes() if n.id.endswith("note_card")]
         if cards:
             break
-    tap(text="Notes", quiet=True)
     tap("library_ai", wait=1.5)
     shot("35_assistant")
     tap("studio_prompt")
@@ -493,8 +467,7 @@ def look(prefix, *what):
             shot(f"{prefix}_library")
             expect(f"{prefix}: the library opens", find(tag="library_screen"))
         elif name == "settings":
-            tap("library_menu")
-            tap(text="Settings", wait=1.4)
+            tap("library_settings", wait=1.4)
             shot(f"{prefix}_settings")
             expect(f"{prefix}: settings open", find(tag="settings_screen"))
             back()
@@ -511,8 +484,7 @@ def look(prefix, *what):
 
 
 def showcase_notes():
-    lined = {"title": "Quadratics", "paper": "RULED", "pages": [{"strokes": ink.Pen(3).write("y = x² − 3", 60, 300, 90)[0]}]}
-    return [showcase(), lined, dense_page(300)]
+    return samples.library() + [samples.dense_page(300)]
 
 
 def calculator_fits(where):
@@ -531,7 +503,7 @@ def part_looks():
     expect("a backup is restored and opened", "56" in page_text(), page_text())
     shot("40_showcase")
     sh("cmd uimode night yes"); time.sleep(1)
-    look("41_dark", "maths", "graph", "library", "settings", "assistant")
+    look("41_dark", "maths", "graph", "library", "calendar", "settings", "assistant")
     sh("cmd uimode night no"); time.sleep(1)
     wm(rotation=1)
     look("42_landscape", "maths", "pen", "pages", "more", "text", "graph", "library", "settings", "assistant")
@@ -596,7 +568,7 @@ def part_safety():
 
     scroll(); frames("scrolling an almost empty page")
     write(); frames("writing on an almost empty page")
-    restore([dense_page(1500)])
+    restore([samples.dense_page(1500)])
     expect("a page with 1,500 strokes opens", "Page 1 of 1" in page_text() and "blank" not in page_text(), page_text())
     shot("71_dense")
     scroll(); frames("scrolling a page with 1,500 strokes")
@@ -650,7 +622,7 @@ def part_drawing():
     shot("62_scrolled")
     tap("tool_pen")
     back(1.2)
-    tap("library_menu"); tap(text="Settings", wait=1.4)
+    tap("library_settings", wait=1.4)
     for _ in range(4):
         if find(tag="open_font_studio"):
             break

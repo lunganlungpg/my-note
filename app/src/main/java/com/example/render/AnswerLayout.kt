@@ -45,7 +45,16 @@ data class PlacedAnswer(
 object AnswerLayout {
     private const val DP = PageSpace.REFERENCE_DENSITY
 
-    fun hasAnswer(region: MathRegion) = region.state == SolveState.PREVIEW || region.state == SolveState.ACCEPTED
+    /** Answers are written a touch smaller than the figures around them. */
+    private const val HEIGHT = 0.8f
+
+    /** Fonts differ a lot in how tall their figures are; people see the figures, not the font size. */
+    private fun fontSize(context: Context, line: Float, fontId: String, custom: List<CustomHandwritingFont>): Float =
+        line * HEIGHT / CalligraphyFontRenderer.figureHeight(context, fontId, custom)
+
+    /** An explanation stays visible while a new version of it is being written. */
+    fun hasAnswer(region: MathRegion) =
+        region.state == SolveState.PREVIEW || region.state == SolveState.ACCEPTED || (region.state == SolveState.SOLVING && region.note != null)
 
     fun place(
         context: Context,
@@ -57,6 +66,13 @@ object AnswerLayout {
         val anchor = region.anchorPoint
         val left = region.frameLeft ?: min(0f, anchor.x)
         val right = max(region.frameRight ?: max(PageSpace.PHONE_PAGE_WIDTH, anchor.x + 6f * line), left + 60f * DP)
+        region.note?.let { note ->
+            val area = NoteLayout.place(context, note, mathFontId, customFonts).bounds
+            return PlacedAnswer(
+                x = area.left, centerY = area.centerY(), fontSize = note.lineStep, maxWidth = note.width, minScale = 1f,
+                bounds = area, badge = PointF(area.right, area.top), badgeRadius = 0f,
+            )
+        }
         val badgeRadius = (line * 0.27f).coerceIn(6f * DP, 11f * DP)
         val gap = (line * 0.3f).coerceIn(4f * DP, 9f * DP)
 
@@ -83,7 +99,7 @@ object AnswerLayout {
         line: Float, left: Float, limit: Float, gap: Float, badgeRadius: Float,
     ): PlacedAnswer {
         val text = region.formattedAnswerText()
-        val fontSize = line * 0.88f
+        val fontSize = fontSize(context, line, mathFontId, customFonts)
         val anchor = region.anchorPoint
         fun measure(x: Float, y: Float, maxWidth: Float?, minScale: Float) = CalligraphyFontRenderer.measureStyledTextBounds(
             context, text, x, y, fontSize, mathFontId, customFonts, maxWidth, minScale,
@@ -100,7 +116,7 @@ object AnswerLayout {
             beside >= max(line * 2.6f, (limit - left) * 0.32f) -> { x = anchor.x; y = anchor.y; maxWidth = beside; minScale = 0.76f }
             else -> {
                 x = left + 6f * DP
-                y = anchor.y + line * 1.1f
+                y = anchor.y + line * 1.45f
                 maxWidth = (limit - x).coerceAtLeast(50f * DP)
                 minScale = 0.8f
             }
@@ -116,7 +132,7 @@ object AnswerLayout {
         context: Context, region: MathRegion, mathFontId: String, customFonts: List<CustomHandwritingFont>,
         line: Float, left: Float, limit: Float, gap: Float, badgeRadius: Float,
     ): PlacedAnswer {
-        val textSize = line * 0.65f
+        val textSize = fontSize(context, line, mathFontId, customFonts) * 0.72f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = CalligraphyFontRenderer.resolveTypeface(context, mathFontId, customFonts)
             this.textSize = textSize

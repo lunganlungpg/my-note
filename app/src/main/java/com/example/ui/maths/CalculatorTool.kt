@@ -3,6 +3,7 @@ package com.example.ui.maths
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,14 +12,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -38,22 +43,33 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import com.example.graphing.MathExpressionEvaluator
 import com.example.maths.ComputedValue
 import com.example.maths.NotSupported
 import com.example.maths.Numbers
+import com.example.ui.components.AppButton
+import com.example.ui.components.AppIcons
+import com.example.ui.components.ButtonLook
 import com.example.ui.components.copyText
+import com.example.ui.components.pressable
 import com.example.ui.components.windowHeight
 import kotlinx.coroutines.awaitCancellation
 
+private const val DELETE = "⌫"
 private val EXTRA_KEYS = listOf("ln(", "log(", "e", "!", "%", "sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "|", ",")
 private val KEYPAD = listOf(
-    listOf("(", ")", "√(", "^", "⌫"),
+    listOf("(", ")", "√(", "^", DELETE),
     listOf("7", "8", "9", "÷", "sin("),
     listOf("4", "5", "6", "×", "cos("),
     listOf("1", "2", "3", "−", "tan("),
@@ -63,7 +79,7 @@ private val KEYPAD = listOf(
 // On a phone held sideways: four rows, so everything is visible at once
 private val LOW_EXTRA_KEYS = listOf("log(", "%", "sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "|", ",")
 private val LOW_KEYPAD = listOf(
-    listOf("7", "8", "9", "÷", "(", ")", "⌫"),
+    listOf("7", "8", "9", "÷", "(", ")", DELETE),
     listOf("4", "5", "6", "×", "√(", "^", "ln("),
     listOf("1", "2", "3", "−", "sin(", "cos(", "tan("),
     listOf("0", ".", "π", "+", "e", "!", "="),
@@ -83,6 +99,7 @@ fun calculate(text: String, inDegrees: Boolean): Result<ComputedValue> = runCatc
 @Composable
 fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (String) -> Unit) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var history by rememberSaveable { mutableStateOf(listOf<String>()) }
     var finished by rememberSaveable { mutableStateOf(false) }
@@ -91,6 +108,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
     val hasSum = input.text.any { !it.isDigit() && it != '.' }
     val room = windowHeight()
     val low = room < 480.dp
+    val short = room < 680.dp
 
     fun press(key: String) {
         if (key == "=") {
@@ -102,7 +120,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
             return
         }
         input = when {
-            key == "⌫" -> if (finished) TextFieldValue("") else input.backspaced()
+            key == DELETE -> if (finished) TextFieldValue("") else input.backspaced()
             // After = a digit starts afresh, an operator carries on with the result
             finished && value != null && key.first().let { it.isDigit() || it.isLetter() || it in "√(|.π" } -> TextFieldValue("").typed(key)
             finished && value != null -> value.display().let { TextFieldValue(it, TextRange(it.length)) }.typed(key)
@@ -116,99 +134,130 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
         InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
             BasicTextField(
                 input, { input = it; finished = false },
-                textStyle = LocalTextStyle.current.merge(MaterialTheme.typography.titleLarge).copy(color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.End),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                textStyle = LocalTextStyle.current.merge(MaterialTheme.typography.headlineSmall).copy(
+                    color = if (value == null) colors.onSurface else colors.onSurfaceVariant, textAlign = TextAlign.End,
+                ),
+                cursorBrush = SolidColor(colors.primary),
                 maxLines = if (low) 1 else 3, singleLine = low,
-                modifier = modifier.heightIn(min = 30.dp).semantics { contentDescription = "Calculation" }.testTag("calculator_input"),
+                modifier = modifier.heightIn(min = 28.dp).semantics { contentDescription = "Calculation" }.testTag("calculator_input"),
             )
         }
     }
     val answer: @Composable (Modifier) -> Unit = { modifier ->
+        val shown = value?.display()
         Text(
             when {
-                value != null -> "= ${value.display()}"
+                shown != null -> shown
                 finished && result != null -> problem(result.exceptionOrNull())
                 else -> ""
             },
-            style = if (value != null) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.bodyLarge,
-            color = if (value != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.run {
+                when {
+                    shown == null -> bodyLarge
+                    low -> headlineMedium
+                    short || shown.length > 13 -> displaySmall
+                    else -> displayMedium
+                }
+            },
+            color = if (shown != null) colors.primary else colors.onSurfaceVariant,
             textAlign = TextAlign.End, maxLines = if (low) 1 else 2, overflow = TextOverflow.Ellipsis,
             modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("calculator_result"),
         )
     }
-    val display = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
     if (low) {
-        Row(display.height(42.dp).padding(horizontal = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(40.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             sum(Modifier.weight(1f))
             answer(Modifier.widthIn(max = 220.dp))
         }
     } else {
-        Column(display.padding(horizontal = 16.dp, vertical = if (room < 680.dp) 4.dp else 10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = if (short) 0.dp else 6.dp)) {
             sum(Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp)) {
-                value?.alternate()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                answer(Modifier.weight(1f))
-            }
+            // Always the same height, so the keys stay where they are while a number appears above them
+            Box(Modifier.fillMaxWidth().heightIn(min = if (short) 42.dp else 52.dp), Alignment.CenterEnd) { answer(Modifier) }
+            Text(value?.alternate().orEmpty(), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.fillMaxWidth())
         }
     }
-    val actions: @Composable () -> Unit = {
-        Action("Put on page", { value?.let { onInsert(if (hasSum) "${input.text.trim()} = ${it.display()}" else it.display()) } }, Modifier.testTag("insert_result"), enabled = value != null)
-        Action("Copy", { value?.let { context.copyText(it.display()) } }, enabled = value != null)
-        Action("Clear", { input = TextFieldValue(""); finished = false }, enabled = input.text.isNotEmpty())
-        Action(if (inDegrees) "Angles: degrees" else "Angles: radians", { onDegrees(!inDegrees) }, Modifier.testTag("angle_unit"))
-    }
+
+    val putOnPage = { value?.let { onInsert(if (hasSum) "${input.text.trim()} = ${it.display()}" else it.display()) }; Unit }
+    val angles: @Composable () -> Unit = { AppButton(if (inDegrees) "Degrees" else "Radians", { onDegrees(!inDegrees) }, Modifier.testTag("angle_unit"), small = low) }
+    val copy: @Composable () -> Unit = { SquareButton(AppIcons.Copy, "Copy", value != null, low) { value?.let { context.copyText(it.display()) } } }
+    val clear: @Composable () -> Unit = { SquareButton(AppIcons.Delete, "Clear", input.text.isNotEmpty(), low) { input = TextFieldValue(""); finished = false } }
     if (low) {
-        Row(Modifier.fillMaxWidth().height(40.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            actions()
+        Row(Modifier.fillMaxWidth().height(40.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            AppButton("Put on page", putOnPage, Modifier.testTag("insert_result"), ButtonLook.MAIN, enabled = value != null, small = true)
+            copy(); clear(); angles()
             SymbolKeys(LOW_EXTRA_KEYS, ::press, scrolls = false)
         }
     } else {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { actions() }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            AppButton("Put on page", putOnPage, Modifier.weight(1f).testTag("insert_result"), ButtonLook.MAIN, AppIcons.Edit, enabled = value != null)
+            copy(); angles(); clear()
+        }
         SymbolKeys(EXTRA_KEYS, ::press)
     }
-    for (row in if (low) LOW_KEYPAD else KEYPAD) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (key in row) Key(key, Modifier.weight(1f).height(if (low) 40.dp else if (room < 680.dp) 40.dp else 48.dp), strong = key == "=") { press(key) }
+    val keyHeight = if (low) 40.dp else if (short) 42.dp else 52.dp
+    Column(verticalArrangement = Arrangement.spacedBy(if (low) 5.dp else 7.dp)) {
+        for (row in if (low) LOW_KEYPAD else KEYPAD) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                for (key in row) Key(key, Modifier.weight(1f).height(keyHeight)) { press(key) }
+            }
         }
     }
     if (history.isNotEmpty()) {
-        Hint("Earlier")
+        Text("Earlier", style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
         for (line in history) {
             Text(
                 line, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .clickable(onClickLabel = "Use again") { line.substringBeforeLast(" = ").let { input = TextFieldValue(it, TextRange(it.length)) }; finished = false }
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(vertical = 10.dp),
             )
         }
     }
 }
 
 @Composable
-private fun Action(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
-    TextButton(onClick, modifier, enabled = enabled) { Text(text, maxLines = 1, softWrap = false) }
+private fun SquareButton(icon: ImageVector, label: String, enabled: Boolean, low: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.pressable(source, 0.93f).size(if (low) 40.dp else 46.dp).clip(RoundedCornerShape(if (low) 12.dp else 14.dp)).background(colors.surfaceVariant)
+            .clickable(source, ripple(), enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label },
+    ) { Icon(icon, contentDescription = null, tint = if (enabled) colors.onSurface else colors.outline.copy(alpha = 0.6f), modifier = Modifier.size(22.dp)) }
+}
 
+private val POWER = buildAnnotatedString {
+    append("x")
+    withStyle(SpanStyle(fontSize = 0.68.em, baselineShift = BaselineShift(0.55f))) { append("y") }
+}
+
+/** Digits lie on keys, signs are blue, functions are grey, so the eye finds each kind at once. */
 @Composable
-private fun Key(key: String, modifier: Modifier, strong: Boolean = false, onClick: () -> Unit) {
-    val digit = key.first().isDigit() || key == "."
+private fun Key(key: String, modifier: Modifier, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val equals = key == "="
+    val digit = key.first().isDigit() || key == "." || key == "π"
+    val sign = key in "÷×−+"
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                when {
-                    strong -> MaterialTheme.colorScheme.primary
-                    digit -> MaterialTheme.colorScheme.surfaceVariant
-                    else -> MaterialTheme.colorScheme.secondaryContainer
-                },
-            )
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = if (key == "=") "equals" else spoken(key) }
-            .testTag("key_${if (key == "⌫") "delete" else key.removeSuffix("(").ifEmpty { "open" }}"),
+            .pressable(source, 0.93f)
+            .clip(RoundedCornerShape(15.dp))
+            .background(if (equals) colors.primary else if (digit) colors.surfaceVariant else Color.Transparent)
+            .clickable(source, ripple(), role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (equals) "equals" else spoken(key) }
+            .testTag("key_${if (key == DELETE) "delete" else key.removeSuffix("(").ifEmpty { "open" }}"),
     ) {
-        Text(
-            if (key == "(") key else key.removeSuffix("("), style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false,
-            color = if (strong) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        )
+        when {
+            key == DELETE -> Icon(AppIcons.Backspace, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(25.dp))
+            equals -> Icon(AppIcons.Equals, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(26.dp))
+            else -> Text(
+                if (key == "^") POWER else AnnotatedString(keyFace(key)), maxLines = 1, softWrap = false,
+                style = if (digit) MaterialTheme.typography.headlineSmall else if (sign) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                color = if (digit) colors.onSurface else if (sign) colors.primary else colors.onSurfaceVariant,
+            )
+        }
     }
 }

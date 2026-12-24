@@ -213,6 +213,9 @@ class HandwritingGeometryTest {
         // With the stem last, the bars look like "=" for a moment
         val late = bars + stem
         assertFalse(EqualsSignDetector.isStillEquals("top" to "mid", late, DENSITY))
+        // A quick, slanted F: its bars begin left of the stem
+        val slanted = listOf(stroke("fs", 82f to 100f, 60f to 170f), stroke("ft", 68f to 101f, 118f to 97f), stroke("fm", 66f to 130f, 100f to 129f))
+        assertFalse(EqualsSignDetector.isStillEquals("ft" to "fm", slanted, DENSITY))
         assertTrue("1 = is one", write(listOf(one("i", 60f, 100f)) + equals("e", 74f, 130f)).isNotEmpty())
 
         val heading = listOf(digit("h1", 80f, 40f), digit("h2", 130f, 40f))
@@ -231,6 +234,14 @@ class HandwritingGeometryTest {
         assertEquals("2, +, 3, ‖", listOf("l" to "r"), write(column + sideways))
         val sum = listOf(digit("c1", 140f, 60f), digit("c2", 180f, 60f)) + plus("p", 80f, 165f) + listOf(digit("c3", 140f, 135f), digit("c4", 180f, 135f)) + equals("k", 80f, 225f, 150f, 20f)
         assertEquals("a column sum", listOf("k=1" to "k=2"), write(sum))
+    }
+
+    @Test
+    fun `a question that fills the whole line is read from its beginning`() {
+        val words = (0 until 24).map { digit("w$it", 40f + it * 110f, 100f) }
+        val page = words + equals("q", 40f + 24 * 110f, 130f)
+        val found = StrokeClusterer.clusterEquation("q=1" to "q=2", 69f, page, emptyList(), DENSITY)
+        assertEquals(page.mapTo(HashSet()) { it.id }, found.clusteredStrokeIds)
     }
 
     @Test

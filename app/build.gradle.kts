@@ -89,6 +89,8 @@ android {
         // Google's mirror of Maven Central, which limits how often build servers may download from it directly
         it.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
         it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+        // Shadows and rounded corners in the pictures that WholeAppTest takes
+        it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
         it.testLogging {
           events("passed", "failed", "skipped")
           exceptionFormat = TestExceptionFormat.FULL
@@ -119,8 +121,6 @@ secrets {
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
-  implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)

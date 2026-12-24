@@ -3,6 +3,7 @@ package com.example.ui.maths
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,16 +12,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +39,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.example.maths.NotSupported
+import com.example.ui.components.AppButton
+import com.example.ui.components.AppField
+import com.example.ui.components.AppIcons
+import com.example.ui.components.ButtonLook
 import com.example.ui.components.copyText
+import com.example.ui.components.pressable
 
 /** Puts [text] where the cursor is, replacing any selection. */
 fun TextFieldValue.typed(text: String): TextFieldValue {
@@ -69,19 +76,24 @@ fun spoken(key: String): String = SPOKEN[key] ?: key.removeSuffix("(")
 fun SymbolKeys(keys: List<String>, onKey: (String) -> Unit, modifier: Modifier = Modifier, scrolls: Boolean = true) {
     Row(modifier.then(if (scrolls) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (key in keys) {
+            val source = remember { MutableInteractionSource() }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .pressable(source, 0.9f)
                     .defaultMinSize(minWidth = 44.dp, minHeight = 40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(role = Role.Button) { onKey(key) }
+                    .clickable(source, ripple(), role = Role.Button) { onKey(key) }
                     .semantics { contentDescription = spoken(key) }
-                    .padding(horizontal = 10.dp),
-            ) { Text(if (key == "(") key else key.removeSuffix("("), style = MaterialTheme.typography.titleMedium) }
+                    .padding(horizontal = 11.dp),
+            ) { Text(keyFace(key), style = MaterialTheme.typography.titleMedium) }
         }
     }
 }
+
+/** What is printed on a key: "sin" for the one that types "sin(". */
+fun keyFace(key: String): String = if (key == "(") key else key.removeSuffix("(")
 
 @Composable
 fun MathsField(
@@ -92,23 +104,15 @@ fun MathsField(
     hint: String? = null,
     lines: Int = 1,
     numbers: Boolean = false,
-) {
-    OutlinedTextField(
-        value, onChange,
-        label = { Text(label) },
-        placeholder = hint?.let { { Text(it) } },
-        singleLine = lines == 1,
-        minLines = lines,
-        maxLines = if (lines == 1) 1 else 8,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
-            keyboardType = if (numbers && lines == 1) KeyboardType.Decimal else KeyboardType.Text,
-        ),
-        modifier = modifier.fillMaxWidth(),
-    )
-}
+) = AppField(
+    value, onChange, modifier.fillMaxWidth(), label = label, hint = hint, minLines = lines, maxLines = if (lines == 1) 1 else 8,
+    keyboardOptions = KeyboardOptions(
+        capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
+        keyboardType = if (numbers && lines == 1) KeyboardType.Decimal else KeyboardType.Text,
+    ),
+)
 
-/** What came out, or why nothing did. */
+/** What came out, in the blue of every answer, or why nothing did. */
 @Composable
 fun ResultCard(
     result: Result<String>?,
@@ -119,26 +123,25 @@ fun ResultCard(
 ) {
     if (result == null) return
     val context = LocalContext.current
-    val failed = result.isFailure
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (failed) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer,
-        contentColor = if (failed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
-        modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag("maths_result"),
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }.testTag("maths_result"),
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (failed) {
-                Text(problem(result.exceptionOrNull()), style = MaterialTheme.typography.bodyLarge)
-            } else {
-                SelectionContainer {
-                    Column { Text(result.getOrThrow(), style = MaterialTheme.typography.titleLarge) }
-                }
-                details()
-                if (onInsert != null || copy != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (onInsert != null) TextButton(onInsert, Modifier.testTag("insert_result")) { Text("Put on page") }
-                        if (copy != null) TextButton({ context.copyText(copy) }) { Text("Copy") }
-                    }
+        if (result.isFailure) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(AppIcons.Problem, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp).size(21.dp))
+                Text(problem(result.exceptionOrNull()), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            val text = result.getOrThrow()
+            SelectionContainer {
+                Text(text, style = if (text.length < 26) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            details()
+            if (onInsert != null || copy != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    if (onInsert != null) AppButton("Put on page", onInsert, Modifier.testTag("insert_result"), ButtonLook.MAIN, AppIcons.Edit)
+                    if (copy != null) AppButton("Copy", { context.copyText(copy) }, icon = AppIcons.Copy)
                 }
             }
         }

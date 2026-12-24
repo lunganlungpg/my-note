@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,7 +67,11 @@ fun rememberCloseKeyboard(): () -> Unit {
     }
 }
 
-/** A full screen with a title bar. Content is centred and never wider than [maxWidth], so it reads well on tablets. */
+/**
+ * A full screen with its name at the top. Content is centred and never wider than [maxWidth], so it reads well on tablets.
+ *
+ * @param onBack null for places that are reached from the bar at the bottom.
+ */
 @Composable
 fun ScreenScaffold(
     title: String,
@@ -91,12 +93,13 @@ fun ScreenScaffold(
         Column(Modifier.widthIn(max = maxWidth).fillMaxSize().imePadding()) {
             if (!isCramped()) Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 18.dp else 4.dp, end = 4.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = if (onBack == null) SCREEN_EDGE else 6.dp, end = 8.dp),
             ) {
-                if (onBack != null) ToolButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack, Modifier.testTag("back_button"))
+                if (onBack != null) ToolButton(AppIcons.Back, "Back", onBack, Modifier.testTag("back_button"))
                 Text(
-                    title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp).semantics { heading() },
+                    title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = if (onBack == null && windowHeight() > 480.dp) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 2.dp).semantics { heading() },
                 )
                 actions()
             }
@@ -104,6 +107,9 @@ fun ScreenScaffold(
         }
     }
 }
+
+/** Space between the edge of the screen and what is on it. */
+val SCREEN_EDGE = 18.dp
 
 /** Space for the navigation bar at the end of a scrolling list. */
 @Composable

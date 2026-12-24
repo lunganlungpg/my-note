@@ -3,6 +3,8 @@ package com.example.ui.maths
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,9 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -44,7 +45,8 @@ import com.example.maths.NotSupported
 import com.example.maths.Rational
 import com.example.maths.StatReport
 import com.example.maths.Statistics
-import com.example.ui.components.ChoiceRow
+import com.example.ui.components.AppIcons
+import com.example.ui.components.ChipRow
 import com.example.ui.components.ToolButton
 import com.example.ui.theme.JetBrainsMono
 
@@ -73,7 +75,7 @@ fun MatrixTool(onInsert: (String) -> Unit) {
     var task by rememberSaveable { mutableStateOf(MatrixTask.DETERMINANT) }
     var a by rememberSaveable { mutableStateOf(blankCells(2, 2)) }
     var b by rememberSaveable { mutableStateOf(blankCells(2, 2)) }
-    ChoiceRow(MatrixTask.entries, task, { it.label }, { task = it }, tag = { "matrix_${it.name.lowercase()}" })
+    ChipRow(MatrixTask.entries, task, { it.label }, { task = it }, tag = { "matrix_${it.name.lowercase()}" })
     MatrixInput("A", a) { a = it }
     if (task.needsTwo) MatrixInput("B", b) { b = it }
 
@@ -107,7 +109,10 @@ private fun MonoResult(result: Result<String>?, onInsert: (String) -> Unit) {
         return
     }
     ResultCard(Result.success("Result"), copy = text, onInsert = { onInsert(text) }) {
-        Text(text, style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono), softWrap = false, modifier = Modifier.horizontalScroll(rememberScrollState()))
+        Text(
+            text, style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono), color = MaterialTheme.colorScheme.primary, softWrap = false,
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+        )
     }
 }
 
@@ -135,22 +140,24 @@ private fun MatrixInput(name: String, cells: List<List<String>>, onChange: (List
 
 @Composable
 private fun Stepper(what: String, value: Int, onChange: (Int) -> Unit) {
-    ToolButton(Icons.Filled.Remove, "Fewer $what", { onChange(value - 1) }, enabled = value > 1, size = 40.dp)
+    ToolButton(AppIcons.Minus, "Fewer $what", { onChange(value - 1) }, enabled = value > 1, size = 42.dp, iconSize = 20.dp)
     Text("$value $what", style = MaterialTheme.typography.labelLarge)
-    ToolButton(Icons.Filled.Add, "More $what", { onChange(value + 1) }, enabled = value < MAX_SIDE, size = 40.dp)
+    ToolButton(AppIcons.Plus, "More $what", { onChange(value + 1) }, enabled = value < MAX_SIDE, size = 42.dp, iconSize = 20.dp)
 }
 
 @Composable
 private fun Cell(text: String, label: String, tag: String, onChange: (String) -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(12.dp)
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.width(62.dp).height(44.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape).padding(horizontal = 6.dp),
+        modifier = Modifier.width(64.dp).height(46.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.6.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, shape).padding(horizontal = 6.dp),
     ) {
         if (text.isEmpty()) Text("0", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
         BasicTextField(
-            text, { onChange(it.take(14)) }, singleLine = true,
+            text, { onChange(it.take(14)) }, singleLine = true, interactionSource = source,
             textStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             // Fractions and minus signs are allowed, which the plain number keyboard can't type on every phone
@@ -175,7 +182,7 @@ fun StatisticsTool(onInsert: (String) -> Unit) {
     var task by rememberSaveable { mutableStateOf(StatTask.SUMMARY) }
     var first by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var second by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
-    ChoiceRow(StatTask.entries, task, { it.label }, { task = it }, tag = { "stat_${it.name.lowercase()}" })
+    ChipRow(StatTask.entries, task, { it.label }, { task = it }, tag = { "stat_${it.name.lowercase()}" })
     Hint(task.help)
     val table = task == StatTask.ANOVA || task == StatTask.CHI_SQUARE
     MathsField(first, { first = it }, task.first, Modifier.testTag("stat_first"), hint = if (table) "12 15 11\n9 14 10" else "12.1, 11.8, 12.6", lines = if (table) 3 else 2)
@@ -195,9 +202,10 @@ fun StatisticsTool(onInsert: (String) -> Unit) {
         report?.getOrNull()?.let { r ->
             r.headline?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
             for (line in r.lines) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(line.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Text(line.value, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono), textAlign = TextAlign.End)
+                HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(line.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(line.value, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.End)
                 }
             }
         }

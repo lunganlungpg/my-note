@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,8 +20,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.converter.ConverterController
 import com.example.converter.UnitConverter
+import com.example.ui.components.AppIcons
 import com.example.ui.components.ChoiceRow
-import com.example.ui.components.PanelHeader
 import com.example.ui.components.ToolButton
 import com.example.ui.components.isCramped
 import com.example.ui.components.windowHeight
@@ -49,27 +47,21 @@ fun ColumnScope.MathsPanel(
     onClose: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(MathsTab.CALCULATE) }
-    val tabs: @Composable (Modifier) -> Unit = { modifier ->
-        ChoiceRow(
-            MathsTab.entries, tab, { it.label }, { if (it == MathsTab.GRAPH) onOpenGraph(null) else tab = it },
-            modifier, tag = { "maths_tab_${it.name.lowercase()}" }, inset = 16.dp, follow = true,
-        )
-    }
     // Typing on a phone held sideways leaves room for the field only; the keyboard's own key closes it
     if (isCramped()) {
         Spacer(Modifier.height(10.dp))
-    } else if (windowHeight() < 680.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)) {
-            tabs(Modifier.weight(1f))
-            ToolButton(Icons.Filled.Close, "Close", onClose, Modifier.testTag("panel_close"))
-        }
     } else {
-        PanelHeader("Maths tools", onClose)
-        tabs(Modifier.padding(bottom = 8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp, bottom = if (windowHeight() < 680.dp) 0.dp else 4.dp)) {
+            ChoiceRow(
+                MathsTab.entries, tab, { it.label }, { if (it == MathsTab.GRAPH) onOpenGraph(null) else tab = it },
+                Modifier.weight(1f), tag = { "maths_tab_${it.name.lowercase()}" }, inset = 20.dp, follow = true,
+            )
+            ToolButton(AppIcons.Close, "Close", onClose, Modifier.padding(end = 6.dp).testTag("panel_close"), iconSize = 22.dp)
+        }
     }
     Column(
         verticalArrangement = Arrangement.spacedBy(if (windowHeight() < 480.dp) 5.dp else 8.dp),
-        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp),
+        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 14.dp),
     ) {
         when (tab) {
             MathsTab.CALCULATE, MathsTab.GRAPH -> CalculatorTool(inDegrees, onDegrees, onInsert)

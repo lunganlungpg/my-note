@@ -1,5 +1,8 @@
 package com.example.ui.canvas
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -15,6 +18,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import android.view.animation.PathInterpolator
 import android.widget.OverScroller
 import androidx.compose.ui.geometry.Offset
 import com.example.math.ShapeSnapper
@@ -32,12 +36,14 @@ import com.example.render.ElementPainter
 import com.example.render.InkGeometry
 import com.example.render.InkPalette
 import com.example.render.InkTileCache
+import com.example.render.NoteLineElement
 import com.example.render.PageElement
 import com.example.render.PageFonts
 import com.example.render.PageScene
 import com.example.render.PaperPattern
 import com.example.render.TextElement
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -50,7 +56,7 @@ data class CanvasModel(
     val palette: InkPalette = InkPalette.LIGHT,
     val fonts: PageFonts,
     val tool: DrawingTool = DrawingTool.PEN,
-    val inkColor: Int = 0xFF1E293B.toInt(),
+    val inkColor: Int = 0xFF20242F.toInt(),
     val inkWidth: Float = 6f,
     val eraserRadiusDp: Float = 14f,
     val selectedIds: Set<String> = emptySet(),
@@ -146,7 +152,8 @@ class InkCanvasView(context: Context) : View(context) {
             val all = scene!!.elements(next.page)
             elements = all
             selected = if (next.selectedIds.isEmpty()) emptyList() else all.filter { it.id in next.selectedIds }
-            cache.update(if (selected.isEmpty()) all else all.filterNot { it.id in next.selectedIds }, next.fonts)
+            if (old == null || pageChanged) arriving.clear() else noticeAnswers(old.page, next.page)
+            updateCache(next)
             content = PageScene.contentBounds(all) ?: RectF()
             settling = null
             if (drag == Drag.NONE) resetSelectionTransform()
@@ -154,6 +161,28 @@ class InkCanvasView(context: Context) : View(context) {
         }
         if (old?.tool != next.tool && gesture == Gesture.NONE) lasso.clear()
         invalidate()
+    }
+
+    /** Answers that came a moment ago, with the time they came. They are written out instead of just appearing. */
+    private val arriving = HashMap<String, Long>()
+
+    private fun noticeAnswers(before: NotePageData, now: NotePageData) {
+        if (before.mathRegions === now.mathRegions) return
+        val open = before.mathRegions.filterNot(AnswerLayout::hasAnswer).mapTo(HashSet()) { it.id }
+        val rewritten = before.mathRegions.filter { it.note != null }.associate { it.id to it.note?.text }
+        for (region in now.mathRegions) {
+            val isNew = region.id in open || (region.id in rewritten && rewritten[region.id] != region.note?.text)
+            if (isNew && AnswerLayout.hasAnswer(region) && animates()) arriving[region.id] = SystemClock.uptimeMillis()
+        }
+        arriving.keys.retainAll(now.mathRegions.mapTo(HashSet()) { it.id })
+    }
+
+    /** False when the phone's owner turned animations off. */
+    private fun animates(): Boolean = isAttachedToWindow && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
+
+    private fun updateCache(model: CanvasModel) {
+        val live = model.selectedIds + arriving.keys
+        cache.update(if (live.isEmpty()) elements else elements.filterNot { it.id in live }, model.fonts)
     }
 
     /** Space covered by toolbars. A new page starts just below and beside them. */
@@ -192,18 +221,46 @@ class InkCanvasView(context: Context) : View(context) {
     fun zoomBy(factor: Float) {
         val pivot = Offset(width / 2f, height / 2f)
         val (nextZoom, nextPan) = ViewportTransformMath.stepZoomAroundPoint(zoom, pan, factor, pivot)
-        moveTo(nextZoom, nextPan, finished = true)
+        glideTo(nextZoom, nextPan)
     }
 
     fun resetZoom() {
         val pivot = Offset(insets.left.toFloat(), height / 2f)
         val (nextZoom, nextPan) = ViewportTransformMath.stepZoomAroundPoint(zoom, pan, 1f / zoom, pivot)
-        moveTo(nextZoom, nextPan, finished = false)
-        moveTo(zoom, Offset(homeX(), pan.y), finished = true)
+        glideTo(nextZoom, Offset(homeX(nextZoom * baseScale), nextPan.y))
+    }
+
+    private var glide: ValueAnimator? = null
+    private var glideZooms = false
+
+    /** Moves the page smoothly. A finger on it takes over at any time. */
+    private fun glideTo(nextZoom: Float, nextPan: Offset) {
+        glide?.cancel()
+        if (!animates()) return moveTo(nextZoom, nextPan, finished = true)
+        val fromZoom = zoom
+        val fromPan = pan
+        glideZooms = abs(nextZoom / zoom - 1f) > 0.001f
+        glide = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 280
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                moveTo(fromZoom + (nextZoom - fromZoom) * t, fromPan + (nextPan - fromPan) * t, finished = false)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    glide = null
+                    glideZooms = false
+                    reportViewport()
+                    invalidate()
+                }
+            })
+            start()
+        }
     }
 
     /** Where the left edge of the page belongs. */
-    private fun homeX(): Float = insets.left - min(0f, content.left) * scale
+    private fun homeX(at: Float = scale): Float = insets.left - min(0f, content.left) * at
 
     /** Everything written fits across the screen, so there is no reason to be scrolled sideways. */
     private fun fitsAcross(): Boolean = (max(content.right, 0f) - min(content.left, 0f)) * scale <= width - insets.left - insets.right
@@ -221,6 +278,8 @@ class InkCanvasView(context: Context) : View(context) {
 
     /** Scrolls so that [area] (page units) is on screen, if it isn't already. */
     fun reveal(area: RectF) {
+        // Never pull the page away from under the pen
+        if (gesture != Gesture.NONE) return
         val box = RectF(area.left * scale + pan.x, area.top * scale + pan.y, area.right * scale + pan.x, area.bottom * scale + pan.y)
         val margin = 16f * density
         var dx = 0f
@@ -229,7 +288,7 @@ class InkCanvasView(context: Context) : View(context) {
         if (box.left + dx < insets.left + margin) dx = insets.left + margin - box.left
         if (box.bottom > height - insets.bottom - margin) dy = height - insets.bottom - margin - box.bottom
         if (box.top + dy < insets.top + margin) dy = insets.top + margin - box.top
-        if (dx != 0f || dy != 0f) moveTo(zoom, pan + Offset(dx, dy), finished = true)
+        if (dx != 0f || dy != 0f) glideTo(zoom, pan + Offset(dx, dy))
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
@@ -309,7 +368,7 @@ class InkCanvasView(context: Context) : View(context) {
         canvas.drawColor(model.palette.paper)
         pattern.draw(canvas, model.paperStyle, width.toFloat(), height.toFloat(), scale, pan.x, pan.y, density)
 
-        if (gesture == Gesture.PINCH && zoomChanging) {
+        if (glideZooms || (gesture == Gesture.PINCH && zoomChanging)) {
             cache.drawStretched(canvas, width, height, scale, pan.x, pan.y)
         } else {
             val budget = if (gesture == Gesture.INK) 2_000_000L else 9_000_000L
@@ -320,6 +379,7 @@ class InkCanvasView(context: Context) : View(context) {
         canvas.translate(pan.x, pan.y)
         canvas.scale(scale, scale)
         drawSelection(canvas, model)
+        drawArriving(canvas, model)
         drawMarks(canvas, model)
         settling?.let {
             if (SystemClock.uptimeMillis() > it.until) settling = null else painter.ink.draw(canvas, it.shape, it.color, it.width)
@@ -331,6 +391,36 @@ class InkCanvasView(context: Context) : View(context) {
         drawLasso(canvas, model)
         drawEraser(canvas, model)
         canvas.restore()
+    }
+
+    /** Writes new answers from left to right, an explanation line by line. */
+    private fun drawArriving(canvas: Canvas, model: CanvasModel) {
+        if (arriving.isEmpty()) return
+        val now = SystemClock.uptimeMillis()
+        val written = mutableListOf<String>()
+        for ((id, since) in arriving) {
+            val parts = elements.filter { it.id == id }
+            val length = parts.sumOf { it.bounds.width().toDouble() }.toFloat()
+            // Quick enough not to keep anyone waiting: under half a second for a number, two for a proof
+            val duration = (length / (PageSpace.REFERENCE_DENSITY * 3.2f)).coerceIn(320f, 1900f)
+            val progress = (now - since) / duration
+            if (progress >= 1f) written += id
+            var left = length * progress
+            for (part in parts) {
+                if (left <= 0f) break
+                val area = part.bounds
+                canvas.save()
+                if (left < area.width()) canvas.clipRect(area.left, area.top, area.left + left, area.bottom)
+                painter.draw(canvas, part, model.fonts)
+                canvas.restore()
+                left -= area.width()
+            }
+        }
+        if (written.isNotEmpty()) {
+            arriving.keys.removeAll(written.toSet())
+            updateCache(model)
+        }
+        postInvalidateOnAnimation()
     }
 
     private fun drawSelection(canvas: Canvas, model: CanvasModel) {
@@ -496,6 +586,7 @@ class InkCanvasView(context: Context) : View(context) {
         val action = PalmRejection.normalisedAction(event)
         if (action == MotionEvent.ACTION_DOWN) {
             scroller.forceFinished(true)
+            glide?.cancel()
             requestUnbufferedDispatch(event)
             parent?.requestDisallowInterceptTouchEvent(true)
         }
@@ -569,6 +660,7 @@ class InkCanvasView(context: Context) : View(context) {
                 gesture = Gesture.INK
                 listener.onStrokeStarted(at.x, at.y)
                 livePoints.clear()
+                flow = START_FLOW
                 livePoints += Point(at.x, at.y, now, pressure(event, index, -1, model))
                 snapAnchor = downAt
             }
@@ -703,13 +795,26 @@ class InkCanvasView(context: Context) : View(context) {
     private fun addPoint(x: Float, y: Float, time: Long, pressure: Float) {
         val at = toPage(x, y)
         val last = livePoints.lastOrNull()
-        if (last != null && hypot(at.x - last.x, at.y - last.y) * scale < 0.7f * min(density, 2f)) return
-        livePoints += Point(at.x, at.y, time, pressure)
+        val moved = if (last == null) 0f else hypot(at.x - last.x, at.y - last.y) * scale
+        if (last != null && moved < 0.7f * min(density, 2f)) return
+        livePoints += Point(at.x, at.y, time, if (pressure == FROM_SPEED) speedPressure(moved / density, time - (last?.timestamp ?: time)) else pressure)
     }
 
-    /** 1 means "no pressure information"; pens report 0..1, which is kept just below 1. */
+    private var flow = START_FLOW
+
+    /** Ink flows like it does from a real pen: a slow line gets a little thicker, a quick one thinner. */
+    private fun speedPressure(movedDp: Float, elapsedMs: Long): Float {
+        val speed = movedDp / elapsedMs.coerceIn(1L, 60L)
+        val wanted = 0.22f + 0.55f / (1f + speed * speed * 0.9f)
+        // Changes over a few millimetres, never from one point to the next
+        flow += (wanted - flow) * (1f - exp(-movedDp / 14f))
+        return flow
+    }
+
+    /** 1 means an even line; pens report 0..1, which is kept just below 1. Fingers have no pressure, so their speed counts. */
     private fun pressure(event: MotionEvent, index: Int, history: Int, model: CanvasModel): Float {
-        if (!model.usePressure || event.getToolType(index) != MotionEvent.TOOL_TYPE_STYLUS || model.tool == DrawingTool.HIGHLIGHTER) return 1f
+        if (!model.usePressure || model.tool == DrawingTool.HIGHLIGHTER) return 1f
+        if (event.getToolType(index) != MotionEvent.TOOL_TYPE_STYLUS) return if (livePoints.isEmpty()) START_FLOW else FROM_SPEED
         val raw = if (history >= 0) event.getHistoricalPressure(index, history) else event.getPressure(index)
         return raw.coerceIn(0.02f, 0.99f)
     }
@@ -744,7 +849,7 @@ class InkCanvasView(context: Context) : View(context) {
         }
         val pad = 6f * density / scale
         return when (val hit = elementAt(at, pad)) {
-            is AnswerElement -> { listener.onAnswerTapped(hit.id); true }
+            is AnswerElement, is NoteLineElement -> { listener.onAnswerTapped(hit.id); true }
             is TextElement -> { listener.onTextTapped(hit.id); true }
             else -> false
         }
@@ -758,6 +863,7 @@ class InkCanvasView(context: Context) : View(context) {
         elements.lastOrNull { element ->
             when (element) {
                 is AnswerElement -> element.placed.bounds.contains(at.x, at.y, pad)
+                is NoteLineElement -> element.bounds.contains(at.x, at.y, 0f)
                 is TextElement -> element.bounds.contains(at.x, at.y, pad)
                 is com.example.render.InkElement -> com.example.math.StrokeClusterer.hitTestStroke(at.x, at.y, element.stroke, pad)
             }
@@ -890,5 +996,11 @@ class InkCanvasView(context: Context) : View(context) {
     companion object {
         private const val HOLD_TO_SNAP_MS = 480L
         private const val TAP_MS = 260L
+
+        /** How freely the ink flows when a finger touches down. */
+        private const val START_FLOW = 0.56f
+
+        /** Stands for "work it out from the speed". Real values are between 0 and 1. */
+        private const val FROM_SPEED = -1f
     }
 }

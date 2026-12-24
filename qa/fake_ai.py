@@ -35,6 +35,15 @@ DIAGRAM = {
     ],
 }
 CHAT = "**Line 2 has a slip.** You wrote 12 × 7 = 82.\n\n- 12 × 7 = 84\n- So 84 + 5 = 89\n\nEverything else is right."
+PROOF = """**Statement:** In a right-angled triangle with legs a, b and hypotenuse c, $a^2 + b^2 = c^2$.
+
+**Proof:** The altitude to the hypotenuse cuts c into two parts, p and q.
+Both small triangles are similar to the whole one, so
+- a/c = p/a ⇒ a^2 = cp
+- b/c = q/b ⇒ b^2 = cq
+
+Adding both: a^2 + b^2 = c(p + q) = c^2 ∎"""
+SHORT_PROOF = "In a right-angled triangle a^2 + b^2 = c^2.\nThe altitude to c makes two triangles similar to the whole one; adding their proportions gives the result."
 PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 
@@ -89,7 +98,9 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(queued, int):
                 log.append((f"error {queued}", model))
                 return self._send(queued, {"error": {"code": queued, "message": "The model is overloaded.", "status": "UNAVAILABLE"}})
-            reply = json.dumps({"is_definition": False, "is_matrix": False, "matrix_rows": [], "error": None, **queued})
+            reply = json.dumps({"needs_note": False, "is_definition": False, "is_matrix": False, "matrix_rows": [], "error": None, **queued})
+        elif "student's notebook" in text:
+            kind, reply = "explain", SHORT_PROOF if "at most 60 words" in text else PROOF
         elif "copy out handwritten words" in text:
             kind, reply = "ocr", json.dumps({"readable": True, "text": "Hello maths"})
         elif "graphing calculator" in text:

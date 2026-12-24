@@ -8,9 +8,9 @@ enum class ThemeMode(val label: String) {
 
 /** The last colour and size used with each tool, so the app opens the way it was left. Sizes are page units. */
 data class PenPreferences(
-    val penColor: Int = 0xFF1E293B.toInt(),
+    val penColor: Int = 0xFF20242F.toInt(),
     val penWidth: Float = 6f,
-    val calligraphyColor: Int = 0xFF1E293B.toInt(),
+    val calligraphyColor: Int = 0xFF20242F.toInt(),
     val calligraphyWidth: Float = 12f,
     val highlighterColor: Int = 0x66FDE047,
     val highlighterWidth: Float = 30f,

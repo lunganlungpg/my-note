@@ -22,30 +22,21 @@ class PaperPattern(var palette: InkPalette = InkPalette.LIGHT) {
         }
     }
 
+    /** Plain squares, like a maths exercise book. */
     private fun grid(canvas: Canvas, w: Float, h: Float, scale: Float, panX: Float, panY: Float, px: Float) {
-        // When zoomed far out only every fifth line is drawn, otherwise the page turns grey
+        // Zoomed far out only every fifth line is drawn, otherwise the page turns grey
         val fine = GRID_STEP * scale
-        val step = if (fine < 7f * px) 5 else 1
-        for (strong in listOf(false, true)) {
-            var n = 0
-            fun add(a: Float, b: Float, c: Float, d: Float) {
-                if (n + 4 > buffer.size) buffer = buffer.copyOf(buffer.size * 2)
-                buffer[n++] = a; buffer[n++] = b; buffer[n++] = c; buffer[n++] = d
-            }
-            for (i in floor(-panX / fine).toInt()..ceil((w - panX) / fine).toInt()) {
-                if (i % step != 0 || (i % 5 == 0) != strong) continue
-                val x = panX + i * fine
-                add(x, 0f, x, h)
-            }
-            for (i in floor(-panY / fine).toInt()..ceil((h - panY) / fine).toInt()) {
-                if (i % step != 0 || (i % 5 == 0) != strong) continue
-                val y = panY + i * fine
-                add(0f, y, w, y)
-            }
-            paint.color = if (strong) palette.strongLine else palette.line
-            paint.strokeWidth = (if (strong) 0.6f else 0.5f) * px
-            canvas.drawLines(buffer, 0, n, paint)
+        val step = if (fine < 7f * px) fine * 5f else fine
+        var n = 0
+        fun add(a: Float, b: Float, c: Float, d: Float) {
+            if (n + 4 > buffer.size) buffer = buffer.copyOf(buffer.size * 2)
+            buffer[n++] = a; buffer[n++] = b; buffer[n++] = c; buffer[n++] = d
         }
+        for (i in floor(-panX / step).toInt()..ceil((w - panX) / step).toInt()) (panX + i * step).let { add(it, 0f, it, h) }
+        for (i in floor(-panY / step).toInt()..ceil((h - panY) / step).toInt()) (panY + i * step).let { add(0f, it, w, it) }
+        paint.color = palette.line
+        paint.strokeWidth = 0.75f * px
+        canvas.drawLines(buffer, 0, n, paint)
     }
 
     private fun dots(canvas: Canvas, w: Float, h: Float, scale: Float, panX: Float, panY: Float, px: Float) {
@@ -60,7 +51,7 @@ class PaperPattern(var palette: InkPalette = InkPalette.LIGHT) {
             }
         }
         paint.color = palette.strongLine
-        paint.strokeWidth = 1.9f * px
+        paint.strokeWidth = 2f * px
         paint.strokeCap = Paint.Cap.ROUND
         canvas.drawPoints(buffer, 0, n, paint)
         paint.strokeCap = Paint.Cap.BUTT
@@ -76,7 +67,7 @@ class PaperPattern(var palette: InkPalette = InkPalette.LIGHT) {
             buffer[n++] = 0f; buffer[n++] = y; buffer[n++] = w; buffer[n++] = y
         }
         paint.color = palette.strongLine
-        paint.strokeWidth = 0.6f * px
+        paint.strokeWidth = 0.8f * px
         canvas.drawLines(buffer, 0, n, paint)
         val x = panX + MARGIN * scale
         if (x in 0f..w) {

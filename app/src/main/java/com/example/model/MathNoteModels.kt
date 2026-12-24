@@ -74,7 +74,7 @@ data class Stroke(
 }
 
 enum class SolveState {
-    /** A definition such as "a = 5": nothing to show. */
+    /** Something like "a = 5", or an answer that was removed: nothing to show. */
     IDLE,
 
     /** The working was changed after it was answered; the next stroke on this line solves it again. */
@@ -89,6 +89,28 @@ enum class SolveState {
     /** A background job is expected to replace this state soon. */
     val isInFlight: Boolean
         get() = this == DEBOUNCING || this == SOLVING
+}
+
+/**
+ * A full explanation written on the page: the statement and proof of a theorem, a definition, an answer that needs
+ * more than one line. It keeps the place it was given, whatever is written around it later.
+ */
+data class AiNote(
+    /** Plain text, one paragraph per line. A short line that ends with a colon is a heading. */
+    val text: String,
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+    /** Distance between two lines; the letters follow from it. */
+    val lineStep: Float,
+) {
+    val bounds: RectF get() = RectF(left, top, left + width, top + height)
+
+    fun translated(dx: Float, dy: Float) = copy(left = left + dx, top = top + dy)
+
+    fun scaled(factor: Float) =
+        copy(left = left * factor, top = top * factor, width = width * factor, height = height * factor, lineStep = lineStep * factor)
 }
 
 data class MathRegion(
@@ -109,15 +131,18 @@ data class MathRegion(
     /** Left and right edge of the area that was visible when this was solved; answers wrap inside it. */
     val frameLeft: Float? = null,
     val frameRight: Float? = null,
-    /** What the model read, in calculator syntax, when the expression is plain arithmetic. */
+    /** What the model read: calculator syntax for plain arithmetic, otherwise the words. */
     val expression: String? = null,
     /** True when the device recomputed [expression] itself and agrees with the answer. */
     val checkedOnDevice: Boolean = false,
+    /** Set instead of [answerText] when the answer is an explanation. */
+    val note: AiNote? = null,
 ) {
     fun translated(dx: Float, dy: Float): MathRegion = copy(
         anchorPoint = PointF(anchorPoint.x + dx, anchorPoint.y + dy),
         frameLeft = frameLeft?.plus(dx),
         frameRight = frameRight?.plus(dx),
+        note = note?.translated(dx, dy),
     )
 
     fun scaled(factor: Float): MathRegion = copy(
@@ -125,6 +150,7 @@ data class MathRegion(
         lineHeight = lineHeight * factor,
         frameLeft = frameLeft?.times(factor),
         frameRight = frameRight?.times(factor),
+        note = note?.scaled(factor),
     )
 
     fun formattedAnswerText(): String {
@@ -139,6 +165,7 @@ data class MathRegion(
 
     /** Roughly where the answer is, without measuring text; good enough for selecting. */
     fun estimatedAnswerBounds(): RectF {
+        note?.let { return it.bounds }
         val safeLine = lineHeight.coerceIn(32f, 120f)
         return if (isMatrix && matrixRows.isNotEmpty()) {
             val cols = matrixRows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1

@@ -11,6 +11,7 @@ import com.example.ai.HandwritingOcrResult
 import com.example.ai.MathSolveResult
 import com.example.ai.MathSolverEngine
 import com.example.ai.ModelScanResult
+import com.example.ai.NoteLength
 import com.example.calligraphy.CustomHandwritingFontRepository
 import com.example.data.PageSaveQueue
 import com.example.data.local.AppDatabase
@@ -59,6 +60,11 @@ class CanvasViewModelTest {
         override suspend fun solve(bitmap: Bitmap, settings: AppSettings, highAccuracy: Boolean): MathSolveResult {
             asked++
             return replies.removeFirstOrNull() ?: MathSolveResult.Success("16", false, emptyList(), expression = "8+8", checkedOnDevice = true)
+        }
+        val rewrites = mutableListOf<Triple<String, NoteLength, String?>>()
+        override suspend fun explain(question: String, settings: AppSettings, length: NoteLength, current: String?): MathSolveResult {
+            rewrites += Triple(question, length, current)
+            return if (length == NoteLength.LONG) MathSolveResult.Error("Busy") else MathSolveResult.Explanation(question, "a² + b² = c²")
         }
         override suspend fun transcribeHandwriting(bitmap: Bitmap, settings: AppSettings) = HandwritingOcrResult.Success("Hello")
         override suspend fun autoDetectAndPairKey(apiKey: String, preferredProvider: AiProviderType?) = AutoPairResult.Error("not used")
@@ -137,6 +143,43 @@ class CanvasViewModelTest {
         val region = again.uiState.value.currentPage!!.mathRegions.single()
         assertEquals(listOf("16", SolveState.ACCEPTED, true, "8+8"), listOf(region.answerText, region.state, region.checkedOnDevice, region.expression))
         assertEquals(6, again.uiState.value.currentPage!!.strokes.size)
+    }
+
+    @Test
+    fun `a theorem gets its statement and proof on the page`() {
+        val proof = "Statement:\nIn a right-angled triangle a² + b² = c².\nProof:\nThe altitude makes two similar triangles. ∎"
+        solver.replies += MathSolveResult.Explanation("Pythagoras theorem", proof)
+        sum(100f)
+        waitFor("the explanation") { page.mathRegions.singleOrNull()?.note != null }
+        val region = page.mathRegions.single()
+        assertEquals("nothing to confirm", SolveState.ACCEPTED, region.state)
+        assertEquals(proof, region.note!!.text)
+        assertTrue("it stands below the writing", region.note!!.top >= page.strokes.maxOf { it.bounds.bottom })
+        assertNotNull("and is scrolled into view", vm.uiState.value.reveal)
+
+        // A tap offers what can be done with it
+        vm.onAnswerTapped(region.id)
+        assertEquals(region.id, vm.uiState.value.openAnswer?.id)
+        vm.rewriteExplanation(region.id, NoteLength.SHORT)
+        waitFor("the short version") { page.mathRegions.single().note?.text == "a² + b² = c²" }
+        assertEquals(Triple("Pythagoras theorem", NoteLength.SHORT, proof), solver.rewrites.single())
+        vm.undo()
+        assertEquals("undo brings the long one back", proof, page.mathRegions.single().note?.text)
+
+        vm.rewriteExplanation(region.id, NoteLength.LONG)
+        waitFor("the problem") { vm.uiState.value.message?.text == "Busy" }
+        assertEquals("a failed try takes nothing away", proof, page.mathRegions.single().note?.text)
+        assertEquals(SolveState.ACCEPTED, page.mathRegions.single().state)
+
+        assertTrue(runBlocking { vm.saveNow() })
+        val stored = runBlocking { notes.loadNoteDocument(vm.uiState.value.noteId)!!.pages[0].mathRegions.single() }
+        assertEquals(proof, stored.note?.text)
+
+        vm.deleteAnswer(region.id)
+        assertNull(page.mathRegions.single().note)
+        assertEquals("the writing stays", 6, page.strokes.size)
+        idle(3000)
+        assertEquals("and isn't answered again by itself", 1, solver.asked)
     }
 
     @Test

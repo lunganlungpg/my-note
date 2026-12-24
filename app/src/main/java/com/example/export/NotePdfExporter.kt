@@ -118,9 +118,9 @@ object NotePdfExporter {
         private val scene = PageScene(context, fonts)
         private val painter = ElementPainter(context, InkPalette.LIGHT)
         private val pattern = PaperPattern(InkPalette.LIGHT)
-        private val font = runCatching { ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) }.getOrNull() ?: Typeface.SANS_SERIF
-        private val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = font; textSize = 12f; color = 0xFF1B1D22.toInt() }
-        private val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = font; textSize = 8.5f; color = 0xFF64748B.toInt() }
+        private val font = runCatching { ResourcesCompat.getFont(context, R.font.nunito_bold) }.getOrNull() ?: Typeface.SANS_SERIF
+        private val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = font; textSize = 12f; color = 0xFF20242F.toInt() }
+        private val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = font; textSize = 8.5f; color = 0xFF616776.toInt() }
 
         /** @return the number of the last sheet written. */
         fun addPage(pdf: PdfDocument, page: NotePageData, sheetsBefore: Int): Int {

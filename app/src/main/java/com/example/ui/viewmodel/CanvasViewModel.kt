@@ -14,6 +14,7 @@ import com.example.ai.HandwritingOcrResult
 import com.example.ai.MathSolveResult
 import com.example.ai.MathSolverEngine
 import com.example.ai.ModelScanResult
+import com.example.ai.NoteLength
 import com.example.calendar.CalendarDateUtil
 import com.example.calligraphy.CalligraphyFontRenderer
 import com.example.calligraphy.CustomHandwritingFontRepository
@@ -28,6 +29,7 @@ import com.example.math.ContextBitmapRenderer
 import com.example.math.EqualsSignDetector
 import com.example.math.StrokeClusterer
 import com.example.math.StrokeEraser
+import com.example.model.AiNote
 import com.example.model.AiProviderType
 import com.example.model.AppSettings
 import com.example.model.BuiltinCalligraphyFont
@@ -51,6 +53,7 @@ import com.example.model.computeBounds
 import com.example.model.include
 import com.example.model.scaledAbout
 import com.example.render.AnswerLayout
+import com.example.render.NoteLayout
 import com.example.render.PageFonts
 import com.example.ui.canvas.Viewport
 import kotlinx.coroutines.CancellationException
@@ -64,6 +67,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.math.min
 
 private const val TAG = "CanvasViewModel"
 private const val MAX_UNDO_STEPS = 100
@@ -174,8 +178,8 @@ class CanvasViewModel(
     /** Equations waiting for the pen to pause, and equations the AI is working on, by region id. */
     private val waiting = HashMap<String, Job>()
     private val solving = HashMap<String, Job>()
-    private val answerCache = object : LinkedHashMap<String, MathSolveResult.Success>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MathSolveResult.Success>?) = size > 120
+    private val answerCache = object : LinkedHashMap<String, MathSolveResult>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MathSolveResult>?) = size > 120
     }
 
     private var textTimer: Job? = null
@@ -226,6 +230,8 @@ class CanvasViewModel(
 
     private fun open(what: String, load: suspend () -> NoteDocument?) {
         opening?.cancel()
+        // The old page goes at once, so it is never seen under another note's name
+        _uiState.update { it.copy(isLoaded = false) }
         opening = viewModelScope.launch {
             try {
                 stopWorkingOnThisNote()
@@ -236,6 +242,7 @@ class CanvasViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Could not open $what", e)
+                _uiState.update { it.copy(isLoaded = it.pages.isNotEmpty()) }
                 showMessage("Couldn't open $what.")
             }
         }
@@ -376,7 +383,9 @@ class CanvasViewModel(
         refreshHistoryFlags()
     }
 
-    private fun NotePageData.snapshot() = Snapshot(strokes, mathRegions.filterNot { it.state.isInFlight }, calligraphyItems)
+    private fun NotePageData.snapshot() = Snapshot(
+        strokes, mathRegions.mapNotNull { if (!it.state.isInFlight) it else if (it.note != null) it.copy(state = SolveState.ACCEPTED) else null }, calligraphyItems,
+    )
 
     /** Call before a change that the user can undo. */
     private fun remember(page: NotePageData) {
@@ -437,7 +446,8 @@ class CanvasViewModel(
             when (region.state) {
                 SolveState.DEBOUNCING -> if (waiting[region.id]?.isActive != true) startTimer(page.id, region.id)
                 SolveState.SOLVING -> if (solving[region.id]?.isActive != true) {
-                    putRegion(page.id, region.copy(state = SolveState.ERROR, errorMessage = "This was interrupted."), save = false)
+                    val next = if (region.note != null) region.copy(state = SolveState.ACCEPTED) else region.copy(state = SolveState.ERROR, errorMessage = "This was interrupted.")
+                    putRegion(page.id, next, save = false)
                 }
                 else -> Unit
             }
@@ -500,9 +510,9 @@ class CanvasViewModel(
         val region = framed(
             MathRegion(id = regionId, equalsStrokeIds = equals, anchorPoint = cluster.anchorPoint, lineHeight = lineHeight, state = SolveState.DEBOUNCING),
         ).with(cluster)
-        val known = answerCache[cluster.strokeHash]
+        val known = answerCache[cluster.strokeHash]?.let { region.answeredBy(it, page) }
         if (known != null) {
-            putRegion(page.id, region.answeredBy(known))
+            putRegion(page.id, known)
         } else {
             putRegion(page.id, region, save = false)
             startTimer(page.id, regionId)
@@ -524,17 +534,40 @@ class CanvasViewModel(
         return region.copy(frameLeft = area.left + margin, frameRight = maxOf(area.right - margin, area.left + 120f * DENSITY))
     }
 
-    private fun MathRegion.answeredBy(result: MathSolveResult.Success) = copy(
-        state = SolveState.PREVIEW,
-        answerText = result.answerText,
-        isMatrix = result.isMatrix,
-        matrixRows = result.matrixRows,
-        errorMessage = null,
-        solveLatencyMs = result.latencyMs,
-        solvedByProvider = result.providerName,
-        expression = result.expression.ifBlank { null },
-        checkedOnDevice = result.checkedOnDevice,
-    )
+    private fun MathRegion.answeredBy(result: MathSolveResult, page: NotePageData): MathRegion? = when (result) {
+        is MathSolveResult.Success -> copy(
+            state = SolveState.PREVIEW,
+            answerText = result.answerText,
+            isMatrix = result.isMatrix,
+            matrixRows = result.matrixRows,
+            errorMessage = null,
+            solveLatencyMs = result.latencyMs,
+            solvedByProvider = result.providerName,
+            expression = result.expression.ifBlank { null },
+            checkedOnDevice = result.checkedOnDevice,
+            note = null,
+        )
+        is MathSolveResult.Explanation -> cleared(SolveState.ACCEPTED).copy(
+            solveLatencyMs = result.latencyMs,
+            solvedByProvider = result.providerName,
+            expression = result.question,
+            note = writtenBelow(result.text, page),
+        )
+        else -> null
+    }
+
+    /** Gives an explanation its place: under the question, where nothing is written yet. */
+    private fun MathRegion.writtenBelow(text: String, page: NotePageData): AiNote {
+        val fonts = pageFonts()
+        val own = clusteredStrokeIds + equalsStrokeIds.first + equalsStrokeIds.second
+        val question = RectF(anchorPoint.x, anchorPoint.y, anchorPoint.x, anchorPoint.y)
+        val taken = mutableListOf<RectF>()
+        for (stroke in page.strokes) if (stroke.id in own) question.include(stroke.bounds) else if (!stroke.isHighlighter) taken += stroke.bounds
+        page.calligraphyItems.mapTo(taken) { AnswerLayout.placeText(appContext, it, fonts.custom) }
+        page.mathRegions.filter { it.id != id && AnswerLayout.hasAnswer(it) }
+            .mapTo(taken) { AnswerLayout.place(appContext, it, fonts.mathFontId, fonts.custom).bounds }
+        return NoteLayout.write(appContext, text, this, question, taken, _uiState.value.paperStyle, fonts.mathFontId, fonts.custom)
+    }
 
     private fun startTimer(pageId: String, regionId: String) {
         waiting.remove(regionId)?.cancel()
@@ -581,7 +614,7 @@ class CanvasViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Solving failed", e)
-                fail(pageId, before, working, "Something went wrong while solving this.")
+                fail(pageId, before, working, "Something went wrong while answering this.")
             }
         }
     }
@@ -610,10 +643,14 @@ class CanvasViewModel(
 
     private fun settle(pageId: String, before: MathRegion, working: MathRegion, result: MathSolveResult) {
         when (result) {
-            is MathSolveResult.Success -> {
+            is MathSolveResult.Success, is MathSolveResult.Explanation -> {
                 if (working.strokeHash.isNotEmpty()) answerCache[working.strokeHash] = result
-                putRegion(pageId, working.answeredBy(result))
+                val answered = working.answeredBy(result, page(pageId) ?: return) ?: return
+                putRegion(pageId, answered)
+                showExplanation(pageId, answered)
             }
+            // The solver writes the explanation itself; getting only the question back means it couldn't
+            is MathSolveResult.Question -> fail(pageId, before, working, "Couldn't find an answer to this. Try again in a moment.")
             is MathSolveResult.Definition ->
                 if (working.hasRightHandSide) {
                     putRegion(pageId, working.copy(state = SolveState.IDLE, answerText = null, isMatrix = false, matrixRows = emptyList()))
@@ -631,9 +668,17 @@ class CanvasViewModel(
         }
     }
 
+    /** Scrolls to an explanation, beginning with its question. */
+    private fun showExplanation(pageId: String, region: MathRegion) {
+        val note = region.note ?: return
+        if (_uiState.value.currentPage?.id != pageId) return
+        val area = note.bounds.apply { if (region.anchorPoint.y > top - region.lineHeight * 4f) top = min(top, region.anchorPoint.y - region.lineHeight) }
+        _uiState.update { it.copy(reveal = area) }
+    }
+
     /** Keeps the previous answer if there was one; a failed second try shouldn't take it away. */
     private fun fail(pageId: String, before: MathRegion, working: MathRegion, message: String, announce: Boolean = false) {
-        val hadAnswer = before.answerText != null || before.matrixRows.isNotEmpty()
+        val hadAnswer = before.answerText != null || before.matrixRows.isNotEmpty() || before.note != null
         val next = if (hadAnswer) {
             before.copy(state = if (before.state == SolveState.ACCEPTED) SolveState.ACCEPTED else SolveState.PREVIEW)
         } else {
@@ -668,7 +713,7 @@ class CanvasViewModel(
         val page = _uiState.value.currentPage ?: return
         if (settings.value.activePairedProvider() == null) {
             keySuggested = false
-            suggestKey("Add a free AI key in Settings to solve handwriting.")
+            suggestKey("Add a free AI key in Settings to get answers to your handwriting.")
             return
         }
         val present = page.strokes.mapTo(HashSet()) { it.id }
@@ -681,7 +726,7 @@ class CanvasViewModel(
         }
         val targets = open + found
         if (targets.isEmpty()) {
-            showMessage(if (valid.isEmpty()) "Write a sum and finish it with =" else "Everything on this page has an answer")
+            showMessage(if (valid.isEmpty()) "Write a sum or a question and finish it with =" else "Everything on this page has an answer")
             return
         }
         putPage(page.copy(mathRegions = page.mathRegions.filterNot { r -> targets.any { it.id == r.id } } + targets.map { it.copy(state = SolveState.DEBOUNCING) }), save = false)
@@ -711,8 +756,13 @@ class CanvasViewModel(
     fun editAnswer(regionId: String, text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return deleteAnswer(regionId)
+        val fonts = pageFonts()
         changeRegions {
-            if (it.id != regionId) it else it.copy(
+            val note = it.note
+            if (it.id != regionId) it else if (note != null) {
+                val draft = note.copy(text = clean)
+                it.copy(note = draft.copy(height = NoteLayout.place(appContext, draft, fonts.mathFontId, fonts.custom).bounds.height()), solvedByProvider = "You")
+            } else it.copy(
                 state = SolveState.ACCEPTED, answerText = clean, isMatrix = false, matrixRows = emptyList(),
                 errorMessage = null, checkedOnDevice = false, solvedByProvider = "You",
             )
@@ -738,7 +788,33 @@ class CanvasViewModel(
 
     private fun MathRegion.cleared(state: SolveState) = copy(
         state = state, answerText = null, isMatrix = false, matrixRows = emptyList(), errorMessage = null, expression = null, checkedOnDevice = false,
+        note = null,
     )
+
+    /** Writes an explanation again, shorter or with more detail. The old one stays until the new one is there. */
+    fun rewriteExplanation(regionId: String, length: NoteLength) {
+        val page = _uiState.value.currentPage ?: return
+        val before = page.mathRegions.firstOrNull { it.id == regionId } ?: return
+        val note = before.note ?: return
+        val question = before.expression ?: return
+        closeAnswer()
+        stopSolving(regionId)
+        solving[regionId] = viewModelScope.launch {
+            putRegion(page.id, before.copy(state = SolveState.SOLVING), save = false)
+            when (val result = mathSolver.explain(question, settings.value, length, note.text)) {
+                is MathSolveResult.Explanation -> {
+                    val now = page(page.id) ?: return@launch
+                    remember(now.copy(mathRegions = now.mathRegions.map { if (it.id == regionId) before else it }))
+                    val answered = before.answeredBy(result, now) ?: return@launch
+                    if (before.strokeHash.isNotEmpty()) answerCache[before.strokeHash] = result
+                    putRegion(page.id, answered)
+                    showExplanation(page.id, answered)
+                }
+                is MathSolveResult.Error -> fail(page.id, before, before, result.message, announce = true)
+                else -> fail(page.id, before, before, "Couldn't write this again. Try once more in a moment.")
+            }
+        }
+    }
 
     fun retryAnswer(regionId: String) {
         val page = _uiState.value.currentPage ?: return
@@ -770,9 +846,18 @@ class CanvasViewModel(
             }
         }
         val fonts = pageFonts()
-        val hitAnswers = page.mathRegions
-            .filter { AnswerLayout.hasAnswer(it) && hit(AnswerLayout.place(appContext, it, fonts.mathFontId, fonts.custom).bounds) }
-            .mapTo(HashSet()) { it.id }
+        val hitAnswers = page.mathRegions.filter { region ->
+            val note = region.note
+            when {
+                !AnswerLayout.hasAnswer(region) -> false
+                note == null -> hit(AnswerLayout.place(appContext, region, fonts.mathFontId, fonts.custom).bounds)
+                // Only where something is written; the space beside a short line is still paper
+                else -> note.bounds.let { it.top - radius < maxOf(fromY, toY) && it.bottom + radius > minOf(fromY, toY) } &&
+                    NoteLayout.place(appContext, note, fonts.mathFontId, fonts.custom).run {
+                        lines.any { hit(RectF(it.x, it.baseline - fontSize * 0.6f, it.x + it.width, it.baseline + fontSize * 0.1f)) }
+                    }
+            }
+        }.mapTo(HashSet()) { it.id }
         val hitTexts = page.calligraphyItems.filter { hit(AnswerLayout.placeText(appContext, it, fonts.custom)) }.mapTo(HashSet()) { it.id }
         if (touched.isEmpty() && hitAnswers.isEmpty() && hitTexts.isEmpty()) return
 
@@ -936,7 +1021,7 @@ class CanvasViewModel(
         val zoom = viewports[page.id]?.zoom ?: 1f
         val found = EqualsSignDetector.findEqualsInSubset(page.strokes.filter { it.id in ids }, page.strokes, DENSITY, zoom)
         if (found == null) {
-            showMessage("Include the equals sign in your selection")
+            showMessage("Select the equals sign too, so it is clear what you are asking")
             return
         }
         clearSelection()

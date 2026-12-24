@@ -5,8 +5,13 @@ import android.graphics.RectF
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -24,13 +29,13 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,13 +46,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -60,24 +71,33 @@ import com.example.model.NotePageData
 import com.example.model.Point
 import com.example.model.SolveState
 import com.example.render.InkPalette
+import com.example.ui.components.AppButton
+import com.example.ui.components.AppIcons
+import com.example.ui.components.ButtonLook
 import com.example.ui.components.Island
 import com.example.ui.components.MessageBar
+import com.example.ui.components.Motion
 import com.example.ui.components.PanelHeader
 import com.example.ui.components.PanelPlace
 import com.example.ui.components.RenameDialog
 import com.example.ui.components.ToolButton
-import com.example.ui.components.ToolIcons
 import com.example.ui.components.ToolPanel
 import com.example.ui.components.copyText
 import com.example.ui.components.isCramped
+import com.example.ui.components.softShadow
 import com.example.ui.maths.MathsPanel
+import com.example.ui.theme.Handwritten
 import com.example.ui.theme.LocalIsDark
 import com.example.ui.viewmodel.CanvasUiState
 import com.example.ui.viewmodel.CanvasViewModel
 import com.example.ui.viewmodel.MessageAction
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 private enum class Panel { OPTIONS, MORE, PAGES, MATHS }
+
+/** From this width on, title, tools and page buttons fit in one row. */
+private val WIDE_FROM = 920.dp
 
 @Composable
 fun CanvasScreen(
@@ -92,7 +112,8 @@ fun CanvasScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val customFonts by viewModel.customFonts.collectAsStateWithLifecycle()
     val graph by viewModel.graph.state.collectAsStateWithLifecycle()
-    val page = state.currentPage
+    // While another note is being fetched there is only paper
+    val page = state.currentPage.takeIf { state.isLoaded }
     val palette = if (LocalIsDark.current && settings.darkPaper) InkPalette.DARK else InkPalette.LIGHT
     val fonts = remember(settings.activeCalligraphyFontId, settings.useCalligraphyFontForMath, customFonts) { viewModel.pageFonts() }
 
@@ -139,7 +160,7 @@ fun CanvasScreen(
     BoxWithConstraints(Modifier.fillMaxSize().testTag("canvas_screen")) {
         val layout = when {
             maxHeight < 480.dp && maxWidth > maxHeight -> ChromeLayout.SIDES
-            maxWidth >= 920.dp -> ChromeLayout.WIDE
+            maxWidth >= WIDE_FROM -> ChromeLayout.WIDE
             else -> ChromeLayout.PHONE
         }
         val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -151,21 +172,33 @@ fun CanvasScreen(
             val bottom = safe.getBottom(this)
             when {
                 toolsHidden -> ChromeInsets(left, top, right, bottom)
-                layout == ChromeLayout.PHONE -> ChromeInsets(left, top + 58.dp.roundToPx(), right, bottom + 62.dp.roundToPx())
-                layout == ChromeLayout.SIDES -> ChromeInsets(left + 62.dp.roundToPx(), top, right + 62.dp.roundToPx(), bottom)
-                else -> ChromeInsets(left, top + 68.dp.roundToPx(), right, bottom)
+                layout == ChromeLayout.PHONE -> ChromeInsets(left, top + 60.dp.roundToPx(), right, bottom + (CASE_DEPTH + 10.dp).roundToPx())
+                layout == ChromeLayout.SIDES -> {
+                    val case = (CASE_DEPTH + 10.dp).roundToPx()
+                    val bar = 58.dp.roundToPx()
+                    if (settings.toolbarOnRight) ChromeInsets(left + bar, top, right + case, bottom) else ChromeInsets(left + case, top, right + bar, bottom)
+                }
+                else -> ChromeInsets(left, top + (CASE_DEPTH + 12.dp).roundToPx(), right, bottom)
             }
         }
         // Read here: nested layout scopes can't see the size of this one
-        val showTitle = maxWidth >= 480.dp
+        val showTitle = maxWidth >= 400.dp
         val compact = maxWidth < 348.dp
-        // Room the toolbars take at the bottom, so cards and messages sit above them
-        val dock = if (layout == ChromeLayout.PHONE && !toolsHidden) 66.dp else 8.dp
-        val sides = if (layout == ChromeLayout.SIDES && !toolsHidden) 68.dp else 8.dp
-        val toolSize = ((if (layout == ChromeLayout.SIDES) maxHeight - 20.dp else maxWidth - 18.dp) / 7).coerceIn(40.dp, 48.dp)
+        // Room the toolbars take at the bottom, so cards and messages sit above them and above the tip of the tool in use
+        val dock = if (layout == ChromeLayout.PHONE && !toolsHidden) CASE_DEPTH + TOOL_RISE + 12.dp else 10.dp
+        val sides = if (layout == ChromeLayout.SIDES && !toolsHidden) CASE_DEPTH + TOOL_RISE + 8.dp else 10.dp
+        val direction = LocalLayoutDirection.current
+        val caseRoom = with(density) {
+            when (layout) {
+                ChromeLayout.PHONE -> maxWidth - 20.dp - (safe.getLeft(this, direction) + safe.getRight(this, direction)).toDp()
+                ChromeLayout.SIDES -> maxHeight - 16.dp - (safe.getTop(this) + safe.getBottom(this)).toDp()
+                // The title is on one side, undo and the pages on the other
+                ChromeLayout.WIDE -> maxWidth - 580.dp
+            }
+        }
         // Panels at the side start below the toolbars, so undo and the page buttons stay in reach
         val sidePanelRoom = PaddingValues(
-            top = if (toolsHidden || maxWidth < 600.dp) 0.dp else when (layout) { ChromeLayout.PHONE -> 56.dp; ChromeLayout.WIDE -> 62.dp; ChromeLayout.SIDES -> 0.dp },
+            top = if (toolsHidden || maxWidth < 600.dp) 0.dp else when (layout) { ChromeLayout.PHONE -> 54.dp; ChromeLayout.WIDE -> 60.dp; ChromeLayout.SIDES -> 0.dp },
         )
         val covered = panel != null || state.textDraft != null || graph.isOpen
 
@@ -173,7 +206,16 @@ fun CanvasScreen(
             val model = remember(page, state.paperStyle, palette, fonts, state.activeTool, state.pen, state.selectedIds, settings) {
                 canvasModel(state, page, settings, palette, fonts)
             }
-            InkCanvas(model, listener, insets, remember(page, state.pages.size) { describe(page, state) }, onViewReady = { canvas = it })
+            val turn = rememberPageTurn(state.noteId, page.id, state.currentPageIndex)
+            Box(Modifier.fillMaxSize().background(Color(palette.paper))) {
+                InkCanvas(
+                    model, listener, insets, remember(page, state.pages.size) { describe(page, state) }, onViewReady = { canvas = it },
+                    modifier = Modifier.graphicsLayer {
+                        translationX = turn.value * size.width * 0.28f
+                        alpha = 1f - abs(turn.value) * 0.85f
+                    },
+                )
+            }
             if (state.currentPageIndex == 0 && page.isUnreadable) {
                 PageNotice("This page couldn't be read", "Its original data is kept safely on this device. New writing goes on a clean page.")
             } else if (state.pages.size == 1 && page.isBlank() && panel == null && state.textDraft == null) {
@@ -181,10 +223,12 @@ fun CanvasScreen(
             }
         }
 
+        if (page == null) Box(Modifier.fillMaxSize().background(Color(palette.paper)))
+
         Box(Modifier.fillMaxSize().windowInsetsPadding(safe)) {
             if (toolsHidden) {
-                Island(Modifier.align(if (settings.toolbarOnRight) Alignment.TopEnd else Alignment.TopStart).padding(6.dp).stepsAside("show", aside)) {
-                    ToolButton(ToolIcons.HideTools, "Show the tools", { toolsHidden = false }, Modifier.testTag("show_tools_button"), size = 44.dp)
+                Island(Modifier.align(if (settings.toolbarOnRight) Alignment.TopEnd else Alignment.TopStart).padding(8.dp).stepsAside("show", aside)) {
+                    ToolButton(AppIcons.ShowTools, "Show the tools", { toolsHidden = false }, Modifier.testTag("show_tools_button"), size = 44.dp)
                 }
             } else {
                 CanvasChrome(
@@ -195,7 +239,7 @@ fun CanvasScreen(
                     mathsOpen = panel == Panel.MATHS,
                     showTitle = showTitle,
                     compact = compact,
-                    toolSize = toolSize,
+                    caseRoom = caseRoom,
                     // A tall panel at the bottom covers the tools anyway
                     showTools = layout != ChromeLayout.PHONE || panel == null || panel == Panel.OPTIONS,
                     aside = aside,
@@ -217,6 +261,7 @@ fun CanvasScreen(
                                 viewModel.selectTool(tool)
                             }
                         },
+                        color = viewModel::setInkColor,
                         maths = { panel = if (panel == Panel.MATHS) null else Panel.MATHS },
                         solve = viewModel::solvePage,
                     ),
@@ -226,7 +271,7 @@ fun CanvasScreen(
                 viewModel, state, palette, canvas,
                 showCards = panel == null && state.textDraft == null,
                 showMessage = !covered,
-                topPadding = if (layout == ChromeLayout.SIDES || toolsHidden) 8.dp else 60.dp,
+                topPadding = if (toolsHidden || layout == ChromeLayout.SIDES) 10.dp else if (layout == ChromeLayout.WIDE) CASE_DEPTH + TOOL_RISE + 14.dp else 62.dp,
                 bottomPadding = dock,
                 sidePadding = sides,
                 onAddKey = onOpenSettings,
@@ -242,10 +287,10 @@ fun CanvasScreen(
             },
             clear = when {
                 toolsHidden -> PaddingValues(0.dp)
-                layout == ChromeLayout.PHONE -> PaddingValues(bottom = 58.dp)
-                layout == ChromeLayout.WIDE -> PaddingValues(top = 62.dp)
-                settings.toolbarOnRight -> PaddingValues(end = 58.dp)
-                else -> PaddingValues(start = 58.dp)
+                layout == ChromeLayout.PHONE -> PaddingValues(bottom = CASE_DEPTH + TOOL_RISE + 2.dp)
+                layout == ChromeLayout.WIDE -> PaddingValues(top = CASE_DEPTH + TOOL_RISE + 4.dp)
+                settings.toolbarOnRight -> PaddingValues(end = CASE_DEPTH + TOOL_RISE - 2.dp)
+                else -> PaddingValues(start = CASE_DEPTH + TOOL_RISE - 2.dp)
             },
         ) {
             PanelHeader(toolTitle(state.activeTool), { panel = null })
@@ -317,6 +362,8 @@ fun CanvasScreen(
             state.textDraft != null, "Text", viewModel::cancelText, tag = "text_editor",
             place = if (cramped) PanelPlace.BOTTOM else PanelPlace.AUTO, clear = if (cramped) PaddingValues(0.dp) else sidePanelRoom,
             maxWidth = if (cramped) 720.dp else 440.dp,
+            // Pulling it down by accident would throw the text away
+            pull = false,
         ) {
             val draft = state.textDraft
             if (draft != null) {
@@ -421,12 +468,33 @@ private fun NotePageData.isBlank() = strokes.isEmpty() && mathRegions.isEmpty() 
 private fun describe(page: NotePageData, state: CanvasUiState): String = buildString {
     append("Page ${state.pages.indexOfFirst { it.id == page.id } + 1} of ${state.pages.size}")
     if (page.isBlank()) append(", blank")
+    val notes = page.mathRegions.mapNotNull { region -> region.note?.let { "${region.expression.orEmpty()}: ${it.text}" } }
+    if (notes.isNotEmpty()) append(". Explanations: ").append(notes.joinToString("; "))
     val answers = page.mathRegions.filter { it.state == SolveState.PREVIEW || it.state == SolveState.ACCEPTED }
         .mapNotNull { region -> region.answerText?.let { a -> region.expression?.let { "$it $a" } ?: a } }
     if (answers.isNotEmpty()) append(". Answers: ").append(answers.joinToString("; "))
     val texts = page.calligraphyItems.map { it.text }
     if (texts.isNotEmpty()) append(". Text: ").append(texts.joinToString("; "))
 }
+
+/** The next page slides in from the side it lies on, like the next sheet of a pad. */
+@Composable
+private fun rememberPageTurn(noteId: String, pageId: String, index: Int): Animatable<Float, AnimationVector1D> {
+    val last = remember { LastPage() }
+    val turn = remember(pageId) {
+        val turned = last.noteId == noteId && last.pageId != pageId
+        Animatable(if (!turned) 0f else if (index >= last.index) 1f else -1f)
+    }
+    SideEffect {
+        last.noteId = noteId
+        last.pageId = pageId
+        last.index = index
+    }
+    LaunchedEffect(turn) { turn.animateTo(0f, Motion.soft()) }
+    return turn
+}
+
+private class LastPage(var noteId: String = "", var pageId: String = "", var index: Int = 0)
 
 /** Hides the clock and navigation bar while writing. A swipe from the edge shows them for a moment. */
 @Composable
@@ -458,29 +526,38 @@ private fun BoxScope.PageNotice(title: String, detail: String) {
     }
 }
 
-/** Shown on an empty note only, so a new user knows what to do first. */
+/** Shown on an empty note only, so a new user knows what to do first: an example, written like it will look. */
 @Composable
 private fun BoxScope.FirstSteps(hasKey: Boolean, onAddKey: () -> Unit) {
+    val pencil = MaterialTheme.colorScheme.outline
+    val blue = MaterialTheme.colorScheme.primary
     Column(
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.align(Alignment.Center).padding(horizontal = 76.dp, vertical = 24.dp).widthIn(max = 360.dp).testTag("first_steps"),
+        modifier = Modifier.align(Alignment.Center).padding(horizontal = 40.dp, vertical = 24.dp).widthIn(max = 360.dp).testTag("first_steps"),
     ) {
         Text(
-            "Write a sum and finish it with =", style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = pencil)) { append("7 × 8 = ") }
+                withStyle(SpanStyle(color = blue)) { append("56") }
+            },
+            fontFamily = Handwritten, fontSize = 46.sp, lineHeight = 50.sp,
         )
         Text(
-            if (hasKey) "The answer appears next to it. Tap an answer to keep it." else "To read handwriting the app needs a free AI key. Getting one takes about a minute.",
+            "Write a sum or a question and finish it with =", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
+        )
+        Text(
+            if (hasKey) "The answer comes in blue: a number, a proof or an explanation. Try “Pythagoras theorem =”."
+            else "To read handwriting the app needs a free AI key. Getting one takes about a minute.",
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
-        if (!hasKey) Button(onAddKey, Modifier.testTag("first_steps_add_key")) { Text("Add a free key") }
+        if (!hasKey) AppButton("Add a free key", onAddKey, Modifier.padding(top = 6.dp).testTag("first_steps_add_key"), ButtonLook.MAIN, AppIcons.Key)
     }
 }
 
 @Composable
 private fun Message(viewModel: CanvasViewModel, state: CanvasUiState, onAddKey: () -> Unit) {
     val message = state.message
-    AnimatedVisibility(message != null, enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(message != null, enter = fadeIn() + slideInVertically(Motion.soft()) { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
         if (message != null) {
             MessageBar(message.text, message.action?.label, onAction = {
                 val action = message.action ?: return@MessageBar
@@ -523,11 +600,14 @@ private fun BoxScope.ContextCards(
         if (showCards && answer != null) {
             AnswerCard(
                 answer,
-                onClose = viewModel::closeAnswer,
-                onRetry = { viewModel.retryAnswer(answer.id) },
-                onEdit = { viewModel.editAnswer(answer.id, it); viewModel.closeAnswer() },
-                onCopy = { context.copyText(it); viewModel.showMessage("Copied") },
-                onDelete = { viewModel.deleteAnswer(answer.id) },
+                AnswerActions(
+                    close = viewModel::closeAnswer,
+                    retry = { viewModel.retryAnswer(answer.id) },
+                    edit = { viewModel.editAnswer(answer.id, it); viewModel.closeAnswer() },
+                    copy = { context.copyText(it); viewModel.showMessage("Copied") },
+                    rewrite = { viewModel.rewriteExplanation(answer.id, it) },
+                    delete = { viewModel.deleteAnswer(answer.id) },
+                ),
             )
         } else if (showCards && state.selectedIds.isNotEmpty()) {
             SelectionBar(
@@ -553,9 +633,7 @@ private fun BoxScope.ContextCards(
     ) {
         if (showMessage) Message(viewModel, state, onAddKey)
         if (showCards && answer == null && state.selectedIds.isEmpty() && state.suggestionCount >= 2) {
-            Island {
-                TextButton(viewModel::acceptAllAnswers, Modifier.testTag("keep_all_answers")) { Text("Keep all ${state.suggestionCount} answers") }
-            }
+            AppButton("Keep all ${state.suggestionCount} answers", viewModel::acceptAllAnswers, Modifier.softShadow(RoundedCornerShape(14.dp)).testTag("keep_all_answers"), ButtonLook.PAPER, AppIcons.Check)
         }
         if (!atTop) card()
     }

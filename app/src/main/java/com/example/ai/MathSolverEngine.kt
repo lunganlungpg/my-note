@@ -21,7 +21,13 @@ sealed interface MathSolveResult {
     /** A definition such as "a = 5" or "A = [[1,2],[3,4]]": nothing to solve, but later lines may use it. */
     data object Definition : MathSolveResult
 
-    /** @param failure set when the request itself failed; null when the model answered but couldn't read the maths. */
+    /** Words that call for more than one line, such as the name of a theorem. [MathSolverEngine.explain] writes it. */
+    data class Question(val text: String) : MathSolveResult
+
+    /** A full explanation: statement and proof, a definition, the answer to a question. */
+    data class Explanation(val question: String, val text: String, val latencyMs: Long = 0L, val providerName: String = "Gemini") : MathSolveResult
+
+    /** @param failure set when the request itself failed; null when the model answered but couldn't read the writing. */
     data class Error(val message: String, val failure: AiFailure? = null) : MathSolveResult
 }
 
@@ -72,7 +78,13 @@ sealed interface ModelScanResult {
 }
 
 interface MathSolverEngine {
+    /** Answers what is written before the red equals sign: a sum, an equation, or a question in words. */
     suspend fun solve(bitmap: Bitmap, settings: AppSettings, highAccuracy: Boolean = false): MathSolveResult
+
+    /** Writes about [question]. @param current what is on the page now, when it should become shorter or longer. */
+    suspend fun explain(
+        question: String, settings: AppSettings, length: NoteLength = NoteLength.NORMAL, current: String? = null,
+    ): MathSolveResult = MathSolveResult.Error("Explanations are not available.")
 
     suspend fun transcribeHandwriting(bitmap: Bitmap, settings: AppSettings): HandwritingOcrResult
 
@@ -124,24 +136,30 @@ object AiProviderDetector {
 }
 
 object MathSolverContract {
+    /** More than this doesn't fit beside the writing. */
+    private const val LONGEST_LINE = 90
+
     val SYSTEM_PROMPT: String = """
-        You read a picture of handwritten maths and work out one answer.
-        The equals sign to answer is drawn in bright RED. Read the expression that belongs to it: usually the line to its left, sometimes a column stacked above it, sometimes writing turned 90 degrees that ends in a red "||". Its ink is black. Blue ink is other working on the page and only context. Use any values, functions or matrices defined there, for example a = 5, or A = [[2,3],[4,5]] written before A^-1 =.
+        You read a picture of handwriting that ends in an equals sign, and work out what belongs after it.
+        The equals sign to answer is drawn in bright RED. Read what belongs to it: usually the line to its left, sometimes a column stacked above it, sometimes writing turned 90 degrees that ends in a red "||". Its ink is black. Blue ink is other writing on the page and only context. Use any values, functions or matrices defined there, for example a = 5, or A = [[2,3],[4,5]] written before A^-1 =.
 
         Decide which case it is:
-        1. Nothing follows the red "=": evaluate or simplify completely. This covers arithmetic, column sums, fractions, algebra, derivatives, integrals, limits, logarithms, trigonometric identities and matrices (transpose, inverse, determinant, adjugate, products).
+        1. Maths, and nothing follows the red "=": evaluate or simplify completely. This covers arithmetic, column sums, fractions, algebra, derivatives, integrals, limits, logarithms, trigonometric identities and matrices (transpose, inverse, determinant, adjugate, products).
         2. Something follows the red "=" and there is an unknown: solve it and list every solution, for example "x = 2, 3" or "x = (1 ± √5)/2".
         3. Something follows the red "=" that only gives a name its value, for example "a = 5": set is_definition to true. Never use this when nothing follows the "=".
+        4. Words instead of a sum: the name of a theorem, rule, lemma, law, formula or method, a term, a person, a place, or any question about any subject, in any language. Put the words into read_as as they are written, without the "=". If the question begins in the blue lines directly above, include them. Then:
+           - If one short line answers it (a fact, a name, a number, a date, a translation), put that line in answer_text.
+           - If it calls for more (a statement, a proof, a definition, an explanation, steps, a list, a comparison), set needs_note to true and leave answer_text empty. The name of a theorem, rule, lemma or law always needs a note.
 
         Reply with one JSON object and nothing else:
-        {"is_definition":false,"read_as":"12*(3+4)","answer_text":"84","is_matrix":false,"matrix_rows":[],"error":null}
-        read_as is exactly what you read, in calculator syntax: * / ^ sqrt() ln() log() sin() pi. Add "=" and the right side only if something follows the "=". Use "" for matrices, calculus and words.
+        {"needs_note":false,"is_definition":false,"read_as":"12*(3+4)","answer_text":"84","is_matrix":false,"matrix_rows":[],"error":null}
+        read_as is exactly what you read. Write maths in calculator syntax: * / ^ sqrt() ln() log() sin() pi. Add "=" and the right side only if something follows the "=". Use "" for matrices and calculus.
         answer_text is the answer alone, without working. Prefer exact forms such as 5/6, √2 or 3π.
         For a matrix answer set is_matrix to true and give matrix_rows as strings, for example [["2","4"],["3","5"]].
         If you can't read it, put a short reason in error and leave answer_text empty.
     """.trimIndent()
 
-    const val USER_PROMPT: String = "Work out the handwritten maths that belongs to the red equals sign. Reply with the JSON object only."
+    const val USER_PROMPT: String = "Work out what belongs after the red equals sign. Reply with the JSON object only."
 
     val OCR_SYSTEM_PROMPT: String = """
         You copy out handwritten words. Write exactly what is in the picture, keeping capitals and punctuation, with a line break wherever the writing starts a new line.
@@ -214,7 +232,12 @@ object MathSolverContract {
         val answer = json.text("answer_text", "answer", "result")
         val readAs = json.text("read_as", "expression")
         val isMatrix = rows.isNotEmpty() && (json.optBoolean("is_matrix", answer.isEmpty()) || answer.isEmpty())
+        // Longer than fits beside the writing, whatever the model called it
+        val isLong = answer.length > LONGEST_LINE || '\n' in answer
         return when {
+            json.optBoolean("needs_note", false) && readAs.isNotEmpty() && !isMatrix ->
+                ExplanationContract.tidy(answer).takeIf { isLong }?.let { MathSolveResult.Explanation(readAs, it, latencyMs, providerName) }
+                    ?: MathSolveResult.Question(readAs.trimEnd('=', ' '))
             isMatrix -> MathSolveResult.Success(
                 answerText = "",
                 isMatrix = true,
@@ -222,6 +245,8 @@ object MathSolverContract {
                 latencyMs = latencyMs,
                 providerName = providerName,
             )
+            isLong && readAs.isNotEmpty() ->
+                MathSolveResult.Explanation(readAs.trimEnd('=', ' '), ExplanationContract.tidy(answer) ?: answer, latencyMs, providerName)
             answer.isNotEmpty() -> MathSolveResult.Success(
                 answerText = tidyAnswer(answer),
                 isMatrix = false,

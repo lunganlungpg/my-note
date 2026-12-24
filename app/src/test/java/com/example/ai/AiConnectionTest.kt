@@ -128,6 +128,32 @@ class AiConnectionTest {
     }
 
     @Test
+    fun `the name of a theorem is answered with its proof`() {
+        reply = { _, body ->
+            if (body.toString().contains("student's notebook")) gemini("**Statement:** If f is continuous on [a, b], then ...\n\n**Proof:** Let c be ... ∎")
+            else gemini(JSONObject().put("needs_note", true).put("read_as", "Rolle's theorem =").put("answer_text", "").toString())
+        }
+        val result = solve(settings(key(AiProviderType.GOOGLE_GEMINI))) as MathSolveResult.Explanation
+        assertEquals("Rolle's theorem", result.question)
+        assertEquals("Statement:\nIf f is continuous on [a, b], then ...\n\nProof:\nLet c be ... ∎", result.text)
+        assertEquals("the stronger model writes proofs", listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen"), modelsAsked())
+        val (_, second) = requests.last()
+        assertTrue(second.toString().contains("Rolle's theorem"))
+        assertFalse("the picture isn't needed twice", second.toString().contains("inlineData"))
+        assertFalse("a proof is text, not JSON", second.toString().contains("application/json"))
+    }
+
+    @Test
+    fun `short facts are answered on the line, long ones below it`() {
+        fun parsed(answer: String, note: Boolean = false) =
+            MathSolverContract.parseSolutionJson(JSONObject().put("read_as", "capital of France =").put("answer_text", answer).put("needs_note", note).toString())
+        assertEquals("Paris", (parsed("Paris") as MathSolveResult.Success).answerText)
+        assertEquals(MathSolveResult.Question("capital of France"), parsed("", note = true))
+        val long = "Paris has been the capital of France, with short breaks, since the tenth century, when Hugh Capet made it the seat of his kingdom."
+        assertEquals(long, (parsed(long) as MathSolveResult.Explanation).text)
+    }
+
+    @Test
     fun `solutions come in many shapes`() {
         fun parsed(text: String) = MathSolverContract.parseSolutionJson(text)
         assertEquals("5/6", (parsed("Let me think {x}. ${solution("", "\\frac{5}{6}")} Done.") as MathSolveResult.Success).answerText)
