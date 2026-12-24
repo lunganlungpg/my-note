@@ -12,12 +12,12 @@
 **[Download the APK](https://github.com/lunganlungpg/my-note/releases/latest)** · [What's new](CHANGELOG.md) · [How the maths works](docs/mathematics.md)
 
 <p align="center">
-  <img src="docs/images/page.jpg" width="24%" alt="A page of handwritten sums with their answers">
-  <img src="docs/images/calculator.jpg" width="24%" alt="The calculator opens below the page">
-  <img src="docs/images/graph.jpg" width="24%" alt="Two curves in the graphing calculator">
-  <img src="docs/images/dark.jpg" width="24%" alt="The same page in dark mode">
+  <img src="docs/images/page.png" width="24%" alt="A page of handwritten sums with their answers">
+  <img src="docs/images/equations.png" width="24%" alt="An equation solved without internet, below the page">
+  <img src="docs/images/graph.png" width="24%" alt="Two curves in the graphing calculator">
+  <img src="docs/images/dark.png" width="24%" alt="The same page in dark mode">
 </p>
-<p align="center"><img src="docs/images/tablet.jpg" width="97%" alt="On a tablet the maths tools open beside the page"></p>
+<p align="center"><img src="docs/images/tablet.png" width="97%" alt="On a tablet the maths tools open beside the page"></p>
 
 ## What it does
 

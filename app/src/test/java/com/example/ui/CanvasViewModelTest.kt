@@ -154,7 +154,7 @@ class CanvasViewModelTest {
         val region = page.mathRegions.single()
         assertEquals("nothing to confirm", SolveState.ACCEPTED, region.state)
         assertEquals(proof, region.note!!.text)
-        assertTrue("it stands below the writing", region.note!!.top >= page.strokes.maxOf { it.bounds.bottom })
+        assertTrue("it stands below the writing", region.note.top >= page.strokes.maxOf { it.bounds.bottom })
         assertNotNull("and is scrolled into view", vm.uiState.value.reveal)
 
         // A tap offers what can be done with it

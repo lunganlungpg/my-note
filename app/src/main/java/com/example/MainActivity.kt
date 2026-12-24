@@ -2,7 +2,6 @@ package com.example
 
 import android.content.Intent
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -121,7 +120,7 @@ class MainActivity : ComponentActivity() {
     /** Many phones show apps at 60 pictures a second unless asked. Ink follows the pen better at 90 or 120. */
     private fun useSmoothestScreenMode() {
         @Suppress("DEPRECATION")
-        val screen = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay) ?: return
+        val screen = windowManager.defaultDisplay ?: return
         val now = screen.mode
         val best = screen.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxByOrNull { it.refreshRate } ?: return
         if (best.modeId != now.modeId) window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
