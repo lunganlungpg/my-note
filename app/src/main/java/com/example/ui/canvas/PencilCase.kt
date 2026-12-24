@@ -136,7 +136,7 @@ fun PencilCase(
 }
 
 /** Hides the lower ends of the tools behind the rounded edge of the case, but lets the tips look out. */
-private fun Modifier.insideCase(pointing: Pointing): Modifier = drawWithCache {
+private fun Modifier.insideCase(pointing: Pointing): Modifier = if (com.example.Probe.without("clip")) this else drawWithCache {
     val round = CornerRadius(CORNER.toPx())
     val none = CornerRadius.Zero
     val area = Rect(0f, 0f, size.width, size.height)

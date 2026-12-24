@@ -37,6 +37,19 @@ fun ToolDrawing(tool: DrawnTool, ink: Color, pointing: Pointing, modifier: Modif
             val along = if (upright) size.height else size.width
             val unit = across / WIDTH
             val art = ToolArt(tool, ink)
+            if (com.example.Probe.without("art")) return@drawWithCache onDrawBehind { }
+            if (com.example.Probe.without("live")) {
+                val image = androidx.compose.ui.graphics.ImageBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+                androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(image), size) {
+                    withTransform({
+                        translate(size.width / 2, size.height / 2)
+                        rotate(when (pointing) { Pointing.UP -> 0f; Pointing.RIGHT -> 90f; Pointing.DOWN -> 180f; Pointing.LEFT -> 270f }, pivot = Offset.Zero)
+                        translate(-across / 2, -along / 2)
+                        scale(unit, unit, pivot = Offset.Zero)
+                    }) { with(art) { draw(length = along / unit) } }
+                }
+                return@drawWithCache onDrawBehind { drawImage(image) }
+            }
             onDrawBehind {
                 withTransform({
                     // Drawn pointing up, then turned around the middle of the strip

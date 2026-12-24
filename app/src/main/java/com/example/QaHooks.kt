@@ -15,6 +15,7 @@ import java.net.URL
 internal object QaHooks {
     fun handle(intent: Intent?, container: AppContainer, onRestored: () -> Unit) {
         if (!BuildConfig.ALLOW_TEST_SERVER || intent == null) return
+        intent.getStringExtra("qa_off")?.let { Probe.off = it }
         intent.getStringExtra("qa_ai_base")?.let(AiEndpoints::useTestServer)
         intent.getStringExtra("qa_key")?.let { key ->
             val provider = PairedAiProvider("qa", AiProviderType.GOOGLE_GEMINI, key, modelsCheckedAt = System.currentTimeMillis())
