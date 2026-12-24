@@ -601,6 +601,11 @@ def part_sizes():
     wm("1600x2560", 320)
     look("52_tablet", "maths", "pen", "pages", "library", "settings")
     wm("1600x2560", 320, rotation=1)
+    fresh()
+    tap("maths_button", wait=1.2)
+    for key in ("1", "÷", "2", "+", "1", "÷", "3"):
+        tap(f"key_{key}", wait=0.1)
+    shot("readme_tablet")
     look("53_tablet_landscape", "maths", "pen", "graph", "library", "calendar", "assistant")
     wm("1812x2176", 420)
     look("54_foldable", "maths", "pen", "library")

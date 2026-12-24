@@ -169,6 +169,8 @@ jobs:
           import glob, os
           from PIL import Image
           for path in glob.glob('qa-out/*.png'):
+              if 'readme' in path:
+                  continue  # for the project page, in full size
               try:
                   im = Image.open(path).convert('RGB')
               except Exception:

@@ -81,13 +81,21 @@ private val HYPHEN = Regex("(?<![A-Za-z])-(?=[\\d(√πa-z ])")
 /** A minus sign as long as a plus, instead of the short hyphen from the keyboard. */
 fun withMinus(text: String): String = HYPHEN.replace(text, "−")
 
-/** Symbols that are slow to find on a phone keyboard. @param inset space at the sides of the panel, which the row scrolls through. */
+/**
+ * Symbols that are slow to find on a phone keyboard.
+ *
+ * @param inset space at the sides of the panel, which the row scrolls through.
+ * @param lead something else that belongs to them, in front.
+ */
 @Composable
-fun SymbolKeys(keys: List<String>, onKey: (String) -> Unit, modifier: Modifier = Modifier, scrolls: Boolean = true, inset: Dp = PANEL_EDGE) {
+fun SymbolKeys(
+    keys: List<String>, onKey: (String) -> Unit, modifier: Modifier = Modifier, scrolls: Boolean = true, inset: Dp = PANEL_EDGE, lead: @Composable () -> Unit = {},
+) {
     Row(
         modifier.then(if (scrolls) Modifier.bleed(inset).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = inset) else Modifier),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        lead()
         for (key in keys) {
             val source = remember { MutableInteractionSource() }
             Box(

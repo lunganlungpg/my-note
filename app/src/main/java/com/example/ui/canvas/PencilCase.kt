@@ -111,6 +111,9 @@ fun PencilCase(
                 }
             }
         }
+    }
+    // Never scrolls out of sight, however narrow the phone is
+    val answer: @Composable () -> Unit = {
         Lying(pointing, ANSWER + 10.dp) { RoundButton(AppIcons.Equals, "Answer this page", actions.solve, Modifier.testTag("solve_page_button"), size = ANSWER, iconSize = 24.dp) }
     }
 
@@ -129,9 +132,15 @@ fun PencilCase(
             ).softShadow(shape, 11.dp),
         ) { }
         if (upright) {
-            Row(Modifier.insideCase(pointing).fillMaxHeight().then(if (tight) Modifier.horizontalScroll(rememberScrollState()) else Modifier).padding(horizontal = 8.dp)) { tools() }
+            Row(Modifier.insideCase(pointing).fillMaxHeight().padding(horizontal = 8.dp)) {
+                if (tight) Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState())) { tools() } else tools()
+                answer()
+            }
         } else {
-            Column(Modifier.insideCase(pointing).fillMaxWidth().then(if (tight) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(vertical = 8.dp)) { tools() }
+            Column(Modifier.insideCase(pointing).fillMaxWidth().padding(vertical = 8.dp)) {
+                if (tight) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { tools() } else tools()
+                answer()
+            }
         }
     }
 }

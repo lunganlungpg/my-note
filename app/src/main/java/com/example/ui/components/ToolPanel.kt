@@ -171,6 +171,8 @@ fun ToolPanel(
             val room = WindowInsets.safeDrawing.union(WindowInsets.ime)
             val shape = if (sheet) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) else RoundedCornerShape(26.dp)
             val pulled = rememberSheetPull(onClose)
+            // The keyboard moves by itself; following it with a second movement would only leave a gap in between
+            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             LaunchedEffect(visible) { if (visible) pulled.reset() }
             Box(
                 if (sheet) Modifier.windowInsetsPadding(room.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(top = 8.dp)
@@ -202,7 +204,7 @@ fun ToolPanel(
                 ) {
                     Column(
                         Modifier
-                            .then(if (beside) Modifier else Modifier.animateContentSize(Motion.soft()))
+                            .then(if (beside || typing) Modifier else Modifier.animateContentSize(Motion.soft()))
                             .then(if (sheet) Modifier.windowInsetsPadding(room.only(WindowInsetsSides.Bottom)) else Modifier),
                     ) {
                         if (sheet) {

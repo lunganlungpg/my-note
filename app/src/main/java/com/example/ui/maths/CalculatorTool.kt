@@ -113,6 +113,8 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
     val room = windowHeight()
     val narrow = windowWidth() < 380.dp
     val low = room < 480.dp
+    // The sum and its result share a line, so that every key is in sight without scrolling
+    val brief = room < 620.dp
     val short = room < 680.dp
 
     fun press(key: String) {
@@ -143,7 +145,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
                     color = if (value == null) colors.onSurface else colors.onSurfaceVariant, textAlign = TextAlign.End, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp,
                 ),
                 cursorBrush = SolidColor(colors.primary),
-                maxLines = if (low) 1 else 3, singleLine = low,
+                maxLines = if (brief) 1 else 3, singleLine = brief,
                 modifier = modifier.heightIn(min = 28.dp).semantics { contentDescription = "Calculation" }.testTag("calculator_input"),
             )
         }
@@ -159,20 +161,20 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
             style = MaterialTheme.typography.run {
                 when {
                     shown == null -> bodyLarge
-                    low -> headlineMedium
+                    brief -> headlineMedium
                     short || shown.length > 13 -> displaySmall
                     else -> displayMedium
                 }
             },
             color = if (shown != null) colors.primary else colors.onSurfaceVariant,
-            textAlign = TextAlign.End, maxLines = if (low) 1 else 2, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End, maxLines = if (brief) 1 else 2, overflow = TextOverflow.Ellipsis,
             modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("calculator_result"),
         )
     }
-    if (low) {
+    if (brief) {
         Row(Modifier.fillMaxWidth().height(40.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             sum(Modifier.weight(1f))
-            answer(Modifier.widthIn(max = 220.dp))
+            answer(Modifier.widthIn(max = windowWidth() * 0.5f))
         }
     } else {
         Column(Modifier.fillMaxWidth().padding(top = if (short) 0.dp else 6.dp)) {
@@ -184,7 +186,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
     }
 
     val putOnPage = { value?.let { onInsert(if (hasSum) "${input.text.trim()} = ${it.display()}" else it.display()) }; Unit }
-    val angles: @Composable () -> Unit = { AppButton(if (inDegrees) "Degrees" else "Radians", { onDegrees(!inDegrees) }, Modifier.testTag("angle_unit"), small = low) }
+    val angles: @Composable () -> Unit = { AppButton(if (inDegrees) "Degrees" else "Radians", { onDegrees(!inDegrees) }, Modifier.testTag("angle_unit"), small = true) }
     val copy: @Composable () -> Unit = { SquareButton(AppIcons.Copy, "Copy", value != null, low) { value?.let { context.copyText(it.display()) } } }
     val clear: @Composable () -> Unit = { SquareButton(AppIcons.Delete, "Clear", input.text.isNotEmpty(), low) { input = TextFieldValue(""); finished = false } }
     if (low) {
@@ -197,10 +199,10 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
         SteadyText {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 AppButton("Put on page", putOnPage, Modifier.weight(1f).testTag("insert_result"), ButtonLook.MAIN, if (narrow) null else AppIcons.Edit, enabled = value != null)
-                copy(); angles(); clear()
+                copy(); clear()
             }
         }
-        SymbolKeys(EXTRA_KEYS, ::press)
+        SymbolKeys(EXTRA_KEYS, ::press, lead = angles)
     }
     val keyHeight = if (low) 40.dp else if (short) 42.dp else 52.dp
     SteadyText {

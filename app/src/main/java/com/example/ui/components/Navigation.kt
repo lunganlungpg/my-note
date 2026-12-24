@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -121,9 +122,10 @@ private fun PlaceButton(place: Place, current: Boolean, modifier: Modifier, onCl
         Icon(place.icon(current), contentDescription = null, tint = color, modifier = Modifier.size(25.dp))
         SteadyText {
             Text(
-                place.label, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                place.label, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible,
                 style = MaterialTheme.typography.labelMedium, fontWeight = if (current) FontWeight.ExtraBold else FontWeight.SemiBold,
-                modifier = Modifier.penUnderline(current).padding(start = 1.dp, end = 1.dp, top = 2.dp, bottom = 4.dp),
+                // On a very narrow phone a long word reaches into the space beside a short one rather than losing its end
+                modifier = Modifier.wrapContentWidth(unbounded = true).penUnderline(current).padding(start = 1.dp, end = 1.dp, top = 2.dp, bottom = 4.dp),
             )
         }
     }
