@@ -1,0 +1,113 @@
+device 1080 2400 android 34 Physical density: 420
+== first use
+ FAIL  a new user is told what to do -> 
+  ! not found: first_steps_add_key
+  ! not found: api_key_field
+  ! not found: connect_key
+ FAIL  a wrong key is explained -> 
+  ! not found: api_key_field
+  ! not found: connect_key
+ FAIL  a good key connects -> 
+ FAIL  Back returns to the page -> 
+[first_use] crashes/ANRs: 0
+  ok   no crash during first_use 
+== solving
+ FAIL  the answer appears by itself -> 
+ FAIL  tapping a kept answer shows its details -> 
+ FAIL  the phone checked the sum -> 
+ FAIL  a wrong AI answer is corrected on the phone -> 
+  ok   the wrong value is gone 
+ FAIL  another model steps in when one is busy -> 
+  ! not found: undo_button
+  ! not found: undo_button
+  ok   undo changes the page 
+  ! not found: redo_button
+  ! not found: redo_button
+  ! not found: tool_eraser
+  ok   rubbing out a sum removes its answer 
+  ! not found: undo_button
+ FAIL  undo brings it back -> 
+  ! not found: tool_pen
+[solving] crashes/ANRs: 0
+  ok   no crash during solving 
+== tools
+  ! not found: tool_pen
+  ! not found: tool_pen
+ FAIL  tapping the pen again shows its options -> 
+  ! not found: mix_color
+  ! not found: tool_text
+  ! not found: text_save
+ FAIL  typed text is on the page -> 
+  ! not found: tool_lasso
+ FAIL  tapping selects -> 
+  ! not found: selection_duplicate
+  ! not found: selection_delete
+ FAIL  drawing around writing selects it -> 
+  ! not found: tool_pen
+  ! not found: more_button
+  ! not found: hide_tools_button
+  ok   all tools are hidden 
+  ! not found: show_tools_button
+ FAIL  and come back -> 
+  ! not found: add_page_button
+  ! not found: pages_button
+ FAIL  the page list shows both pages -> 
+  ! not found: page_menu_1
+  ! not found: Delete
+ FAIL  deleting a page can be undone -> 
+  ! not found: message_action
+[tools] crashes/ANRs: 0
+  ok   no crash during tools 
+== maths tools
+  ! not found: maths_button
+  ! not found: key_1
+  ! not found: key_÷
+  ! not found: key_2
+  ! not found: key_+
+  ! not found: key_1
+  ! not found: key_÷
+  ! not found: key_3
+ FAIL  the calculator is exact -> None
+  ! not found: insert_result
+ FAIL  results can be put on the page -> 
+  ! not found: maths_button
+  ! not found: maths_tab_solve
+  ! not found: equation_input
+  ! not found: equation_solve
+ FAIL  equations are solved offline -> 
+  ! not found: maths_tab_calculus
+  ! not found: calculus_input
+ FAIL  derivatives are worked out -> 
+  ! not found: maths_tab_matrix
+  ! not found: cell_A_0_0
+  ! not found: cell_A_0_1
+  ! not found: cell_A_1_0
+  ! not found: cell_A_1_1
+ FAIL  matrices work -> 
+  ! not found: maths_tab_statistics
+  ! not found: stat_first
+  ! not found: maths_tab_units
+ FAIL  maths ran to the end -> AttributeError("'NoneType' object has no attribute 'center'")
+[maths] crashes/ANRs: 0
+  ok   no crash during maths 
+== other screens
+ FAIL  Back from the page opens the library -> 
+  ! not found: library_search
+ FAIL  search finds typed text -> 
+  ! not found: new_note_button
+  ! not found: note_card_menu
+  ! not found: Delete
+ FAIL  deleted notes can be brought back -> 
+  ! not found: library_menu
+  ! not found: Recently deleted
+ FAIL  the note is in Recently deleted -> 
+  ! not found: library_calendar
+  ! not found: open_daily_note
+ FAIL  a daily note opens -> 
+  ! not found: library_ai
+  ! not found: studio_prompt
+  ! not found: studio_send
+ FAIL  the assistant answers -> 
+  ! not found: studio_tab_draw
+  ! not found: studio_prompt
+  ! not found: studio_send
