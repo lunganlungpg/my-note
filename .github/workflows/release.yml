@@ -1,0 +1,109 @@
+name: Release
+
+# Adds the installable APK to a release when it is published on GitHub.
+#
+# A phone only accepts an update that is signed with the same key as the installed app. So the APK is attached only
+# when its certificate is the one in signing/certificate.sha256. It is signed in one of two ways:
+#   1. here, when the repository secrets RELEASE_KEYSTORE_BASE64 and RELEASE_STORE_PASSWORD are set
+#   2. by hand beforehand: the finished APK is on the branch signed-apk/<tag>
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to add the APK to, for example v8.0.1
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  apk:
+    name: Add the APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Compare the tag with the version in the code
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error title=Different versions::The release is called $TAG, but app/build.gradle.kts says $version. Change one of them."
+            exit 1
+          fi
+          echo "APK=LiveMathsNote-$version.apk" >> "$GITHUB_ENV"
+
+      - name: Find out how to sign
+        id: signing
+        env:
+          KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ] && [ -n "$PASSWORD" ]; then
+            echo "where=here" >> "$GITHUB_OUTPUT"
+          elif git fetch --quiet --depth 1 origin "signed-apk/$TAG"; then
+            git show "FETCH_HEAD:$APK" > "$APK"
+            echo "where=elsewhere" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error title=No signing key::Add the repository secrets RELEASE_KEYSTORE_BASE64 and RELEASE_STORE_PASSWORD, then run this again. signing/README.md shows how."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v5
+        if: steps.signing.outputs.where == 'here'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Keep the simulated Android system for the tests
+        uses: actions/cache@v4
+        if: steps.signing.outputs.where == 'here'
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('**/libs.versions.toml') }}
+          restore-keys: robolectric-
+
+      - name: Test, build and sign
+        if: steps.signing.outputs.where == 'here'
+        env:
+          KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PATH: ${{ runner.temp }}/release.p12
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+        run: |
+          printf '%s' "$KEYSTORE" | tr -d ' \n\r' | base64 -d > "$KEYSTORE_PATH"
+          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          rm -f "$KEYSTORE_PATH"
+
+      - name: Check the signature and version
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose --print-certs "$APK" | tee signature.txt
+          # One line for each signature scheme; how it begins differs between versions of the tool
+          found=$(sed -n 's/^.*certificate SHA-256 digest: *//p' signature.txt | sort -u)
+          expected=$(cut -d ' ' -f 1 signing/certificate.sha256)
+          if [ "$found" != "$expected" ]; then
+            echo "::error title=Wrong key::This APK is not signed with the LiveMaths Note key, so phones would refuse it as an update."
+            exit 1
+          fi
+          "$tools/aapt2" dump badging "$APK" | head -1 | tee badging.txt
+          grep -q "versionName='${TAG#v}'" badging.txt
+          sha256sum "$APK" | tee "$APK.sha256"
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$APK" "$APK.sha256" --clobber
