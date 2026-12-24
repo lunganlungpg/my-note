@@ -91,11 +91,11 @@ import com.example.render.InkPalette
 import com.example.ui.components.PanelHeader
 import com.example.ui.components.ToolButton
 import com.example.ui.components.ToolIcons
+import com.example.ui.components.currentLocale
 import com.example.ui.maths.SymbolKeys
 import com.example.ui.maths.typed
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalIsDark
-import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -273,7 +273,7 @@ private fun EquationRow(entry: PlottedEquationEntry, index: Int, selected: Boole
 private fun ParameterSlider(name: String, value: Float, onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "$name = ${String.format(Locale.getDefault(), "%.2f", value)}",
+            "$name = ${String.format(currentLocale(), "%.2f", value)}",
             style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono), modifier = Modifier.width(92.dp),
         )
         Slider(value, { onChange((it * 20f).roundToInt() / 20f) }, valueRange = -10f..10f, modifier = Modifier.weight(1f).testTag("graph_param_slider_$name"))

@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -37,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 
 /** Size of the app's window, which is smaller than the screen in split screen. */
 @Composable
@@ -44,6 +46,10 @@ fun windowWidth(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.con
 
 @Composable
 fun windowHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+
+/** For writing numbers the way the phone's language does. */
+@Composable
+fun currentLocale(): Locale = LocalConfiguration.current.locales[0]
 
 /** Typing on a phone held sideways leaves about 150 dp: only what is being typed should use it. */
 @Composable

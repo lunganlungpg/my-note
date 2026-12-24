@@ -62,10 +62,10 @@ import com.example.ui.components.ColorDot
 import com.example.ui.components.MenuRow
 import com.example.ui.components.SwitchRow
 import com.example.ui.components.ToolButton
+import com.example.ui.components.currentLocale
 import com.example.ui.theme.HighlighterColorSwatches
 import com.example.ui.theme.PenColorSwatches
 import com.example.ui.viewmodel.CanvasUiState
-import java.util.Locale
 import kotlin.math.sin
 
 class ToolOptionActions(
@@ -230,7 +230,7 @@ private fun Thickness(state: CanvasUiState, palette: InkPalette, range: ClosedFl
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Slider(width.coerceIn(range), onChange, valueRange = range, modifier = Modifier.weight(1f).testTag("ink_width"))
         Text(
-            String.format(Locale.getDefault(), "%.1f mm", width / PageSpace.REFERENCE_DENSITY * 0.15875f),
+            String.format(currentLocale(), "%.1f mm", width / PageSpace.REFERENCE_DENSITY * 0.15875f),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 52.dp),
         )
     }
