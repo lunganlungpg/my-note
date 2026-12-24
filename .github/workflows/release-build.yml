@@ -1,0 +1,48 @@
+name: Release build
+
+# Temporary: builds the release version with a throw-away key. The permanent key never comes near this repository;
+# the APK is signed with it afterwards.
+on:
+  push:
+    branches: ['release/v8']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: contains(github.event.head_commit.message, '[release build]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: Build
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/throwaway.p12
+          STORE_PASSWORD: throwaway
+          KEY_PASSWORD: throwaway
+        run: |
+          for file in "$KEYSTORE_PATH:upload:throwaway" "debug.keystore:androiddebugkey:android"; do
+            IFS=: read -r path alias pass <<< "$file"
+            keytool -genkeypair -keystore "$path" -storetype PKCS12 -storepass "$pass" -keypass "$pass" -alias "$alias" \
+              -keyalg RSA -keysize 2048 -validity 100 -dname "CN=Throw-away"
+          done
+          ./gradlew :app:assembleRelease --console=plain
+          mkdir out && cp app/build/outputs/apk/release/app-release.apk out/unsigned-by-owner.apk
+          cp app/build/outputs/mapping/release/mapping.txt out/ || true
+          sha256sum out/* | tee out/sha256.txt
+      - name: Put it on the scratch branch
+        run: |
+          cd out && rm -f mapping.txt && git init -q -b out && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "release build of ${{ github.sha }}" && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "HEAD:refs/heads/qa-results"
