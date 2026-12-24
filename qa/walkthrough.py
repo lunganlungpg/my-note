@@ -738,7 +738,7 @@ def part_monkey():
     restore(showcase_notes())
     for seed in (3, 14, 15):
         fresh(2)
-        text = sh(f"monkey -p {PKG} -s {seed} --throttle 40 --pct-touch 45 --pct-motion 30 --pct-nav 3 --pct-majornav 5 "
+        text = sh(f"monkey -p {PKG} -s {seed} --throttle 40 --pct-touch 40 --pct-motion 27 --pct-pinchzoom 8 --pct-nav 3 --pct-majornav 5 "
                   f"--pct-syskeys 0 --pct-appswitch 2 --pct-rotation 3 --pct-anyevent 2 --ignore-security-exceptions "
                   f"--ignore-crashes -v 3500", timeout=400)
         done = re.search(r"Events injected: (\d+)", text)
