@@ -1,3 +1,6 @@
+import java.time.Duration
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -78,10 +81,10 @@ android {
       all {
         it.maxHeapSize = "3g"
         // A hanging test must fail, not block the build for an hour
-        it.timeout.set(java.time.Duration.ofMinutes(15))
+        it.timeout.set(Duration.ofMinutes(15))
         it.testLogging {
           events("passed", "failed", "skipped")
-          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+          exceptionFormat = TestExceptionFormat.FULL
         }
       }
     }
