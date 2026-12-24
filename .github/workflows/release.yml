@@ -92,7 +92,8 @@ jobs:
         run: |
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$tools/apksigner" verify --verbose --print-certs "$APK" | tee signature.txt
-          found=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signature.txt)
+          # One line for each signature scheme; how it begins differs between versions of the tool
+          found=$(sed -n 's/^.*certificate SHA-256 digest: *//p' signature.txt | sort -u)
           expected=$(cut -d ' ' -f 1 signing/certificate.sha256)
           if [ "$found" != "$expected" ]; then
             echo "::error title=Wrong key::This APK is not signed with the LiveMaths Note key, so phones would refuse it as an update."
