@@ -72,6 +72,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         body = json.loads(raw or b"{}")
         if self.headers.get("x-goog-api-key", "").endswith("BAD"):
+            log.append(("refused key", ""))
             return self._send(400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]}})
         model = self.path.split("/models/")[-1].split(":")[0]
         text = json.dumps(body)

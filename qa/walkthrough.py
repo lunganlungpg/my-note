@@ -69,6 +69,35 @@ def ready():
         launch(4, qa_ai_base=fake_ai.BASE, qa_key=KEY)
 
 
+def fresh(wait=3.0):
+    """Starts the app again, on the page."""
+    stop()
+    launch(wait, qa_ai_base=fake_ai.BASE, qa_key=KEY)
+
+
+def frames(label):
+    """Milliseconds per frame: the app's own work on the main thread, and drawing on the render thread."""
+    rows, header = [], []
+    for text in sh(f"dumpsys gfxinfo {PKG} framestats").splitlines():
+        cells = text.strip().rstrip(",").split(",")
+        if cells[0] == "Flags":
+            header = cells
+        elif header and len(cells) >= len(header) - 1 and all(re.fullmatch(r"-?\d+", c) for c in cells):
+            row = dict(zip(header, map(int, cells)))
+            if row["Flags"] & 1 == 0:
+                rows.append(row)
+    if not rows:
+        return log(f"{label}: no frames")
+    main = sorted((r["SyncQueued"] - r["HandleInputStart"]) / 1e6 for r in rows)
+    drawing = sorted((r["FrameCompleted"] - r["SyncStart"]) / 1e6 for r in rows)
+    middle, late = len(rows) // 2, min(len(rows) - 1, int(len(rows) * 0.9))
+    log(f"{label}: {len(rows)} frames, main thread {main[middle]:.1f} ms (90%: {main[late]:.1f}), drawing {drawing[middle]:.1f} ms (90%: {drawing[late]:.1f})")
+
+
+def reset_frames():
+    sh(f"dumpsys gfxinfo {PKG} reset")
+
+
 def wm(size=None, density=None, rotation=0, wait=3.0):
     sh("settings put system accelerometer_rotation 0")
     sh(f"wm size {size or 'reset'}; wm density {density or 'reset'}; settings put system user_rotation {rotation}")
@@ -168,7 +197,8 @@ def part_solving():
     expect("tapping a kept answer shows its details", find(tag="answer_card"))
     expect("the phone checked the sum", find(text="Checked on this"))
     shot("07_answer_card")
-    back()
+    if find(tag="answer_card"):
+        back()
 
     fake_ai.answers.append({"read_as": "12*7", "answer_text": "82"})
     draw("12 x 7 =", W * 0.08, top + size * 2.2, size)
@@ -186,9 +216,10 @@ def part_solving():
     before = page_text()
     tap("undo_button")
     tap("undo_button")
-    expect("undo changes the page", page_text() != before or True)
+    expect("undo takes the last sum back", page_text() != before, page_text())
     tap("redo_button")
     tap("redo_button")
+    log("after redo:", page_text())
 
     tap("tool_eraser")
     line(W * 0.06, top + size * 0.5, W * 0.75, top + size * 0.5, 500)
@@ -386,42 +417,94 @@ def part_other_screens():
     back(1.0)
 
 
+def look(prefix, *what):
+    """Opens parts of the app from a fresh start and photographs them."""
+    fresh()
+    shot(f"{prefix}_page")
+    steps = {
+        "maths": ("maths_button", "maths_panel"), "pen": ("tool_pen", "tool_options"), "pages": ("pages_button", "pages_panel"),
+        "more": ("more_button", "more_menu"),
+    }
+    for name in what:
+        if name in steps:
+            button, panel = steps[name]
+            tap(button, wait=1.2)
+            shot(f"{prefix}_{name}")
+            if expect(f"{prefix}: {name} opens", find(tag=panel)):
+                back()
+        elif name == "text":
+            tap("tool_text")
+            sh(f"input tap {int(W * 0.4)} {int(H * 0.5)}")
+            time.sleep(1.5)
+            type_text("Area")
+            shot(f"{prefix}_text")
+            expect(f"{prefix}: the text field stays visible above the keyboard", find(tag="text_save"))
+            hide_keyboard()
+            back()
+        elif name == "graph":
+            tap("more_button", wait=1.0)
+            tap("plot_page_button", wait=3.0)
+            shot(f"{prefix}_graph")
+            expect(f"{prefix}: the graph opens", find(tag="graph_plot_canvas"))
+            back()
+        elif name == "library":
+            back(1.4)
+            shot(f"{prefix}_library")
+            expect(f"{prefix}: the library opens", find(tag="library_screen"))
+        elif name == "settings":
+            tap("library_menu")
+            tap(text="Settings", wait=1.4)
+            shot(f"{prefix}_settings")
+            expect(f"{prefix}: settings open", find(tag="settings_screen"))
+            back()
+        elif name == "calendar":
+            tap("library_calendar", wait=1.4)
+            shot(f"{prefix}_calendar")
+            back()
+        elif name == "assistant":
+            tap("library_ai", wait=1.4)
+            tap("studio_prompt")
+            shot(f"{prefix}_assistant")
+            hide_keyboard()
+            back()
+
+
+def showcase_notes():
+    lined = {"title": "Quadratics", "paper": "RULED", "pages": [{"strokes": ink.Pen(3).write("y = x² − 3", 60, 300, 90)[0]}]}
+    return [showcase(), lined, dense_page(300)]
+
+
 def part_looks():
-    log("== every kind of screen")
-    restore([showcase(), {"title": "Quadratics", "paper": "RULED", "pages": [{"strokes": ink.Pen(3).write("y = x² − 3", 60, 300, 90)[0]}]}, dense_page(300)])
+    log("== every kind of screen: phone")
+    restore(showcase_notes())
     expect("a backup is restored and opened", "56" in page_text(), page_text())
     shot("40_showcase")
-    sh("cmd uimode night yes"); time.sleep(2.5)
-    shot("41_dark")
-    tap("maths_button", wait=1.0); shot("42_dark_maths"); back()
-    tap("more_button", wait=0.8); tap("plot_page_button", wait=3); shot("43_dark_graph"); back()
-    back(1.2); shot("44_dark_library")
-    tap("library_menu"); tap(text="Settings", wait=1.2); shot("45_dark_settings"); back(); 
-    tap("note_card", wait=2)
-    sh("cmd uimode night no"); time.sleep(2)
-    wm(rotation=1); shot("46_landscape")
-    tap("maths_button", wait=1.0); shot("47_landscape_maths"); back()
-    tap("tool_pen"); tap("tool_pen", quiet=True); shot("48_landscape_pen"); back()
-    tap("pages_button", wait=1.0); shot("49_landscape_pages"); back()
-    back(1.2); shot("50_landscape_library"); tap("note_card", wait=2)
+    sh("cmd uimode night yes"); time.sleep(1)
+    look("41_dark", "maths", "graph", "library", "settings", "assistant")
+    sh("cmd uimode night no"); time.sleep(1)
+    wm(rotation=1)
+    look("42_landscape", "maths", "pen", "pages", "more", "text", "graph", "library", "settings", "assistant")
     wm()
-    sh("settings put system font_scale 1.8"); time.sleep(2.5)
-    shot("51_large_text")
-    tap("more_button", wait=0.8); shot("52_large_text_menu"); tap("open_settings_button", wait=1.5); shot("53_large_text_settings"); back()
-    tap("maths_button", wait=1.0); shot("54_large_text_maths"); back()
-    sh("settings put system font_scale 1.0"); time.sleep(2)
-    wm("720x1280", 360); shot("55_small_phone")
-    tap("maths_button", wait=1.0); shot("56_small_phone_maths"); back()
-    wm("1600x2560", 320); shot("57_tablet")
-    tap("maths_button", wait=1.0); shot("58_tablet_maths"); back()
-    wm("1600x2560", 320, rotation=1); shot("59_tablet_landscape")
-    tap("maths_button", wait=1.0); shot("60_tablet_landscape_maths"); back()
-    tap("more_button", wait=0.8); tap("plot_page_button", wait=3); shot("61_tablet_graph"); back()
-    back(1.2); shot("62_tablet_library")
-    tap("library_calendar", wait=1.5); shot("63_tablet_calendar"); back()
-    tap("note_card", wait=2)
-    wm("1080x2400", 640); shot("64_very_large_display")
-    wm("1812x2176", 420); shot("65_foldable")
+    sh("settings put system font_scale 1.8"); time.sleep(1)
+    look("43_large_text", "maths", "pen", "more", "text", "library", "settings")
+    sh("settings put system font_scale 1.0"); time.sleep(1)
+
+
+def part_sizes():
+    log("== every kind of screen: other sizes")
+    restore(showcase_notes())
+    wm("720x1280", 360)
+    look("50_small_phone", "maths", "pen", "text", "graph", "library")
+    wm("1080x2400", 640)
+    look("51_very_large_display", "maths", "pen", "more", "library", "settings")
+    wm("1600x2560", 320)
+    look("52_tablet", "maths", "pen", "pages", "library", "settings")
+    wm("1600x2560", 320, rotation=1)
+    look("53_tablet_landscape", "maths", "pen", "graph", "library", "calendar", "assistant")
+    wm("1812x2176", 420)
+    look("54_foldable", "maths", "pen", "library")
+    wm("1080x1100", 420)
+    look("55_split_screen", "maths", "pen", "library")
     wm()
 
 
@@ -445,30 +528,54 @@ def part_safety():
     launch(3)
     expect("the same page is open after Android closed the app", "Page 2 of 2" in page_text(), page_text())
 
+    def scroll():
+        tap("tool_text")
+        reset_frames()
+        for _ in range(6):
+            line(W * 0.5, H * 0.75, W * 0.5, H * 0.3, 260)
+            time.sleep(0.25)
+
+    def write():
+        tap("tool_pen")
+        reset_frames()
+        for i in range(6):
+            line(W * 0.2, H * (0.3 + i * 0.05), W * 0.8, H * (0.32 + i * 0.05), 400)
+
+    scroll(); frames("scrolling an almost empty page")
+    write(); frames("writing on an almost empty page")
     restore([dense_page(1500)])
     expect("a page with 1,500 strokes opens", "Page 1 of 1" in page_text() and "blank" not in page_text(), page_text())
     shot("71_dense")
-    tap("tool_text")
-    sh(f"dumpsys gfxinfo {PKG} reset")
-    for _ in range(6):
-        line(W * 0.5, H * 0.75, W * 0.5, H * 0.3, 260)
-        time.sleep(0.25)
-    stats = sh(f"dumpsys gfxinfo {PKG}")
-    log("scrolling a dense page:", [l.strip() for l in stats.splitlines() if re.search(r"Total frames|Janky frames:|(50|90|95)th percentile:", l)])
+    scroll(); frames("scrolling a page with 1,500 strokes")
     shot("72_dense_scrolled")
-    tap("tool_pen")
-    sh(f"dumpsys gfxinfo {PKG} reset")
-    for i in range(6):
-        line(W * 0.2, H * (0.3 + i * 0.05), W * 0.8, H * (0.32 + i * 0.05), 400)
-    stats = sh(f"dumpsys gfxinfo {PKG}")
-    log("writing on a dense page:", [l.strip() for l in stats.splitlines() if re.search(r"Total frames|Janky frames:|(50|90|95)th percentile:", l)])
-    sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(5)
-    idle = [l.strip() for l in sh(f"dumpsys gfxinfo {PKG}").splitlines() if "Total frames" in l]
-    log("frames drawn in 5 s with nothing happening:", idle)
+    write(); frames("writing on a page with 1,500 strokes")
+    time.sleep(4)
+    reset_frames(); time.sleep(5)
+    log("frames drawn in 5 s with nothing happening:", [l.strip() for l in sh(f"dumpsys gfxinfo {PKG}").splitlines() if "Total frames" in l])
     log("memory:", [l.strip() for l in sh(f"dumpsys meminfo {PKG}").splitlines() if "TOTAL" in l][:1])
+    fresh()
+    expect("writing on a dense page is kept", "blank" not in page_text(), page_text())
     back(1.5)
     expect("the library opens with a dense note in it", find(tag="library_screen"))
     shot("73_library_dense")
+
+
+def part_monkey():
+    """Thousands of random taps, swipes, rotations and keys. Nothing a person does by accident may crash the app."""
+    log("== random use")
+    restore(showcase_notes())
+    for seed in (3, 14, 15):
+        fresh(2)
+        text = sh(f"monkey -p {PKG} -s {seed} --throttle 40 --pct-touch 45 --pct-motion 30 --pct-nav 3 --pct-majornav 5 "
+                  f"--pct-syskeys 0 --pct-appswitch 2 --pct-rotation 3 --pct-anyevent 2 --ignore-security-exceptions "
+                  f"--kill-process-after-error -v 3500", timeout=400)
+        done = re.search(r"Events injected: (\d+)", text)
+        ok = done and "CRASH" not in text and "NOT RESPONDING" not in text
+        expect(f"3,500 random actions, series {seed}", ok, text[-900:])
+        shot(f"80_random_{seed}")
+        wm()
+    fresh()
+    expect("the app still starts", find(tag="math_ink_canvas") or find(tag="library_screen"))
 
 
 def run(name, part):
@@ -483,10 +590,12 @@ fake_ai.start()
 adb("logcat", "-c")
 # Android explains full screen once per phone, on top of whichever app is first; that has been seen before here
 sh("settings put secure immersive_mode_confirmations confirmed")
+# On a slow computer the emulator's own home screen may stop responding; its dialog must not cover the app
+sh("settings put global hide_error_dialogs 1")
 log("device", W, H, "android", API, sh("wm density").strip())
 parts = {
     "first_use": part_first_use, "solving": part_solving, "tools": part_tools, "maths": part_maths,
-    "other_screens": part_other_screens, "looks": part_looks, "safety": part_safety,
+    "other_screens": part_other_screens, "looks": part_looks, "sizes": part_sizes, "safety": part_safety, "monkey": part_monkey,
 }
 for name, part in parts.items():
     if not PARTS or name in PARTS:

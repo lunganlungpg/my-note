@@ -46,9 +46,14 @@ class PageSaveQueue(
         synchronized(waiting) { waiting.remove(pageId) }
     }
 
-    /** @return true when nothing is left unsaved. */
+    /**
+     * Runs in the queue's own scope: it finishes even when the caller is cancelled, and a caller on the main thread
+     * never holds the lock that another one is waiting for.
+     *
+     * @return true when nothing is left unsaved.
+     */
     suspend fun flush(): Boolean {
-        drain()
+        scope.launch { drain() }.join()
         return !hasUnsavedPages
     }
 

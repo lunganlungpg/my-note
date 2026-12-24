@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
@@ -158,6 +159,7 @@ fun CanvasScreen(
         // Room the toolbars take at the bottom, so cards and messages sit above them
         val dock = if (layout == ChromeLayout.PHONE && !toolsHidden) 66.dp else 8.dp
         val sides = if (layout == ChromeLayout.SIDES && !toolsHidden) 68.dp else 8.dp
+        val covered = panel != null || state.textDraft != null || graph.isOpen
 
         if (page != null) {
             val model = remember(page, state.paperStyle, palette, fonts, state.activeTool, state.pen, state.selectedIds, settings) {
@@ -214,6 +216,7 @@ fun CanvasScreen(
             ContextCards(
                 viewModel, state, palette, canvas,
                 showCards = panel == null && state.textDraft == null,
+                showMessage = !covered,
                 topPadding = if (layout == ChromeLayout.SIDES || toolsHidden) 8.dp else 60.dp,
                 bottomPadding = dock,
                 sidePadding = sides,
@@ -305,6 +308,13 @@ fun CanvasScreen(
             onPlotFromCanvasPage = viewModel::plotOnGraph,
             onOpenSettings = { viewModel.graph.close(); onOpenSettings() },
         )
+
+        // On top of an open panel, so "Page deleted" can still be undone
+        if (covered) {
+            Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)).padding(16.dp)) {
+                Message(viewModel, state, onOpenSettings)
+            }
+        }
     }
 
     if (renaming) RenameDialog(state.title, { viewModel.renameCurrentNote(it); renaming = false }, { renaming = false })
@@ -442,6 +452,20 @@ private fun BoxScope.FirstSteps(hasKey: Boolean, onAddKey: () -> Unit) {
     }
 }
 
+@Composable
+private fun Message(viewModel: CanvasViewModel, state: CanvasUiState, onAddKey: () -> Unit) {
+    val message = state.message
+    AnimatedVisibility(message != null, enter = fadeIn(), exit = fadeOut()) {
+        if (message != null) {
+            MessageBar(message.text, message.action?.label, onAction = {
+                val action = message.action ?: return@MessageBar
+                viewModel.dismissMessage(message.id)
+                if (action == MessageAction.ADD_KEY) onAddKey() else viewModel.onMessageAction(action)
+            })
+        }
+    }
+}
+
 /** Cards that depend on what is happening on the page: a selection, an opened answer, new suggestions, messages. */
 @Composable
 private fun BoxScope.ContextCards(
@@ -450,6 +474,7 @@ private fun BoxScope.ContextCards(
     palette: InkPalette,
     canvas: InkCanvasView?,
     showCards: Boolean,
+    showMessage: Boolean,
     topPadding: androidx.compose.ui.unit.Dp,
     bottomPadding: androidx.compose.ui.unit.Dp,
     sidePadding: androidx.compose.ui.unit.Dp,
@@ -501,16 +526,7 @@ private fun BoxScope.ContextCards(
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.align(Alignment.BottomCenter).then(keyboard).fillMaxWidth().padding(start = sidePadding, end = sidePadding, bottom = bottomPadding),
     ) {
-        val message = state.message
-        AnimatedVisibility(message != null, enter = fadeIn(), exit = fadeOut()) {
-            if (message != null) {
-                MessageBar(message.text, message.action?.label, onAction = {
-                    val action = message.action ?: return@MessageBar
-                    viewModel.dismissMessage(message.id)
-                    if (action == MessageAction.ADD_KEY) onAddKey() else viewModel.onMessageAction(action)
-                })
-            }
-        }
+        if (showMessage) Message(viewModel, state, onAddKey)
         if (showCards && answer == null && state.selectedIds.isEmpty() && state.suggestionCount >= 2) {
             Island {
                 TextButton(viewModel::acceptAllAnswers, Modifier.testTag("keep_all_answers")) { Text("Keep all ${state.suggestionCount} answers") }

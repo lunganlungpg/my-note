@@ -78,6 +78,8 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Before the window is shown, or the area around the camera stays black. The colours follow with the theme below.
+        enableEdgeToEdge()
         QaHooks.handle(intent, container, canvas::openLatestNote)
         setContent {
             val settings by canvas.settings.collectAsStateWithLifecycle()

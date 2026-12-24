@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -50,7 +51,8 @@ fun ScreenScaffold(
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
             .testTag(tag),
     ) {
-        Column(Modifier.widthIn(max = maxWidth).fillMaxSize()) {
+        // The keyboard makes the screen shorter, so a list scrolls the field you type in into view
+        Column(Modifier.widthIn(max = maxWidth).fillMaxSize().imePadding()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 18.dp else 4.dp, end = 4.dp),
@@ -67,6 +69,6 @@ fun ScreenScaffold(
     }
 }
 
-/** Space for the navigation bar and keyboard at the end of a scrolling list. */
+/** Space for the navigation bar at the end of a scrolling list. */
 @Composable
 fun BottomInsetSpacer() = Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)))

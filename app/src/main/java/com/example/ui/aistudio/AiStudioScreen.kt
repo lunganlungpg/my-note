@@ -196,7 +196,7 @@ private fun ColumnScope.ChatTab(state: AiStudioUiState, tools: StudioTools) {
     }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
         ChoiceMenu("Style", state.role, ChatRolePreset.entries, { it.title }, viewModel::setRole)
-        TextButton({ viewModel.setThinkLonger(!state.thinkLonger) }) { Text(if (state.thinkLonger) "Thinks longer: on" else "Thinks longer: off") }
+        TextButton({ viewModel.setThinkLonger(!state.thinkLonger) }) { Text(if (state.thinkLonger) "Think longer: on" else "Think longer: off") }
         if (state.messages.isNotEmpty()) TextButton(viewModel::clearChat) { Text("New chat") }
     }
     PromptBar("Ask a question", state, tools, busy = state.isReplying, onStop = viewModel::stopReply, onSend = viewModel::send, sendWithoutText = true)

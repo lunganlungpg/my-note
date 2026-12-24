@@ -4,6 +4,7 @@ import json
 import math
 import random
 import struct
+import time
 import uuid
 import zipfile
 import zlib
@@ -142,7 +143,7 @@ def backup(notes):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         index = []
-        now = notes[0].get("time", 1_766_500_000_000)
+        now = int(time.time() * 1000)
         for n, note in enumerate(notes):
             pages = []
             for page in note["pages"]:
