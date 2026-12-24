@@ -1,10 +1,11 @@
+import java.time.Duration
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  // Firebase removed per user request (standalone Multi-AI REST engine)
-  // alias(libs.plugins.google.services)
 }
 
 android {
@@ -12,13 +13,18 @@ android {
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "com.aistudio.livemathsnote.kxmpzr"
+    // New in version 8. Every older release was signed with a different, lost key, so none can be updated in place;
+    // under its own name version 8 installs beside them and their notes stay readable.
+    applicationId = "io.github.lunganlungpg.livemaths"
     minSdk = 24
     targetSdk = 36
-    versionCode = 17
-    versionName = "7.0.2"
+    // major * 10000 + minor * 100 + patch, so 8.0.1 is 80001
+    versionCode = 80000
+    versionName = "8.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    // Lets the app talk to a local stand-in for the AI services. Only ever true in the qa build.
+    buildConfigField("boolean", "ALLOW_TEST_SERVER", "false")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -41,9 +47,11 @@ android {
 
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // The same source gives the same APK, whichever commit it was built from
+      vcsInfo.include = false
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
@@ -52,6 +60,15 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+    // The release build, shrunk in the same way, but installable beside it and able to use a test server
+    create("qa") {
+      initWith(getByName("release"))
+      applicationIdSuffix = ".qa"
+      versionNameSuffix = "-qa"
+      signingConfig = signingConfigs.getByName("debugConfig")
+      buildConfigField("boolean", "ALLOW_TEST_SERVER", "true")
+      matchingFallbacks += "release"
     }
   }
   compileOptions {
@@ -62,11 +79,36 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        it.maxHeapSize = "3g"
+        // A hanging test must fail, not block the build for an hour
+        it.timeout.set(Duration.ofMinutes(15))
+        // Google's mirror of Maven Central, which limits how often build servers may download from it directly
+        it.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
+        it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+        // Shadows and rounded corners in the pictures that WholeAppTest takes
+        it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+        it.testLogging {
+          events("passed", "failed", "skipped")
+          exceptionFormat = TestExceptionFormat.FULL
+        }
+      }
+    }
+  }
+  lint {
+    textReport = true
+    textOutput = file("build/reports/lint.txt")
+    // Versions are pinned on purpose and raised by hand
+    disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
   }
+  packaging { resources { excludes += setOf("META-INF/*.kotlin_module", "DebugProbesKt.bin", "kotlin-tooling-metadata.json") } }
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
@@ -74,70 +116,35 @@ android {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-// Firebase google-services plugin disabled for standalone builds
-
-// Some unused dependencies are commented out below instead of being removed.
-// This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  // implementation(platform(libs.firebase.bom))
-  // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  // implementation(libs.androidx.camera.camera2)
-  // implementation(libs.androidx.camera.core)
-  // implementation(libs.androidx.camera.lifecycle)
-  // implementation(libs.androidx.camera.view)
-  implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
-  implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
-  // implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
-  // implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
-  // implementation(libs.coil.compose)
-  // implementation(libs.converter.moshi)
-  // implementation(libs.firebase.ai)
-  // Uncomment to use Firestore:
-  // implementation(libs.firebase.firestore)
-
-  // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
-  // Sign-In via Credential Manager:
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
-  // implementation(libs.firebase.appcheck.recaptcha)
-  // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  // implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
+  implementation(libs.moshi)
   implementation(libs.okhttp)
-  // implementation(libs.play.services.location)
-  // implementation(libs.retrofit)
+  ksp(libs.androidx.room.compiler)
+  ksp(libs.moshi.kotlin.codegen)
+
+  testImplementation(platform(libs.androidx.compose.bom))
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
+  testImplementation(libs.androidx.room.testing)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.okhttp.mockwebserver)
   testImplementation(libs.robolectric)
-  androidTestImplementation(platform(libs.androidx.compose.bom))
-  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-  androidTestImplementation(libs.androidx.espresso.core)
-  androidTestImplementation(libs.androidx.junit)
-  androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
-  debugImplementation(libs.androidx.compose.ui.tooling)
-  "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
 }

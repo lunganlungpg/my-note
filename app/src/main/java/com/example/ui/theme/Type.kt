@@ -5,88 +5,43 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val PlusJakartaSans = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
+/** Nunito: its strokes have round ends, like a pen's. Maths symbols were added in the same style, see tools/fonts.py. */
+val Nunito = FontFamily(
+    Font(R.font.nunito_medium, FontWeight.Medium),
+    Font(R.font.nunito_semibold, FontWeight.SemiBold),
+    Font(R.font.nunito_bold, FontWeight.Bold),
+    Font(R.font.nunito_extrabold, FontWeight.ExtraBold),
 )
 
-val CaveatHandwritten = FontFamily(
-    Font(R.font.caveat, FontWeight.Normal),
-    Font(R.font.caveat, FontWeight.Medium),
-    Font(R.font.caveat, FontWeight.Bold),
-)
+val Handwritten = FontFamily(Font(R.font.caveat, FontWeight.Normal))
 
-val JetBrainsMono = FontFamily(
-    Font(R.font.jetbrains_mono, FontWeight.Normal),
-    Font(R.font.jetbrains_mono, FontWeight.Medium),
-)
+val JetBrainsMono = FontFamily(Font(R.font.jetbrains_mono, FontWeight.Normal))
 
-val Typography = Typography(
-    headlineMedium = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.4).sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.2).sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = JetBrainsMono,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-    ),
+private fun style(size: TextUnit, line: TextUnit, weight: FontWeight, spacing: TextUnit = 0.sp) =
+    TextStyle(fontFamily = Nunito, fontWeight = weight, fontSize = size, lineHeight = line, letterSpacing = spacing)
+
+val AppTypography = Typography(
+    displayLarge = style(56.sp, 62.sp, FontWeight.Bold, (-1).sp),
+    // The calculator's result
+    displayMedium = style(44.sp, 50.sp, FontWeight.Bold, (-0.8).sp),
+    displaySmall = style(34.sp, 40.sp, FontWeight.Bold, (-0.6).sp),
+    // Names of screens
+    headlineLarge = style(31.sp, 37.sp, FontWeight.ExtraBold, (-0.5).sp),
+    headlineMedium = style(25.sp, 31.sp, FontWeight.ExtraBold, (-0.3).sp),
+    // Dialogs and panels
+    headlineSmall = style(20.sp, 26.sp, FontWeight.ExtraBold, (-0.2).sp),
+    titleLarge = style(19.sp, 25.sp, FontWeight.Bold),
+    // Rows in lists and settings
+    titleMedium = style(16.sp, 21.sp, FontWeight.SemiBold),
+    titleSmall = style(15.sp, 20.sp, FontWeight.Bold),
+    bodyLarge = style(16.sp, 23.sp, FontWeight.Medium),
+    bodyMedium = style(14.sp, 19.sp, FontWeight.Medium),
+    bodySmall = style(13.sp, 17.sp, FontWeight.Medium),
+    labelLarge = style(15.sp, 20.sp, FontWeight.Bold),
+    labelMedium = style(12.5.sp, 16.sp, FontWeight.SemiBold),
+    labelSmall = style(12.sp, 15.sp, FontWeight.SemiBold),
 )

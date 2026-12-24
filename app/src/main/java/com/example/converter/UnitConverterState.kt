@@ -9,7 +9,7 @@ data class UnitConverterUiState(
     val usdRates: Map<String, Double> = UnitConversionEngine.DEFAULT_USD_RATES,
     val isRefreshingRates: Boolean = false,
     val ratesAreLive: Boolean = false,
-    val ratesStatusLabel: String = "Offline reference rates",
+    val ratesStatusLabel: String = CurrencyRatesRepository.ROUGH_RATES,
     val ratesUpdatedAtMs: Long = 0L,
 ) {
     val parsedInput: Double?

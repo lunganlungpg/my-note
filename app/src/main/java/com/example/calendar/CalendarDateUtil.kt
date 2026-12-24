@@ -1,5 +1,6 @@
 package com.example.calendar
 
+import java.text.DateFormatSymbols
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -25,7 +26,11 @@ data class CalendarGridCell(
  */
 object CalendarDateUtil {
 
-    val WEEKDAY_LABELS: List<String> = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    /** Short weekday names in the phone's language, starting with [firstDayOfWeek] (Calendar.SUNDAY = 1). */
+    fun weekdayLabels(firstDayOfWeek: Int = Calendar.getInstance().firstDayOfWeek): List<String> {
+        val names = DateFormatSymbols.getInstance(Locale.getDefault()).shortWeekdays
+        return List(7) { names[(firstDayOfWeek - 1 + it) % 7 + 1] }
+    }
 
     fun today(): CalendarDay {
         val cal = Calendar.getInstance()
@@ -119,13 +124,12 @@ object CalendarDateUtil {
         )
     }
 
-    /**
-     * Builds a complete 6-row (42-cell) Sunday-first month calendar grid for consistent card height.
-     */
+    /** A month as 6 rows of 7 days, starting on the first day of the week that is usual in the user's country. */
     fun buildMonthGrid(
         year: Int,
         month: Int,
         todayKey: String = todayKey(),
+        firstDayOfWeek: Int = Calendar.getInstance().firstDayOfWeek,
     ): List<CalendarGridCell> {
         val firstOfMonth = Calendar.getInstance().apply {
             set(Calendar.YEAR, year)
@@ -136,15 +140,15 @@ object CalendarDateUtil {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        val firstDayOfWeek = firstOfMonth.get(Calendar.DAY_OF_WEEK) // Calendar.SUNDAY = 1
-        val leadingDays = firstDayOfWeek - Calendar.SUNDAY
+        val leadingDays = (firstOfMonth.get(Calendar.DAY_OF_WEEK) - firstDayOfWeek + 7) % 7
 
         val cursor = (firstOfMonth.clone() as Calendar).apply {
             add(Calendar.DAY_OF_MONTH, -leadingDays)
         }
 
-        val cells = ArrayList<CalendarGridCell>(42)
-        repeat(42) {
+        val weeks = (leadingDays + firstOfMonth.getActualMaximum(Calendar.DAY_OF_MONTH) + 6) / 7
+        val cells = ArrayList<CalendarGridCell>(weeks * 7)
+        repeat(weeks * 7) {
             val y = cursor.get(Calendar.YEAR)
             val m = cursor.get(Calendar.MONTH) + 1
             val d = cursor.get(Calendar.DAY_OF_MONTH)
@@ -190,16 +194,8 @@ object CalendarDateUtil {
         return SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(cal.time)
     }
 
-    fun formatDailyNoteTitle(dateKey: String): String {
-        val parsed = parseDateKey(dateKey) ?: return "Daily Note"
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.YEAR, parsed.year)
-            set(Calendar.MONTH, parsed.month - 1)
-            set(Calendar.DAY_OF_MONTH, parsed.day)
-        }
-        val formatted = SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault()).format(cal.time)
-        return "Daily · $formatted"
-    }
+    /** Such as "Thu, 24 Dec": short enough for the top of a phone. */
+    fun formatDailyNoteTitle(dateKey: String): String = formatShortDisplayDate(dateKey)
 
     /**
      * Computes the current consecutive-day streak of daily notes ending today (or yesterday if

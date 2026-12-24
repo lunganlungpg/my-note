@@ -16,6 +16,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 private const val TAG = "CustomFontRepo"
 
@@ -123,89 +125,132 @@ class CustomHandwritingFontRepository(context: Context) {
         }.getOrNull().orEmpty().ifBlank { "CustomFont.ttf" }
     }
 
-    private fun persistAllToDisk(fonts: List<CustomHandwritingFont>) {
-        runCatching {
-            val rootArr = JSONArray()
-            for (font in fonts) {
-                val obj = JSONObject()
+    private fun toJson(fonts: List<CustomHandwritingFont>): JSONArray {
+        val rootArr = JSONArray()
+        for (font in fonts) {
+            val glyphsObj = JSONObject()
+            for ((charKey, strokes) in font.glyphs) {
+                val strokesArr = JSONArray()
+                for (stroke in strokes) {
+                    val ptsArr = JSONArray()
+                    for (pt in stroke) {
+                        ptsArr.put(JSONArray().put(pt.x.toDouble()).put(pt.y.toDouble()))
+                    }
+                    strokesArr.put(ptsArr)
+                }
+                glyphsObj.put(charKey, strokesArr)
+            }
+            rootArr.put(
+                JSONObject()
                     .put("id", font.id)
                     .put("name", font.name)
                     .put("isImportedTtf", font.isImportedTtf)
                     .put("ttfFilePath", font.ttfFilePath ?: JSONObject.NULL)
                     .put("strokeWeightScale", font.strokeWeightScale.toDouble())
                     .put("createdAt", font.createdAt)
+                    .put("glyphs", glyphsObj),
+            )
+        }
+        return rootArr
+    }
 
-                val glyphsObj = JSONObject()
-                for ((charKey, strokes) in font.glyphs) {
-                    val strokesArr = JSONArray()
-                    for (stroke in strokes) {
-                        val ptsArr = JSONArray()
-                        for (pt in stroke) {
-                            ptsArr.put(JSONArray().put(pt.x.toDouble()).put(pt.y.toDouble()))
-                        }
-                        strokesArr.put(ptsArr)
-                    }
-                    glyphsObj.put(charKey, strokesArr)
-                }
-                obj.put("glyphs", glyphsObj)
-                rootArr.put(obj)
+    /** Writes to a temporary file first, so a crash mid-write can't destroy every saved font. */
+    private fun persistAllToDisk(fonts: List<CustomHandwritingFont>) {
+        runCatching {
+            val temp = File(fontsDir, "fonts_index.json.tmp")
+            temp.writeText(toJson(fonts).toString())
+            if (!temp.renameTo(indexFile)) {
+                indexFile.writeText(temp.readText())
+                temp.delete()
             }
-            indexFile.writeText(rootArr.toString())
         }.onFailure {
             Log.e(TAG, "Failed saving custom handwriting fonts", it)
         }
     }
 
+    fun writeTo(zip: ZipOutputStream) {
+        val fonts = _customFonts.value
+        if (fonts.isEmpty()) return
+        for (font in fonts) {
+            val file = font.ttfFilePath?.let(::File)?.takeIf { it.exists() } ?: continue
+            zip.putNextEntry(ZipEntry("fonts/${font.id}.font"))
+            file.inputStream().use { it.copyTo(zip) }
+            zip.closeEntry()
+        }
+        zip.putNextEntry(ZipEntry("fonts/index.json"))
+        zip.write(toJson(fonts).toString().toByteArray())
+        zip.closeEntry()
+    }
+
+    /** Adds fonts from a backup that are not on this device yet. Returns how many were added. */
+    fun readFrom(files: Map<String, ByteArray>): Int {
+        val index = files["fonts/index.json"] ?: return 0
+        val known = _customFonts.value.map { it.id }.toSet()
+        val restored = parseFonts(JSONArray(String(index))) { id, _ ->
+            val bytes = files["fonts/$id.font"] ?: return@parseFonts null
+            // The id becomes a file name, so only accept what this app generates.
+            if (!id.matches(Regex("[0-9a-fA-F-]{8,64}"))) return@parseFonts null
+            val target = File(ttfDir, "$id.ttf")
+            target.writeBytes(bytes)
+            target.absolutePath
+        }.filterNot { it.id in known }
+        if (restored.isNotEmpty()) {
+            val updated = _customFonts.value + restored
+            persistAllToDisk(updated)
+            _customFonts.value = updated
+        }
+        return restored.size
+    }
+
     private fun loadAllFromDisk(): List<CustomHandwritingFont> {
         if (!indexFile.exists()) return emptyList()
         return runCatching {
-            val arr = JSONArray(indexFile.readText())
-            val out = mutableListOf<CustomHandwritingFont>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("id", "").ifBlank { continue }
-                val name = obj.optString("name", "My Handwriting")
-                val isImported = obj.optBoolean("isImportedTtf", false)
-                val ttfPath = obj.optString("ttfFilePath", "").takeIf { it.isNotBlank() && it != "null" }
-                if (isImported && (ttfPath == null || !File(ttfPath).exists())) continue
-
-                val glyphsMap = mutableMapOf<String, List<List<PointF>>>()
-                val glyphsObj = obj.optJSONObject("glyphs")
-                if (glyphsObj != null) {
-                    val keys = glyphsObj.keys()
-                    while (keys.hasNext()) {
-                        val ch = keys.next()
-                        val strokesArr = glyphsObj.optJSONArray(ch) ?: continue
-                        val strokesList = mutableListOf<List<PointF>>()
-                        for (s in 0 until strokesArr.length()) {
-                            val ptsArr = strokesArr.optJSONArray(s) ?: continue
-                            val pts = mutableListOf<PointF>()
-                            for (p in 0 until ptsArr.length()) {
-                                val pair = ptsArr.optJSONArray(p) ?: continue
-                                if (pair.length() >= 2) {
-                                    pts.add(PointF(pair.optDouble(0).toFloat(), pair.optDouble(1).toFloat()))
-                                }
-                            }
-                            if (pts.isNotEmpty()) strokesList.add(pts)
-                        }
-                        if (strokesList.isNotEmpty()) glyphsMap[ch] = strokesList
-                    }
-                }
-                out.add(
-                    CustomHandwritingFont(
-                        id = id,
-                        name = name,
-                        isImportedTtf = isImported,
-                        ttfFilePath = ttfPath,
-                        glyphs = glyphsMap,
-                        strokeWeightScale = obj.optDouble("strokeWeightScale", 1.0).toFloat(),
-                        createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
-                    ),
-                )
+            parseFonts(JSONArray(indexFile.readText())) { _, storedPath ->
+                storedPath?.takeIf { File(it).exists() }
             }
-            out
         }.onFailure {
             Log.e(TAG, "Failed loading custom handwriting fonts", it)
         }.getOrDefault(emptyList())
+    }
+
+    /** @param locateFontFile maps (font id, stored path) to a usable file path, or null when the file is missing. */
+    private fun parseFonts(
+        arr: JSONArray,
+        locateFontFile: (String, String?) -> String?,
+    ): List<CustomHandwritingFont> {
+        val out = mutableListOf<CustomHandwritingFont>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").ifBlank { continue }
+            val isImported = obj.optBoolean("isImportedTtf", false)
+            val storedPath = if (obj.isNull("ttfFilePath")) null else obj.optString("ttfFilePath").ifBlank { null }
+            val ttfPath = if (isImported) locateFontFile(id, storedPath) ?: continue else null
+
+            val glyphs = mutableMapOf<String, List<List<PointF>>>()
+            val glyphsObj = obj.optJSONObject("glyphs")
+            for (ch in glyphsObj?.keys() ?: emptyList<String>().iterator()) {
+                val strokesArr = glyphsObj?.optJSONArray(ch) ?: continue
+                val strokes = (0 until strokesArr.length()).mapNotNull { s ->
+                    val ptsArr = strokesArr.optJSONArray(s) ?: return@mapNotNull null
+                    (0 until ptsArr.length())
+                        .mapNotNull { p -> ptsArr.optJSONArray(p)?.takeIf { it.length() >= 2 } }
+                        .map { PointF(it.optDouble(0).toFloat(), it.optDouble(1).toFloat()) }
+                        .ifEmpty { null }
+                }
+                if (strokes.isNotEmpty()) glyphs[ch] = strokes
+            }
+            out.add(
+                CustomHandwritingFont(
+                    id = id,
+                    name = obj.optString("name", "My Handwriting"),
+                    isImportedTtf = isImported,
+                    ttfFilePath = ttfPath,
+                    glyphs = glyphs,
+                    strokeWeightScale = obj.optDouble("strokeWeightScale", 1.0).toFloat(),
+                    createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                ),
+            )
+        }
+        return out
     }
 }

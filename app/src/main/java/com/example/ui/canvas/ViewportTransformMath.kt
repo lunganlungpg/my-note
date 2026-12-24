@@ -3,16 +3,12 @@ package com.example.ui.canvas
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
 
-/**
- * Pure, deterministic math for canvas zoom & pan viewport transformations.
- * Keeping this isolated ensures pixel-accurate pinch pivoting, button step-zooming,
- * hit-testing, and coordinate round-trips on both phones and tablets.
- */
+/** Zoom and pan arithmetic, kept free of Android classes so it is easy to test. */
 object ViewportTransformMath {
-    const val MIN_ZOOM: Float = 0.45f
-    const val MAX_ZOOM: Float = 4.0f
+    const val MIN_ZOOM: Float = 0.35f
+    const val MAX_ZOOM: Float = 6.0f
     const val DEFAULT_ZOOM: Float = 1.0f
-    const val MAX_PAN_EXTENT_PX: Float = 12000f
+    const val MAX_PAN_EXTENT_PX: Float = 400_000f
 
     fun clampZoom(zoom: Float): Float {
         if (!zoom.isFinite()) return DEFAULT_ZOOM
@@ -94,5 +90,30 @@ object ViewportTransformMath {
             ),
         )
         return newZoom to newPan
+    }
+
+    /**
+     * Keeps the page within reach: you can scroll a little past the writing, but never lose it.
+     * @param content area that has something on it, in page units (null for a blank page).
+     */
+    fun limitPan(
+        pan: Offset,
+        scale: Float,
+        viewWidth: Float,
+        viewHeight: Float,
+        contentLeft: Float,
+        contentTop: Float,
+        contentRight: Float,
+        contentBottom: Float,
+    ): Offset {
+        if (viewWidth <= 0f || viewHeight <= 0f || scale <= 0f) return pan
+        val left = minOf(0f, contentLeft) * scale
+        val top = minOf(0f, contentTop) * scale
+        val right = maxOf(contentRight * scale, viewWidth)
+        val bottom = maxOf(contentBottom * scale, viewHeight)
+        return Offset(
+            x = pan.x.coerceIn(-(right + viewWidth * 0.25f), -left + viewWidth * 0.35f),
+            y = pan.y.coerceIn(-(bottom + viewHeight * 0.1f), -top + viewHeight * 0.35f),
+        )
     }
 }

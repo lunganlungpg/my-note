@@ -2,15 +2,16 @@ package com.example.data.local
 
 import android.graphics.PointF
 import android.graphics.RectF
+import com.example.model.AiNote
 import com.example.model.CalligraphyItem
 import com.example.model.MathRegion
 import com.example.model.Point
 import com.example.model.SolveState
 import com.example.model.Stroke
+import com.example.model.computeBounds
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 
 @JsonClass(generateAdapter = true)
 data class PointDto(
@@ -52,6 +53,16 @@ data class MathRegionDto(
     val hasRightHandSide: Boolean = false,
     val solveLatencyMs: Long? = null,
     val solvedByProvider: String? = null,
+    val frameLeft: Float? = null,
+    val frameRight: Float? = null,
+    val expression: String? = null,
+    val checkedOnDevice: Boolean = false,
+    val noteText: String? = null,
+    val noteLeft: Float = 0f,
+    val noteTop: Float = 0f,
+    val noteWidth: Float = 0f,
+    val noteHeight: Float = 0f,
+    val noteStep: Float = 0f,
 )
 
 @JsonClass(generateAdapter = true)
@@ -67,12 +78,11 @@ data class CalligraphyItemDto(
     val minY: Float,
     val maxX: Float,
     val maxY: Float,
+    val wrapWidth: Float? = null,
 )
 
 class PageJsonSerializer {
-    private val moshi: Moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    private val moshi: Moshi = Moshi.Builder().build()
 
     private val strokeListAdapter = moshi.adapter<List<StrokeDto>>(
         Types.newParameterizedType(List::class.java, StrokeDto::class.java),
@@ -86,41 +96,22 @@ class PageJsonSerializer {
         Types.newParameterizedType(List::class.java, CalligraphyItemDto::class.java),
     )
 
-    fun encodeStrokes(strokes: List<Stroke>): String {
-        val dtos = strokes.map { s ->
-            StrokeDto(
-                id = s.id,
-                points = s.points.map { PointDto(it.x, it.y, it.timestamp) },
-                color = s.color,
-                width = s.width,
-                minX = s.bounds.left,
-                minY = s.bounds.top,
-                maxX = s.bounds.right,
-                maxY = s.bounds.bottom,
-                isSolvedInk = s.isSolvedInk,
-                isHighlighter = s.isHighlighter,
-                isCalligraphy = s.isCalligraphy,
-            )
-        }
-        return strokeListAdapter.toJson(dtos)
-    }
-
+    /** Reads ink written by versions before 8. Throws on damaged data so the caller can keep a copy. */
     fun decodeStrokes(json: String): List<Stroke> {
         if (json.isBlank()) return emptyList()
-        return runCatching {
-            strokeListAdapter.fromJson(json).orEmpty().map { dto ->
-                Stroke(
-                    id = dto.id,
-                    points = dto.points.map { Point(it.x, it.y, it.t) },
-                    color = dto.color,
-                    width = dto.width,
-                    bounds = RectF(dto.minX, dto.minY, dto.maxX, dto.maxY),
-                    isSolvedInk = dto.isSolvedInk,
-                    isHighlighter = dto.isHighlighter,
-                    isCalligraphy = dto.isCalligraphy,
-                )
-            }
-        }.getOrDefault(emptyList())
+        return strokeListAdapter.fromJson(json).orEmpty().map { dto ->
+            val points = dto.points.map { Point(it.x, it.y, it.t) }
+            Stroke(
+                id = dto.id,
+                points = points,
+                color = dto.color,
+                width = dto.width,
+                bounds = computeBounds(points),
+                isSolvedInk = dto.isSolvedInk,
+                isHighlighter = dto.isHighlighter,
+                isCalligraphy = dto.isCalligraphy,
+            )
+        }
     }
 
     fun encodeRegions(regions: List<MathRegion>): String {
@@ -142,6 +133,16 @@ class PageJsonSerializer {
                 hasRightHandSide = r.hasRightHandSide,
                 solveLatencyMs = r.solveLatencyMs,
                 solvedByProvider = r.solvedByProvider,
+                frameLeft = r.frameLeft,
+                frameRight = r.frameRight,
+                expression = r.expression,
+                checkedOnDevice = r.checkedOnDevice,
+                noteText = r.note?.text,
+                noteLeft = r.note?.left ?: 0f,
+                noteTop = r.note?.top ?: 0f,
+                noteWidth = r.note?.width ?: 0f,
+                noteHeight = r.note?.height ?: 0f,
+                noteStep = r.note?.lineStep ?: 0f,
             )
         }
         return regionListAdapter.toJson(dtos)
@@ -153,10 +154,11 @@ class PageJsonSerializer {
             regionListAdapter.fromJson(json).orEmpty().map { dto ->
                 val parsedState = runCatching { SolveState.valueOf(dto.state) }
                     .getOrDefault(SolveState.PREVIEW)
-                val restoredState = if (parsedState == SolveState.SOLVING || parsedState == SolveState.DEBOUNCING) {
-                    SolveState.IDLE
-                } else {
-                    parsedState
+                val restoredState = when {
+                    parsedState != SolveState.SOLVING && parsedState != SolveState.DEBOUNCING -> parsedState
+                    // A longer version was on its way; the one that was there is still good
+                    !dto.noteText.isNullOrBlank() -> SolveState.ACCEPTED
+                    else -> SolveState.IDLE
                 }
                 MathRegion(
                     id = dto.id,
@@ -173,6 +175,12 @@ class PageJsonSerializer {
                     hasRightHandSide = dto.hasRightHandSide,
                     solveLatencyMs = dto.solveLatencyMs,
                     solvedByProvider = dto.solvedByProvider,
+                    frameLeft = dto.frameLeft,
+                    frameRight = dto.frameRight,
+                    expression = dto.expression,
+                    checkedOnDevice = dto.checkedOnDevice,
+                    note = dto.noteText?.takeIf { it.isNotBlank() && dto.noteWidth > 0f && dto.noteStep > 0f }
+                        ?.let { AiNote(it, dto.noteLeft, dto.noteTop, dto.noteWidth, dto.noteHeight, dto.noteStep) },
                 )
             }
         }.getOrDefault(emptyList())
@@ -192,6 +200,7 @@ class PageJsonSerializer {
                 minY = c.bounds.top,
                 maxX = c.bounds.right,
                 maxY = c.bounds.bottom,
+                wrapWidth = c.wrapWidth,
             )
         }
         return calligraphyListAdapter.toJson(dtos)
@@ -209,6 +218,7 @@ class PageJsonSerializer {
                     colorArgb = dto.colorArgb,
                     fontId = dto.fontId,
                     bounds = RectF(dto.minX, dto.minY, dto.maxX, dto.maxY),
+                    wrapWidth = dto.wrapWidth,
                 )
             }
         }.getOrDefault(emptyList())

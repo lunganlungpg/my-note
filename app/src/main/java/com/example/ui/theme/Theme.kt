@@ -1,44 +1,40 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.unit.dp
+import com.example.model.ThemeMode
 
-private val StudioLightColorScheme = lightColorScheme(
-    primary = CobaltPrimary,
-    onPrimary = Color.White,
-    primaryContainer = CobaltContainer,
-    onPrimaryContainer = CobaltOnContainer,
-    secondary = SlateInkSecondary,
-    onSecondary = Color.White,
-    secondaryContainer = StudioSurfaceVariant,
-    onSecondaryContainer = SlateInk,
-    tertiary = EmeraldSuccess,
-    onTertiary = Color.White,
-    tertiaryContainer = EmeraldContainer,
-    onTertiaryContainer = SlateInk,
-    background = StudioPaper,
-    onBackground = SlateInk,
-    surface = StudioSurface,
-    onSurface = SlateInk,
-    surfaceVariant = StudioSurfaceVariant,
-    onSurfaceVariant = SlateInkSecondary,
-    outline = StudioBorder,
-    outlineVariant = StudioGridLine,
-    error = TargetRed,
-    onError = Color.White,
-    errorContainer = ErrorContainerLight,
-    onErrorContainer = ErrorOnContainer,
+private val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
+
+/** True while the app is drawn in its dark colours. */
+val LocalIsDark = staticCompositionLocalOf { false }
+
+@Composable
+fun isDarkTheme(mode: ThemeMode): Boolean = when (mode) {
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
 
 @Composable
 fun LiveMathsNoteTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = StudioLightColorScheme,
-        typography = Typography,
-        content = content,
-    )
+    val dark = isDarkTheme(themeMode)
+    CompositionLocalProvider(LocalIsDark provides dark) {
+        MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, shapes = AppShapes, typography = AppTypography, content = content)
+    }
 }

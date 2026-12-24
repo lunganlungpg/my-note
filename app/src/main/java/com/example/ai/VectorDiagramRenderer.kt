@@ -16,21 +16,13 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/**
- * Renders crisp 1200x900 publication-grade vector diagrams, mathematical illustrations,
- * architectural infographics, and study posters from structured AI-generated JSON.
- *
- * Powers the 100% Free-Tier AI Vector & Diagram Studio fallback so Image Studio works
- * reliably on EVERY free API key (Gemini, Groq, OpenRouter :free, OpenAI, Claude, Grok)
- * even when paid raster image quotas are 0.
- */
+/** Draws a 1200×900 diagram from the simple list of shapes an AI model sends back. Works with any text model. */
 object VectorDiagramRenderer {
 
     private const val CANVAS_W = 1200
     private const val CANVAS_H = 900
 
-    const val VECTOR_SYSTEM_PROMPT: String = """You are a world-class scientific illustrator and vector graphic designer.
-Your job is to design a crisp, visually stunning 1200x900 vector illustration or diagram for the user's request and output ONLY valid JSON (no markdown prose outside the JSON).
+    const val VECTOR_SYSTEM_PROMPT: String = """You draw clear study diagrams. Reply with one JSON object describing the drawing and nothing else.
 
 Use a coordinate system from x=0..1200, y=0..900. Reserve y=0..110 for a clean title/subtitle header, and place rich visual elements across x=60..1140, y=130..850 with balanced spacing and zero overlapping text.
 
@@ -54,10 +46,11 @@ Output STRICTLY this JSON schema:
   ]
 }
 
-Design Rules:
-- Include 14 to 42 thoughtfully composed shapes for high visual richness (axes, curves, arrows, callout boxes, planets/orbits, nodes, badges, legends, mathematical labels).
-- Use harmonious modern hex colors (deep slate #0F172A, cobalt #2563EB, teal #0D9488, amber #D97706, violet #7C3AED, rose #E11D48, soft tinted fills).
-- Never let labels overlap shapes or run off-canvas (keep x in 80..1120, y in 140..860).
+Rules:
+- Use as many shapes as the subject needs, usually 10 to 40. Draw axes, curves, arrows, boxes and labels, not decoration.
+- Get the maths right: curves must pass through the right points and labels must sit beside what they name.
+- Keep labels off the shapes and inside x 80..1120, y 140..860. Text is at least size 18.
+- Use dark text on light fills. Good colours: #0F172A, #2563EB, #0D9488, #D97706, #7C3AED, #E11D48 with pale tints as fills.
 - Return ONLY the JSON object."""
 
     data class RenderOutput(
@@ -159,18 +152,8 @@ Design Rules:
             return null
         }
 
-        // Subtle studio watermark
-        val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = subColor
-            alpha = 140
-            textSize = 15f
-            typeface = Typeface.MONOSPACE
-            textAlign = Paint.Align.RIGHT
-        }
-        canvas.drawText("LiveMaths AI Vector Studio", CANVAS_W - 44f, CANVAS_H - 32f, wmPaint)
-
         val caption = json.optString("caption", "").trim()
-            .ifBlank { "Vector illustration: $title" }
+            .ifBlank { title }
         return RenderOutput(bitmap = bitmap, caption = caption)
     }
 
@@ -368,14 +351,7 @@ Design Rules:
     }
 
     private fun extractJsonObject(raw: String): JSONObject? {
-        val trimmed = raw.trim()
-        runCatching { return JSONObject(trimmed) }
-        val start = trimmed.indexOf('{')
-        val end = trimmed.lastIndexOf('}')
-        if (start >= 0 && end > start) {
-            runCatching { return JSONObject(trimmed.substring(start, end + 1)) }
-        }
-        return null
+        return runCatching { JSONObject(MathSolverContract.extractJsonObject(raw)) }.getOrNull()
     }
 
     private fun parseColorNullable(raw: String): Int? {
