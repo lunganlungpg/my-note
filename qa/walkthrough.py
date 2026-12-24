@@ -79,8 +79,12 @@ def clear_field():
     time.sleep(0.3)
 
 
+def keyboard_is_open():
+    return "mInputShown=true" in sh("dumpsys input_method | grep mInputShown")
+
+
 def hide_keyboard():
-    if "mInputShown=true" in sh("dumpsys input_method | grep mInputShown"):
+    if keyboard_is_open():
         back(0.6)
 
 
@@ -192,6 +196,9 @@ def part_first_use():
     shot("04_connected")
     back()
     expect("Back returns to the page", find(tag="math_ink_canvas"))
+    tap("open_library_button", wait=1.6)
+    expect("the notes open without a keyboard", find(tag="library_screen") and not keyboard_is_open())
+    tap("note_card", wait=1.4)
 
 
 def part_solving():
@@ -695,7 +702,7 @@ def part_drawing():
     for _ in range(4):
         if find(tag="open_font_studio"):
             break
-        line(W * 0.5, H * 0.8, W * 0.5, H * 0.3, 300); time.sleep(0.6)
+        line(W * 0.5, H * 0.8, W * 0.5, H * 0.3, 300); time.sleep(1.5)
     tap("open_font_studio", wait=1.5)
     shot("63_fonts")
     tap("draw_new_font", wait=1.2)
@@ -731,6 +738,7 @@ def choose_downloads():
         sh(f"input tap {int(W * 0.068)} {int(W * 0.124)}")  # the menu button, which has no name
         time.sleep(1.2)
         press("Downloads", wait=1.5)
+        wait_for(lambda: not find(text="Save to") and not find(text="Open from"), 10)
 
 
 def pull(pattern):

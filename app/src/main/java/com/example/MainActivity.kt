@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -72,6 +73,8 @@ import com.example.ui.viewmodel.AiStudioViewModel
 import com.example.ui.viewmodel.CalendarNotesViewModel
 import com.example.ui.viewmodel.CanvasViewModel
 import com.example.ui.viewmodel.NotesLibraryViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -110,7 +113,9 @@ class MainActivity : ComponentActivity() {
                 onDispose { }
             }
             LiveMathsNoteTheme(settings.themeMode) {
-                Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+                // Before Android 9 a screen that opens gives the focus to the first thing that can have it. Without this
+                // that is a text field, and the keyboard comes up with every visit to the notes.
+                Surface(Modifier.fillMaxSize().focusTarget().semantics { testTagsAsResourceId = true }) {
                     Screens(canvas, library, studio, calendar, onCanvasOpen = { canvasIsOpen = it }, onExit = ::finish)
                 }
             }
@@ -226,6 +231,11 @@ private fun Screens(
         onCanvasOpen(current == Screen.CANVAS)
         // The note may have been renamed, deleted or restored from another screen in the meantime
         if (current == Screen.CANVAS) canvas.refreshOpenNote() else canvas.saveNow()
+    }
+    // The notes are read once in the background, so their sheets are there the moment someone looks for them
+    LaunchedEffect(library) {
+        delay(900)
+        library.uiState.first { it.isLoaded }.notes.take(8).forEach { library.preview(it) }
     }
     val restores by library.restores.collectAsStateWithLifecycle()
     LaunchedEffect(restores) { if (restores > 0) canvas.reloadOpenNote() }

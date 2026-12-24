@@ -194,16 +194,8 @@ object CalendarDateUtil {
         return SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(cal.time)
     }
 
-    fun formatDailyNoteTitle(dateKey: String): String {
-        val parsed = parseDateKey(dateKey) ?: return "Daily Note"
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.YEAR, parsed.year)
-            set(Calendar.MONTH, parsed.month - 1)
-            set(Calendar.DAY_OF_MONTH, parsed.day)
-        }
-        val formatted = SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault()).format(cal.time)
-        return "Daily · $formatted"
-    }
+    /** Such as "Thu, 24 Dec": short enough for the top of a phone. */
+    fun formatDailyNoteTitle(dateKey: String): String = formatShortDisplayDate(dateKey)
 
     /**
      * Computes the current consecutive-day streak of daily notes ending today (or yesterday if

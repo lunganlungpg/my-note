@@ -39,7 +39,17 @@ def shot(name):
         handle.write(data)
 
 
+def cut_off_at():
+    """Up to Android 10 uiautomator cuts everything off where the navigation bar would be, though it is hidden."""
+    if int(sh("getprop ro.build.version.sdk").strip() or 0) >= 30:
+        return None
+    size = re.search(r" app=(\d+)x(\d+)", sh("dumpsys window displays"))
+    return size and (int(size[1]), int(size[2]))
+
+
 class Node:
+    cut = None
+
     def __init__(self, element):
         self.id = element.get("resource-id", "")
         self.text = element.get("text", "")
@@ -51,13 +61,16 @@ class Node:
     @property
     def center(self):
         left, top, right, bottom = self.box
-        if right - left < (bottom - top) // 3:
-            # Up to Android 10 the tool cuts buttons off where the navigation bar would be, though it is hidden
-            return left + (bottom - top) // 2, (top + bottom) // 2
-        return (left + right) // 2, (top + bottom) // 2
+        x, y = (left + right) // 2, (top + bottom) // 2
+        if self.cut and right == self.cut[0] and right - left < (bottom - top) // 2:
+            x = left + (bottom - top) // 2  # a square button
+        if self.cut and bottom == self.cut[1] and bottom - top < 90:
+            y = top + 63  # a line of a menu
+        return x, y
 
 
 def nodes(retries=3):
+    Node.cut = cut_off_at()
     for _ in range(retries):
         began = time.time()
         sh("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml")
@@ -135,6 +148,12 @@ def tap(tag=None, text=None, desc=None, wait=0.9, quiet=False):
         if not quiet:
             log("  ! not found:", tag or text or desc, "| on the screen:", visible())
         return False
+    if node.box[2] <= node.box[0] or node.box[3] <= node.box[1]:
+        # Further down in a list: move the list first
+        width, height = screen_size()
+        line(width * 0.5, height * 0.8, width * 0.5, height * 0.5, 300)
+        time.sleep(1.2)
+        node = find(tag, text, desc) or node
     x, y = node.center
     sh(f"input tap {x} {y}")
     time.sleep(wait)

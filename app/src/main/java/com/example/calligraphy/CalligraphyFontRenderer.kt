@@ -300,16 +300,7 @@ object CalligraphyFontRenderer {
 
         fun measureLineAt(line: String, sizePx: Float): Float {
             fallbackPaint.textSize = sizePx * 0.96f
-            var width = 0f
-            for (ch in line) {
-                val glyph = if (ch == ' ') null else drawnGlyph(drawnFont, ch)
-                width += when {
-                    ch == ' ' -> sizePx * 0.34f
-                    glyph != null -> glyph.advance * sizePx
-                    else -> max(fallbackPaint.measureText(ch.toString()), sizePx * 0.36f)
-                }
-            }
-            return width
+            return piecesOf(line, drawnFont).fold(0f) { width, piece -> width + piece.width(sizePx, fallbackPaint) }
         }
 
         if (maxWidthPx == null || maxWidthPx <= 0f) {
@@ -479,13 +470,8 @@ object CalligraphyFontRenderer {
             val fallbackBaselineY = topY + boxH * GLYPH_BASELINE
             var cursorX = anchorX
 
-            for (ch in lineText) {
-                if (ch == ' ') {
-                    cursorX += effSize * 0.34f
-                    continue
-                }
-                val key = ch.toString()
-                val glyph = drawnGlyph(drawnFont, ch)
+            for (piece in piecesOf(lineText, drawnFont)) {
+                val glyph = piece.glyph
                 if (glyph != null) {
                     val unitX = effSize * GLYPH_EM_WIDTH * glyph.scale
                     val unitY = boxH * glyph.scale
@@ -508,11 +494,10 @@ object CalligraphyFontRenderer {
                         path.lineTo(left + pts.last().x * unitX, top + pts.last().y * unitY)
                         canvas.drawPath(path, strokePaint)
                     }
-                    cursorX += glyph.advance * effSize
                 } else {
-                    canvas.drawText(key, cursorX, fallbackBaselineY, fallbackPaint)
-                    cursorX += max(fallbackPaint.measureText(key), effSize * 0.36f)
+                    canvas.drawText(piece.text, cursorX, fallbackBaselineY, fallbackPaint)
                 }
+                cursorX += piece.width(effSize, fallbackPaint)
             }
             if (cursorX > maxRight) maxRight = cursorX
         }
@@ -524,6 +509,28 @@ object CalligraphyFontRenderer {
             maxRight,
             firstTopY + totalH,
         )
+    }
+
+    /** One drawn letter, or a stretch of text without any. That stays in one piece, because the letters of a font only fit together when they are set together. */
+    private class Piece(val glyph: DrawnGlyph?, val text: String) {
+        fun width(size: Float, paint: Paint): Float = when {
+            glyph != null -> glyph.advance * size
+            text.isBlank() -> text.length * size * 0.34f
+            else -> paint.measureText(text)
+        }
+    }
+
+    private fun piecesOf(line: String, font: CustomHandwritingFont): List<Piece> {
+        val out = mutableListOf<Piece>()
+        var start = 0
+        for (i in line.indices) {
+            val glyph = (if (line[i] == ' ') null else drawnGlyph(font, line[i])) ?: continue
+            if (i > start) out += Piece(null, line.substring(start, i))
+            out += Piece(glyph, "")
+            start = i + 1
+        }
+        if (start < line.length) out += Piece(null, line.substring(start))
+        return out
     }
 
     private class DrawnGlyph(val strokes: List<List<PointF>>, val scale: Float, val left: Float, width: Float) {
