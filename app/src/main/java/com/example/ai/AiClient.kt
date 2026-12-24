@@ -1,6 +1,5 @@
 package com.example.ai
 
-import com.example.BuildConfig
 import com.example.model.AiProviderType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -67,13 +66,13 @@ sealed interface AiReply {
     ) : AiReply
 }
 
-/** Where requests go. QA builds can point every provider at a local test server; release builds can't. */
+/** Where requests go. Tests can point every provider at a local server; installed apps have no way to do that (see QaHooks). */
 object AiEndpoints {
     @Volatile
     private var testServer: String? = null
 
-    fun useTestServer(url: String?) {
-        if (BuildConfig.ALLOW_TEST_SERVER) testServer = url?.trimEnd('/')
+    internal fun useTestServer(url: String?) {
+        testServer = url?.trimEnd('/')
     }
 
     private fun base(host: String): String = testServer?.let { "$it/$host" } ?: "https://$host"
@@ -249,7 +248,7 @@ internal object AiResponses {
                 .joinToString("") { it.optString("text", "") }
             else -> {
                 val message = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-                when (val content = message?.opt("content")) {
+                when (val content: Any? = message?.opt("content")) {
                     is String -> content
                     is JSONArray -> content.objects().joinToString("") { it.optString("text", "") }
                     else -> ""

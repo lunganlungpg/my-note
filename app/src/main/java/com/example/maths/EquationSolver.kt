@@ -14,10 +14,15 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** @param answers what to write down, e.g. ["x = 2", "x = 3"]. @param notes short working, in order. */
-data class Solution(val answers: List<String>, val notes: List<String> = emptyList()) {
+/**
+ * @param answers every solution, e.g. ["x = 2", "x = 3"].
+ * @param notes short working, in order.
+ * @param short the usual way to write the answer when that isn't just the list, e.g. "x = (1 ± √5)/2".
+ */
+data class Solution(val answers: List<String>, val notes: List<String> = emptyList(), val short: String? = null) {
     /** One line for the notebook: "x = 2, 3" */
     fun inline(): String {
+        if (short != null) return short
         val prefixes = answers.map { it.substringBefore(" = ", "") }.distinct()
         return if (answers.size > 1 && prefixes.size == 1 && prefixes[0].isNotEmpty()) {
             "${prefixes[0]} = " + answers.joinToString(", ") { it.substringAfter(" = ") }
@@ -148,12 +153,18 @@ object EquationSolver {
             if (discriminant.sign < 0) notes += "It is negative, so there are no real solutions"
         }
         if (degree >= 2 && roots.isNotEmpty() && roots.all { it.exact != null }) notes += "Factors: " + factored(coefficients, roots, x)
-        val answers = roots.groupBy { it.text }.map { (text, same) ->
-            "$x = $text" + if (same.size > 1) "  (×${same.size})" else ""
+        val real = roots.filter { it.im == 0.0 }
+        if (real.any { it.exact == null && it.text.contains('√') }) {
+            notes += "$x ≈ " + real.map { it.re }.distinct().joinToString(", ") { Numbers.format(it, 6) }
         }
-        return Solution(answers, notes)
+        val repeated = roots.groupBy { it.text }.filter { it.value.size > 1 }
+        for ((text, same) in repeated) notes += "$x = $text counts ${if (same.size == 2) "twice" else "${same.size} times"}"
+        val complex = roots.filter { it.im != 0.0 }
+        if (complex.isNotEmpty()) notes += (if (real.isEmpty()) "Complex solutions: " else "Also complex: ") + complex.joinToString(", ") { it.text }
+        return Solution(roots.map { "$x = ${it.text}" }.distinct(), notes, short(coefficients, roots, x))
     }
 
+    /** @param text exact where possible, without decimals. */
     class Root(val text: String, val exact: Rational?, val re: Double, val im: Double)
 
     /** Every root with multiplicity: exact fractions and surds where possible, decimals otherwise. */
@@ -260,7 +271,7 @@ object EquationSolver {
                 Root(surd.text(text), null, surd.centre, sign * surd.size)
             } else {
                 val value = surd.centre + sign * surd.size
-                Root(surd.text(text) + decimalHint(value), null, value, 0.0)
+                Root(surd.text(text), null, value, 0.0)
             }
         }
     }
@@ -273,12 +284,15 @@ object EquationSolver {
         val node = runCatching { difference(equation) }.getOrNull() ?: return null
         val x = MathExpressionEvaluator.unknownsIn(node).singleOrNull() ?: return null
         val c = toPolynomial(node, x)?.takeIf { it.size >= 2 } ?: return null
-        val roots = polynomialRoots(c)
+        return short(c, polynomialRoots(c), x)
+    }
+
+    private fun short(c: List<Rational>, roots: List<Root>, x: String): String {
         val real = roots.filter { it.im == 0.0 }.distinctBy { it.text }
-        if (c.size == 3 && roots.any { it.exact == null }) return surd(c)?.let { "$x = ${it.text("±")}" }
+        if (c.size == 3 && roots.any { it.exact == null }) surd(c)?.let { return "$x = ${it.text("±")}" }
         if (real.isEmpty()) return "no real solution"
         val exact = real.all { it.exact != null }
-        return "$x ${if (exact) "=" else "≈"} " + real.joinToString(", ") { it.exact?.let { r -> r.toString() } ?: Numbers.format(it.re, 5) }
+        return "$x ${if (exact) "=" else "≈"} " + real.joinToString(", ") { it.exact?.toString() ?: Numbers.format(it.re, 5) }
     }
 
     /** Different real solutions of a polynomial equation, or null when it isn't one. */
@@ -289,8 +303,6 @@ object EquationSolver {
         return polynomialRoots(c).filter { it.im == 0.0 }.map { it.re }
             .fold(mutableListOf()) { kept, r -> if (kept.none { Numbers.nearlyEqual(it, r, 1e-6) }) kept += r; kept }
     }
-
-    private fun decimalHint(value: Double) = "  ≈ ${Numbers.format(value, 6)}"
 
     private fun lcm(a: BigInteger, b: BigInteger) = a / a.gcd(b) * b
 
