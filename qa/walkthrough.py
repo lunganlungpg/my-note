@@ -683,6 +683,14 @@ def press(label, wait=1.0):
     time.sleep(wait)
 
 
+def choose_downloads():
+    """Android 7 starts in "Recent", where nothing can be saved until a folder is chosen."""
+    if API < 26:
+        hide_keyboard()
+        if tap(desc="Show roots", wait=1.2):
+            press("Downloads", wait=1.5)
+
+
 def pull(pattern):
     """Copies the newest matching file from the phone's Downloads. @return its path here, or None."""
     names = [n for n in sh(f"ls -t /sdcard/Download/").split("\n") if re.search(pattern, n)]
@@ -701,6 +709,7 @@ def part_files():
     tap("export_pdf_button", wait=1.2)
     shot("90_export")
     press("Save", wait=4.0)
+    choose_downloads()
     shot("91_save_dialog")
     tap("button1", wait=4.0)
     pdf = pull(r"\.pdf$")
@@ -711,6 +720,7 @@ def part_files():
     back(1.5) if not find(tag="library_screen") else None
     tap("library_menu", wait=1.0)
     press("Save a backup", wait=4.0)
+    choose_downloads()
     tap("button1", wait=4.0)
     shot("92_backup_saved")
     archive = pull(r"\.zip$")
@@ -725,6 +735,7 @@ def part_files():
     tap(text="Delete", wait=1.2)
     tap("library_menu", wait=1.0)
     press("Restore a backup", wait=4.0)
+    choose_downloads()
     shot("93_open_dialog")
     tap(text=".zip", wait=5.0)
     shot("94_restored")
