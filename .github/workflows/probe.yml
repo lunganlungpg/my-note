@@ -1,0 +1,100 @@
+name: Probe
+
+# Temporary: which drawing ends the emulator?
+on:
+  push:
+    branches: ['release/v8']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  crash:
+    if: contains(github.event.head_commit.message, '[probe]')
+    name: ${{ matrix.api }} ${{ matrix.gpu }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 36]
+        gpu: [swiftshader_indirect, swangle_indirect]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-under-test
+          run-id: 51538112548
+          github-token: ${{ github.token }}
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          pip install --quiet -r qa/requirements.txt minidump
+      - name: Use the app
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          QA_PKG: io.github.lunganlungpg.livemaths.qa
+          QA_OUT: ../qa-out
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 512M
+          disable-animations: false
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb install -r app-under-test.apk
+            cd qa && python3 walkthrough.py solving tools
+      - name: Read the emulator's crash report
+        if: failure()
+        run: |
+          find /tmp/android-runner ~/.android -name '*.dmp' -size +0 | head
+          python3 - <<'PY'
+          import glob, struct, os
+          from minidump.minidumpfile import MinidumpFile
+          files = [f for f in glob.glob('/tmp/**/*.dmp', recursive=True)]
+          for f in files[:2]:
+              d = MinidumpFile.parse(f)
+              print("FILE", f, os.path.getsize(f))
+              mods = d.modules.modules if d.modules else []
+              def where(a):
+                  for m in mods:
+                      if m.baseaddress <= a < m.baseaddress + m.size:
+                          return f"{os.path.basename(m.name)}+{a - m.baseaddress:#x}"
+                  return None
+              rec = d.exception.exception_records[0] if d.exception else None
+              if not rec:
+                  print("no exception record"); continue
+              e = rec.ExceptionRecord
+              print("SIGNAL", e.ExceptionCode, hex(e.ExceptionCode_raw) if hasattr(e, 'ExceptionCode_raw') else '', "AT", hex(e.ExceptionAddress), where(e.ExceptionAddress), "INFO", [hex(x) for x in e.ExceptionInformation[:3]])
+              reader = d.get_reader()
+              for t in d.threads.threads:
+                  if t.ThreadId != rec.ThreadId:
+                      continue
+                  print("THREAD", t.ThreadId, "stack", hex(t.Stack.StartOfMemoryRange), t.Stack.DataSize if hasattr(t.Stack, 'DataSize') else '')
+                  start = t.Stack.StartOfMemoryRange
+                  size = t.Stack.MemoryLocation.DataSize
+                  data = reader.read(start, size)
+                  seen = 0
+                  for i in range(0, len(data) - 8, 8):
+                      a = struct.unpack_from('<Q', data, i)[0]
+                      w = where(a)
+                      if w and not w.startswith(('libc.so', 'ld-linux')):
+                          print("  ", hex(start + i), w); seen += 1
+                          if seen > 60: break
+          PY
+      - name: Pictures into the log
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, base64, io
+          from PIL import Image
+          for path in sorted(glob.glob('qa-out/*.png'))[-3:]:
+              im = Image.open(path).convert('RGB'); im.thumbnail((700, 700)); b = io.BytesIO(); im.save(b, 'JPEG', quality=50)
+              print("PICTURE", path.split('/')[-1][:-4], base64.b64encode(b.getvalue()).decode())
+          PY
