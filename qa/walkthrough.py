@@ -605,6 +605,7 @@ def part_sizes():
     tap("maths_button", wait=1.2)
     for key in ("1", "÷", "2", "+", "1", "÷", "3"):
         tap(f"key_{key}", wait=0.1)
+    time.sleep(1.5)
     shot("readme_tablet")
     look("53_tablet_landscape", "maths", "pen", "graph", "library", "calendar", "assistant")
     wm("1812x2176", 420)
@@ -769,7 +770,9 @@ def part_files():
     tap("button1", wait=4.0)
     pdf = pull(r"\.pdf$")
     data = open(pdf, "rb").read() if pdf else b""
-    expect("a PDF is saved", data.startswith(b"%PDF") and len(data) > 5_000, f"{pdf} {len(data)} bytes")
+    if not expect("a PDF is saved", data.startswith(b"%PDF") and len(data) > 5_000, f"{pdf} {len(data)} bytes"):
+        log(sh("ls -ld /sdcard /sdcard/Download; ls -l /sdcard/Download; df /sdcard"))
+        log(sh("logcat -d -v brief | grep -iE 'documents|downloadstorage|SaveFragment|provider' | tail -25"))
     expect("the app says so", find(text="Saved") or find(tag="math_ink_canvas"))
 
     back(1.5) if not find(tag="library_screen") else None

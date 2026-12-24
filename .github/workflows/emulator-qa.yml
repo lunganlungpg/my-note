@@ -39,7 +39,7 @@ jobs:
           chosen = re.search(r"\[emulator: ([a-z_ ]+)\]", message)
           full = {
               24: ["first_use solving tools", "maths other_screens safety", "monkey", "drawing files"],
-              29: ["first_use solving tools safety", "drawing files"],
+              29: ["first_use solving tools safety", "maths other_screens looks", "drawing files"],
               34: ["first_use solving tools", "maths other_screens", "looks", "sizes", "safety monkey", "drawing files motion"],
               36: ["first_use solving tools safety", "drawing files"],
           }

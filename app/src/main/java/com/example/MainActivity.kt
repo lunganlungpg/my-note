@@ -25,11 +25,14 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -113,9 +116,11 @@ class MainActivity : ComponentActivity() {
                 onDispose { }
             }
             LiveMathsNoteTheme(settings.themeMode) {
-                // Before Android 9 a screen that opens gives the focus to the first thing that can have it. Without this
-                // that is a text field, and the keyboard comes up with every visit to the notes.
-                Surface(Modifier.fillMaxSize().focusTarget().semantics { testTagsAsResourceId = true }) {
+                Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+                    // Before Android 9 a screen that opens gives the focus to the first thing that can have it. Without
+                    // this speck that is a text field, and the keyboard comes up with every visit to the notes. It must
+                    // not be around the screens: the back key would then first move the focus from a field to it.
+                    Spacer(Modifier.wrapContentSize(Alignment.TopStart).size(1.dp).focusTarget())
                     Screens(canvas, library, studio, calendar, onCanvasOpen = { canvasIsOpen = it }, onExit = ::finish)
                 }
             }
