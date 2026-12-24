@@ -47,6 +47,7 @@ fun ColumnScope.MathsPanel(
     onClose: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(MathsTab.CALCULATE) }
+    val insert = { text: String -> onInsert(withMinus(text)) }
     // Typing on a phone held sideways leaves room for the field only; the keyboard's own key closes it
     if (isCramped()) {
         Spacer(Modifier.height(10.dp))
@@ -61,15 +62,15 @@ fun ColumnScope.MathsPanel(
     }
     Column(
         verticalArrangement = Arrangement.spacedBy(if (windowHeight() < 480.dp) 5.dp else 8.dp),
-        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 14.dp),
+        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = PANEL_EDGE).padding(bottom = 14.dp),
     ) {
         when (tab) {
-            MathsTab.CALCULATE, MathsTab.GRAPH -> CalculatorTool(inDegrees, onDegrees, onInsert)
-            MathsTab.SOLVE -> EquationTool(onInsert, onOpenGraph)
-            MathsTab.CALCULUS -> CalculusTool(onInsert, onOpenGraph)
-            MathsTab.MATRIX -> MatrixTool(onInsert)
-            MathsTab.STATISTICS -> StatisticsTool(onInsert)
-            MathsTab.UNITS -> UnitConverter(converter, onInsert)
+            MathsTab.CALCULATE, MathsTab.GRAPH -> CalculatorTool(inDegrees, onDegrees, insert)
+            MathsTab.SOLVE -> EquationTool(insert, onOpenGraph)
+            MathsTab.CALCULUS -> CalculusTool(insert, onOpenGraph)
+            MathsTab.MATRIX -> MatrixTool(insert)
+            MathsTab.STATISTICS -> StatisticsTool(insert)
+            MathsTab.UNITS -> UnitConverter(converter, insert)
         }
     }
 }

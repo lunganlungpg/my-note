@@ -75,7 +75,7 @@ fun MatrixTool(onInsert: (String) -> Unit) {
     var task by rememberSaveable { mutableStateOf(MatrixTask.DETERMINANT) }
     var a by rememberSaveable { mutableStateOf(blankCells(2, 2)) }
     var b by rememberSaveable { mutableStateOf(blankCells(2, 2)) }
-    ChipRow(MatrixTask.entries, task, { it.label }, { task = it }, tag = { "matrix_${it.name.lowercase()}" })
+    ChipRow(MatrixTask.entries, task, { it.label }, { task = it }, tag = { "matrix_${it.name.lowercase()}" }, inset = PANEL_EDGE)
     MatrixInput("A", a) { a = it }
     if (task.needsTwo) MatrixInput("B", b) { b = it }
 
@@ -108,9 +108,9 @@ private fun MonoResult(result: Result<String>?, onInsert: (String) -> Unit) {
         ResultCard(result, onInsert = { text?.let(onInsert) })
         return
     }
-    ResultCard(Result.success("Result"), copy = text, onInsert = { onInsert(text) }) {
+    ResultCard(Result.success("Result"), copy = text, onInsert = { onInsert(text) }, isTable = true) {
         Text(
-            text, style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono), color = MaterialTheme.colorScheme.primary, softWrap = false,
+            withMinus(text), style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono), color = MaterialTheme.colorScheme.primary, softWrap = false,
             modifier = Modifier.horizontalScroll(rememberScrollState()),
         )
     }
@@ -182,7 +182,7 @@ fun StatisticsTool(onInsert: (String) -> Unit) {
     var task by rememberSaveable { mutableStateOf(StatTask.SUMMARY) }
     var first by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var second by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
-    ChipRow(StatTask.entries, task, { it.label }, { task = it }, tag = { "stat_${it.name.lowercase()}" })
+    ChipRow(StatTask.entries, task, { it.label }, { task = it }, tag = { "stat_${it.name.lowercase()}" }, inset = PANEL_EDGE)
     Hint(task.help)
     val table = task == StatTask.ANOVA || task == StatTask.CHI_SQUARE
     MathsField(first, { first = it }, task.first, Modifier.testTag("stat_first"), hint = if (table) "12 15 11\n9 14 10" else "12.1, 11.8, 12.6", lines = if (table) 3 else 2)
@@ -197,7 +197,7 @@ fun StatisticsTool(onInsert: (String) -> Unit) {
     ResultCard(
         report?.map { it.title },
         copy = report?.getOrNull()?.let { r -> (listOf(r.title) + r.lines.map { "${it.label}: ${it.value}" } + listOfNotNull(r.headline)).joinToString("\n") },
-        onInsert = { report?.getOrNull()?.let { onInsert("${it.title}\n$summary") } },
+        onInsert = { report?.getOrNull()?.let { onInsert("${it.title}\n$summary") } }, isTable = true,
     ) {
         report?.getOrNull()?.let { r ->
             r.headline?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
@@ -205,7 +205,7 @@ fun StatisticsTool(onInsert: (String) -> Unit) {
                 HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(line.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text(line.value, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.End)
+                    Text(withMinus(line.value), style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.End)
                 }
             }
         }

@@ -7,7 +7,9 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.inspector.WindowInspector
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.LiveMathsApp
@@ -177,11 +180,10 @@ class WholeAppTest {
         tap("panel_close")
         tap("open_library_button", "library_screen")
         waitFor("note_card_menu")
-        tap("note_card_menu", "note_delete")
-        picture("15_note_menu")
-        back()
         tap("library_menu", "library_trash")
-        picture("16_library_menu")
+        picture("15_library_menu")
+        tap("library_trash", "trash_screen")
+        picture("16_deleted")
         back()
         tap("library_settings", "settings_screen")
         compose.onNodeWithTag("open_font_studio").performScrollTo()
@@ -193,6 +195,12 @@ class WholeAppTest {
         picture("19_fonts")
         tap("draw_new_font", "letter_pad")
         picture("20_letters")
+        back()
+        back()
+        tap("library_notes", "library_screen")
+        waitFor("note_card_menu")
+        tap("note_card_menu", "note_delete")
+        picture("21_note_menu")
     }
 
     @Test
@@ -250,5 +258,28 @@ class WholeAppTest {
         compose.onAllNodesWithTag("note_card")[1].performClick()
         waitFor("math_ink_canvas")
         picture("01_page")
+        // A tap on the explanation offers what can be done with it
+        compose.onNodeWithTag("math_ink_canvas").performTouchInput { click(Offset(width * 0.4f, height * 0.42f)) }
+        waitFor("note_shorter")
+        picture("02_card")
+        back()
+        tap("tool_eraser")
+        tap("tool_eraser", "tool_options")
+        picture("03_eraser")
+        tap("panel_close")
+        tap("tool_pen")
+        tap("tool_pen", "tool_options")
+        tap("pen_type_calligraphy")
+        picture("04_calligraphy")
+        tap("panel_close")
+        tap("tool_lasso")
+        compose.onNodeWithTag("math_ink_canvas").performTouchInput { click(Offset(width * 0.3f, height * 0.17f)) }
+        waitFor("selection_bar")
+        picture("05_selection")
+        tap("tool_text")
+        compose.onNodeWithTag("math_ink_canvas").performTouchInput { click(Offset(width * 0.3f, height * 0.75f)) }
+        waitFor("text_field")
+        compose.onNodeWithTag("text_field").performTextInput("a² + b² = c²")
+        picture("06_text")
     }
 }

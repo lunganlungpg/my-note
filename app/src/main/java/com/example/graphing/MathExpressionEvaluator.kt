@@ -22,7 +22,6 @@ import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sinh
 import kotlin.math.sqrt
-import kotlin.math.tan
 import kotlin.math.tanh
 
 sealed interface MathExprNode {

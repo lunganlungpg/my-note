@@ -70,6 +70,7 @@ import com.example.ui.components.AppSlider
 import com.example.ui.components.BottomInsetSpacer
 import com.example.ui.components.ButtonLook
 import com.example.ui.components.ConfirmDialog
+import com.example.ui.components.EmptyState
 import com.example.ui.components.Group
 import com.example.ui.components.SCREEN_EDGE
 import com.example.ui.components.ScreenScaffold
@@ -103,6 +104,7 @@ private fun FontList(viewModel: CanvasViewModel, draft: FontDraft, onBack: () ->
                 // Phones label font files in many ways, so any file may be picked and is checked afterwards
                 AppButton("Load a font file", { runCatching { import.launch(arrayOf("*/*")) } }, look = ButtonLook.PAPER, icon = AppIcons.Load)
             }
+            if (fonts.isEmpty()) EmptyState("Your letters go here", "Drawing them takes about five minutes. You can stop in between and add the rest later.")
             Group(lineInset = 16.dp) {
                 for (font in fonts) row {
                     val active = settings.activeCalligraphyFontId == font.fontId

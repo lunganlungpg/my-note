@@ -221,7 +221,7 @@ class ScreensTest {
         showMaths()
         compose.onNodeWithTag("maths_tab_matrix").performScrollTo().performClick()
         for ((cell, value) in listOf("cell_A_0_0" to "2", "cell_A_0_1" to "3", "cell_A_1_0" to "4", "cell_A_1_1" to "5")) compose.onNodeWithTag(cell).performTextInput(value)
-        compose.onNodeWithText("det A = -2").assertIsDisplayed()
+        compose.onNodeWithText("det A = −2").assertIsDisplayed()
         compose.onNodeWithTag("maths_tab_statistics").performScrollTo().performClick()
         compose.onNodeWithTag("stat_first").performTextInput("2 4 4 4 5 5 7 9")
         compose.onNodeWithTag("maths_result").performScrollTo().assertIsDisplayed()

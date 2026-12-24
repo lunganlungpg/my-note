@@ -49,6 +49,7 @@ import com.example.render.InkPalette
 import com.example.ui.components.AppIcons
 import com.example.ui.components.Island
 import com.example.ui.components.ToolButton
+import com.example.ui.maths.withMinus
 import com.example.ui.theme.LocalIsDark
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -269,7 +270,7 @@ fun GraphPlotCanvas(
                         strokeWidth = 1f * density,
                     )
                     if (abs(wx) > majorStep * 1e-3 && sx in 10f * density..w - 10f * density) {
-                        val label = GraphViewportMath.formatTickNumber(wx, majorStep)
+                        val label = withMinus(GraphViewportMath.formatTickNumber(wx, majorStep))
                         labelPaint.textAlign = Paint.Align.CENTER
                         drawContext.canvas.nativeCanvas.drawText(
                             label,
@@ -294,7 +295,7 @@ fun GraphPlotCanvas(
                         strokeWidth = 1f * density,
                     )
                     if (abs(wy) > majorStep * 1e-3 && sy in 8f * density..h - 8f * density) {
-                        val label = GraphViewportMath.formatTickNumber(wy, majorStep)
+                        val label = withMinus(GraphViewportMath.formatTickNumber(wy, majorStep))
                         labelPaint.textAlign = if (originScreen.x > w * 0.82f) Paint.Align.RIGHT else Paint.Align.LEFT
                         val lx = if (originScreen.x > w * 0.82f) yAxisX - 6f * density else yAxisX + 6f * density
                         drawContext.canvas.nativeCanvas.drawText(
@@ -404,7 +405,7 @@ fun GraphPlotCanvas(
                                 if (at.x !in 4f..w - 4f || at.y !in 4f..h - 4f) continue
                                 drawCircle(paperColor, 4.6f * density, at)
                                 drawCircle(curveColor, 3.2f * density, at)
-                                if (isSelected || visibleEquations.size == 1) labels += PointLabel(at, "(${GraphViewportMath.formatCoord(kp.x)}, ${GraphViewportMath.formatCoord(kp.y)})", curveColor)
+                                if (isSelected || visibleEquations.size == 1) labels += PointLabel(at, pair(kp.x, kp.y), curveColor)
                             }
                         }
                     }
@@ -453,7 +454,9 @@ fun GraphPlotCanvas(
                 val taken = mutableListOf<RectF>()
                 for (label in labels) {
                     val width = pointPaint.measureText(label.text)
-                    val left = (label.at.x + 8f * density).let { if (it + width > w - 6f * density) label.at.x - 8f * density - width else it }
+                    // To the right of its point, except at the edge and beside the y axis, where its numbers are
+                    val besideAxis = label.at.x - originScreen.x in -8f * density..30f * density
+                    val left = (label.at.x + 8f * density).let { if (besideAxis || it + width > w - 6f * density) label.at.x - 8f * density - width else it }
                     val base = (label.at.y - 8f * density).coerceAtLeast(16f * density)
                     val place = RectF(left - 2f * density, base - 13f * density, left + width + 2f * density, base + 4f * density)
                     if (left < 0f || taken.any { RectF.intersects(it, place) }) continue
@@ -515,11 +518,11 @@ fun GraphPlotCanvas(
             Island(Modifier.align(Alignment.TopStart).padding(clear).padding(10.dp).testTag("graph_trace_readout")) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 9.dp)) {
                     Text(
-                        "(${GraphViewportMath.formatCoord(traceReadout.x)}, ${GraphViewportMath.formatCoord(traceReadout.y)})",
+                        pair(traceReadout.x, traceReadout.y),
                         style = MaterialTheme.typography.titleMedium, color = traceReadout.color,
                     )
                     if (traceReadout.slope != null) {
-                        Text("slope ${GraphViewportMath.formatCoord(traceReadout.slope)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("slope " + withMinus(GraphViewportMath.formatCoord(traceReadout.slope)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -542,5 +545,7 @@ fun GraphPlotCanvas(
         }
     }
 }
+
+private fun pair(x: Double, y: Double) = withMinus("(${GraphViewportMath.formatCoord(x)}, ${GraphViewportMath.formatCoord(y)})")
 
 private class PointLabel(val at: Offset, val text: String, val color: Color)

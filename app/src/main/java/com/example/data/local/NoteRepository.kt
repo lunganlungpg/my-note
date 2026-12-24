@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -290,5 +291,18 @@ class NoteRepository(
 
         fun formatShortDate(timestampMs: Long): String =
             SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(timestampMs))
+
+        /** The way people say it: today, yesterday, 22 December, and the year only when it isn't this one. */
+        fun formatSpokenDate(timestampMs: Long, now: Long = System.currentTimeMillis()): String {
+            val day = Calendar.getInstance().apply { timeInMillis = timestampMs }
+            val today = Calendar.getInstance().apply { timeInMillis = now }
+            fun same(other: Calendar) = day.get(Calendar.YEAR) == other.get(Calendar.YEAR) && day.get(Calendar.DAY_OF_YEAR) == other.get(Calendar.DAY_OF_YEAR)
+            return when {
+                same(today) -> "Today"
+                same((today.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }) -> "Yesterday"
+                day.get(Calendar.YEAR) == today.get(Calendar.YEAR) -> SimpleDateFormat("d MMMM", Locale.getDefault()).format(Date(timestampMs))
+                else -> formatShortDate(timestampMs)
+            }
+        }
     }
 }

@@ -12,15 +12,21 @@ data class GraphPreset(
 )
 
 val GraphQuickPresets: List<GraphPreset> = listOf(
-    GraphPreset("Parabola", "y = x^2 - 3*x + 2"),
-    GraphPreset("Sine", "y = 2*sin(x)"),
-    GraphPreset("Circle", "x^2 + y^2 = 16"),
-    GraphPreset("Cubic", "y = x^3 - 3*x"),
+    GraphPreset("Parabola", "y = x² − 3x + 2"),
+    GraphPreset("Sine", "y = 2sin(x)"),
+    GraphPreset("Circle", "x² + y² = 16"),
+    GraphPreset("Cubic", "y = x³ − 3x"),
     GraphPreset("Tangent", "y = tan(x)"),
-    GraphPreset("Wave with sliders", "y = a*sin(k*x) + b"),
-    GraphPreset("Absolute", "y = |x - 2| - 1"),
-    GraphPreset("Heart", "(x^2 + y^2 - 4)^3 - x^2 * y^3 = 0"),
+    GraphPreset("Wave with sliders", "y = a·sin(k·x) + b"),
+    GraphPreset("Absolute", "y = |x − 2| − 1"),
+    GraphPreset("Heart", "(x² + y² − 4)³ − x²·y³ = 0"),
 )
+
+/** Calculator syntax the way people write it: x^2 - 3*x becomes x² − 3x. */
+fun neatEquation(text: String): String = text
+    .replace(Regex("\\^2(?![\\d.])"), "²").replace(Regex("\\^3(?![\\d.])"), "³")
+    .replace(Regex("(?<=\\d)\\s*\\*\\s*(?=[a-z(])"), "").replace(Regex("\\s*\\*\\s*"), "·")
+    .replace("sqrt(", "√(").replace(Regex("\\bpi\\b"), "π").replace("-", "−").trim()
 
 data class GraphViewport(
     val centerX: Double = 0.0,
@@ -59,7 +65,7 @@ data class GraphingUiState(
     val equations: List<PlottedEquationEntry> = listOf(
         PlottedEquationEntry(
             id = "default_parabola",
-            expressionText = "y = x^2 - 2",
+            expressionText = "y = x² − 2",
             colorArgb = 0xFF2356D8.toInt(),
             visible = true,
         ),

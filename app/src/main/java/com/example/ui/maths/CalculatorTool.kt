@@ -47,6 +47,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import com.example.graphing.MathExpressionEvaluator
 import com.example.maths.ComputedValue
 import com.example.maths.NotSupported
@@ -61,9 +63,11 @@ import com.example.maths.Numbers
 import com.example.ui.components.AppButton
 import com.example.ui.components.AppIcons
 import com.example.ui.components.ButtonLook
+import com.example.ui.components.SteadyText
 import com.example.ui.components.copyText
 import com.example.ui.components.pressable
 import com.example.ui.components.windowHeight
+import com.example.ui.components.windowWidth
 import kotlinx.coroutines.awaitCancellation
 
 private const val DELETE = "⌫"
@@ -107,6 +111,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
     val value = result?.getOrNull()
     val hasSum = input.text.any { !it.isDigit() && it != '.' }
     val room = windowHeight()
+    val narrow = windowWidth() < 380.dp
     val low = room < 480.dp
     val short = room < 680.dp
 
@@ -135,7 +140,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
             BasicTextField(
                 input, { input = it; finished = false },
                 textStyle = LocalTextStyle.current.merge(MaterialTheme.typography.headlineSmall).copy(
-                    color = if (value == null) colors.onSurface else colors.onSurfaceVariant, textAlign = TextAlign.End,
+                    color = if (value == null) colors.onSurface else colors.onSurfaceVariant, textAlign = TextAlign.End, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp,
                 ),
                 cursorBrush = SolidColor(colors.primary),
                 maxLines = if (low) 1 else 3, singleLine = low,
@@ -144,7 +149,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
         }
     }
     val answer: @Composable (Modifier) -> Unit = { modifier ->
-        val shown = value?.display()
+        val shown = value?.display()?.let(::withMinus)
         Text(
             when {
                 shown != null -> shown
@@ -174,7 +179,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
             sum(Modifier.fillMaxWidth())
             // Always the same height, so the keys stay where they are while a number appears above them
             Box(Modifier.fillMaxWidth().heightIn(min = if (short) 42.dp else 52.dp), Alignment.CenterEnd) { answer(Modifier) }
-            Text(value?.alternate().orEmpty(), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.fillMaxWidth())
+            Text(withMinus(value?.alternate().orEmpty()), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.fillMaxWidth())
         }
     }
 
@@ -189,17 +194,21 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
             SymbolKeys(LOW_EXTRA_KEYS, ::press, scrolls = false)
         }
     } else {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            AppButton("Put on page", putOnPage, Modifier.weight(1f).testTag("insert_result"), ButtonLook.MAIN, AppIcons.Edit, enabled = value != null)
-            copy(); angles(); clear()
+        SteadyText {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                AppButton("Put on page", putOnPage, Modifier.weight(1f).testTag("insert_result"), ButtonLook.MAIN, if (narrow) null else AppIcons.Edit, enabled = value != null)
+                copy(); angles(); clear()
+            }
         }
         SymbolKeys(EXTRA_KEYS, ::press)
     }
     val keyHeight = if (low) 40.dp else if (short) 42.dp else 52.dp
-    Column(verticalArrangement = Arrangement.spacedBy(if (low) 5.dp else 7.dp)) {
-        for (row in if (low) LOW_KEYPAD else KEYPAD) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                for (key in row) Key(key, Modifier.weight(1f).height(keyHeight)) { press(key) }
+    SteadyText {
+        Column(verticalArrangement = Arrangement.spacedBy(if (low) 5.dp else 7.dp)) {
+            for (row in if (low) LOW_KEYPAD else KEYPAD) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    for (key in row) Key(key, Modifier.weight(1f).height(keyHeight)) { press(key) }
+                }
             }
         }
     }
@@ -255,7 +264,8 @@ private fun Key(key: String, modifier: Modifier, onClick: () -> Unit) {
             equals -> Icon(AppIcons.Equals, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(26.dp))
             else -> Text(
                 if (key == "^") POWER else AnnotatedString(keyFace(key)), maxLines = 1, softWrap = false,
-                style = if (digit) MaterialTheme.typography.headlineSmall else if (sign) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                style = if (digit) MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                else if (sign) MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold) else MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
                 color = if (digit) colors.onSurface else if (sign) colors.primary else colors.onSurfaceVariant,
             )
         }

@@ -191,8 +191,8 @@ private fun WaitBeforeAnswering(waitMs: Long, onChange: (Long) -> Unit) {
         Text("after", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         AppSlider(waitMs / 1000f, { onChange((it * 20).toInt() * 50L) }, 0.2f..2f, "Wait before answering", Modifier.weight(1f))
         Text(
-            String.format(currentLocale(), "%.1f s", waitMs / 1000f), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 34.dp),
+            String.format(currentLocale(), "%.2f s", waitMs / 1000f), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 42.dp),
         )
     }
 }

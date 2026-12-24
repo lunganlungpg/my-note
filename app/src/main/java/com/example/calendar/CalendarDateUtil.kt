@@ -146,8 +146,9 @@ object CalendarDateUtil {
             add(Calendar.DAY_OF_MONTH, -leadingDays)
         }
 
-        val cells = ArrayList<CalendarGridCell>(42)
-        repeat(42) {
+        val weeks = (leadingDays + firstOfMonth.getActualMaximum(Calendar.DAY_OF_MONTH) + 6) / 7
+        val cells = ArrayList<CalendarGridCell>(weeks * 7)
+        repeat(weeks * 7) {
             val y = cursor.get(Calendar.YEAR)
             val m = cursor.get(Calendar.MONTH) + 1
             val d = cursor.get(Calendar.DAY_OF_MONTH)

@@ -1,16 +1,20 @@
 package com.example.maths
 
+import com.example.calendar.CalendarDateUtil
 import com.example.converter.UnitCategory
 import com.example.converter.UnitConversionEngine
 import com.example.graphing.EquationParseResult
+import com.example.graphing.GraphQuickPresets
 import com.example.graphing.GraphViewport
 import com.example.graphing.GraphViewportMath
 import com.example.graphing.MathExpressionEvaluator
 import com.example.graphing.ParsedPlotEquation
+import com.example.graphing.neatEquation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -60,6 +64,34 @@ class UnitsAndGraphsTest {
         assertTrue(kind("x^2 + y^2 = 16") is ParsedPlotEquation.ImplicitCurve)
         assertEquals(setOf("a", "k"), kind("y = a*sin(k*x)")!!.parameters.toSet())
         assertTrue(MathExpressionEvaluator.parseEquation("y = ((x") is EquationParseResult.Error)
+    }
+
+    @Test
+    fun `equations are shown the way people write them, and mean the same`() {
+        assertEquals("y = x² − 3x + 2", neatEquation("y = x^2 - 3*x + 2"))
+        assertEquals("y = a·sin(k·x) + √(x)", neatEquation("y = a*sin(k*x) + sqrt(x)"))
+        assertEquals("other powers stay", "y = x^23 + x^2.5 + x³", neatEquation("y = x^23 + x^2.5 + x^3"))
+        for (text in listOf("y = x^2 - 3*x + 2", "y = 2*sin(x) - 1", "y = 2*(x - 1)^3", "y = sqrt(x + 20)*pi")) {
+            for (x in listOf(-1.5, 0.3, 2.0)) assertEquals("$text at $x", y(text, x)!!, y(neatEquation(text), x)!!, 1e-9)
+        }
+        for (preset in GraphQuickPresets) assertTrue(preset.label, MathExpressionEvaluator.parseEquation(preset.equation) is EquationParseResult.Success)
+        val heart = (MathExpressionEvaluator.parseEquation(GraphQuickPresets.last().equation) as EquationParseResult.Success).equation as ParsedPlotEquation.ImplicitCurve
+        assertTrue("the heart is hollow", MathExpressionEvaluator.evaluateNode(heart.diffExpr, 0.0, 0.0) < 0 && MathExpressionEvaluator.evaluateNode(heart.diffExpr, 3.0, 3.0) > 0)
+    }
+
+    @Test
+    fun `a month has no weeks that belong to another one`() {
+        val december = CalendarDateUtil.buildMonthGrid(2026, 12, "2026-12-24", Calendar.SUNDAY)
+        assertEquals(35, december.size)
+        assertEquals("2026-11-29" to "2027-01-02", december.first().day.dateKey to december.last().day.dateKey)
+        assertEquals(28, CalendarDateUtil.buildMonthGrid(2026, 2, "", Calendar.SUNDAY).size)
+        assertEquals(42, CalendarDateUtil.buildMonthGrid(2026, 8, "", Calendar.SUNDAY).size)
+        for (month in 1..12) for (start in listOf(Calendar.SUNDAY, Calendar.MONDAY, Calendar.SATURDAY)) {
+            val cells = CalendarDateUtil.buildMonthGrid(2027, month, "", start)
+            val days = Calendar.getInstance().run { set(2027, month - 1, 1); getActualMaximum(Calendar.DAY_OF_MONTH) }
+            assertEquals("every day once", (1..days).toList(), cells.filter { it.isCurrentMonth }.map { it.day.day })
+            assertTrue(cells.takeLast(7).any { it.isCurrentMonth } && cells.take(7).any { it.isCurrentMonth })
+        }
     }
 
     @Test

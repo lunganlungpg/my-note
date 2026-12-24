@@ -339,7 +339,7 @@ def part_maths():
                 tap(cell, wait=0.3)
                 type_text(value)
             hide_keyboard()
-            expect("matrices work", find(text="-2"))
+            expect("matrices work", find(text="−2"))
         if tab == "statistics":
             tap("stat_first")
             type_text("12.1,11.8,12.6,12.0,11.9")

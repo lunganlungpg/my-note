@@ -37,14 +37,19 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.maths.NotSupported
 import com.example.ui.components.AppButton
 import com.example.ui.components.AppField
 import com.example.ui.components.AppIcons
 import com.example.ui.components.ButtonLook
+import com.example.ui.components.bleed
 import com.example.ui.components.copyText
 import com.example.ui.components.pressable
+
+/** Space between the side of the maths panel and what is in it. */
+internal val PANEL_EDGE = 18.dp
 
 /** Puts [text] where the cursor is, replacing any selection. */
 fun TextFieldValue.typed(text: String): TextFieldValue {
@@ -71,10 +76,18 @@ private val SPOKEN = mapOf(
 
 fun spoken(key: String): String = SPOKEN[key] ?: key.removeSuffix("(")
 
-/** Symbols that are slow to find on a phone keyboard. */
+private val HYPHEN = Regex("(?<![A-Za-z])-(?=[\\d(√πa-z ])")
+
+/** A minus sign as long as a plus, instead of the short hyphen from the keyboard. */
+fun withMinus(text: String): String = HYPHEN.replace(text, "−")
+
+/** Symbols that are slow to find on a phone keyboard. @param inset space at the sides of the panel, which the row scrolls through. */
 @Composable
-fun SymbolKeys(keys: List<String>, onKey: (String) -> Unit, modifier: Modifier = Modifier, scrolls: Boolean = true) {
-    Row(modifier.then(if (scrolls) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+fun SymbolKeys(keys: List<String>, onKey: (String) -> Unit, modifier: Modifier = Modifier, scrolls: Boolean = true, inset: Dp = PANEL_EDGE) {
+    Row(
+        modifier.then(if (scrolls) Modifier.bleed(inset).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = inset) else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         for (key in keys) {
             val source = remember { MutableInteractionSource() }
             Box(
@@ -112,13 +125,18 @@ fun MathsField(
     ),
 )
 
-/** What came out, in the blue of every answer, or why nothing did. */
+/**
+ * What came out, in the blue of every answer, or why nothing did.
+ *
+ * @param isTable the text is only the title of the [details], which can be long, so the buttons come first.
+ */
 @Composable
 fun ResultCard(
     result: Result<String>?,
     onInsert: (() -> Unit)?,
     modifier: Modifier = Modifier,
     copy: String? = result?.getOrNull(),
+    isTable: Boolean = false,
     details: @Composable ColumnScope.() -> Unit = {},
 ) {
     if (result == null) return
@@ -133,17 +151,21 @@ fun ResultCard(
                 Text(problem(result.exceptionOrNull()), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            val text = result.getOrThrow()
+            val text = withMinus(result.getOrThrow())
             SelectionContainer {
-                Text(text, style = if (text.length < 26) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    text, style = if (text.length < 26 && !isTable) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                    color = if (isTable) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                )
             }
-            details()
+            if (!isTable) details()
             if (onInsert != null || copy != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp, bottom = if (isTable) 6.dp else 0.dp)) {
                     if (onInsert != null) AppButton("Put on page", onInsert, Modifier.testTag("insert_result"), ButtonLook.MAIN, AppIcons.Edit)
                     if (copy != null) AppButton("Copy", { context.copyText(copy) }, icon = AppIcons.Copy)
                 }
             }
+            if (isTable) details()
         }
     }
 }
@@ -156,4 +178,4 @@ fun problem(error: Throwable?): String = when (error) {
 }
 
 @Composable
-fun Hint(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun Hint(text: String) = Text(withMinus(text), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

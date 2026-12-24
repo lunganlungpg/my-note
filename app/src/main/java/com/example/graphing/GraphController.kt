@@ -59,7 +59,7 @@ class GraphController(
         val same = s.equations.firstOrNull { text.isNotBlank() && MathExpressionEvaluator.normalizeInput(it.expressionText) == MathExpressionEvaluator.normalizeInput(text) }
         if (same != null) return@update s.copy(selectedEquationId = same.id)
         val kept = if (text.isBlank()) s.equations else s.equations.filterNot { it.id == DEFAULT_ID || it.expressionText.isBlank() }
-        val entry = PlottedEquationEntry(expressionText = text, colorArgb = nextColor(kept))
+        val entry = PlottedEquationEntry(expressionText = neatEquation(text), colorArgb = nextColor(kept))
         s.copy(equations = kept + entry, selectedEquationId = entry.id).withParameters()
     }
 
@@ -165,14 +165,14 @@ class GraphController(
                     kept[same] = kept[same].copy(visible = true)
                     last = kept[same].id
                 } else {
-                    val entry = PlottedEquationEntry(expressionText = text, colorArgb = nextColor(kept), fromHandwriting = true)
+                    val entry = PlottedEquationEntry(expressionText = neatEquation(text), colorArgb = nextColor(kept), fromHandwriting = true)
                     kept += entry
                     last = entry.id
                 }
             }
             s.copy(equations = kept.ifEmpty { s.equations }, selectedEquationId = last ?: s.selectedEquationId).withParameters()
         }
-        return if (read.size == 1) "Plotted ${read[0]}" else "Plotted ${read.size} equations"
+        return if (read.size == 1) "Plotted ${neatEquation(read[0])}" else "Plotted ${read.size} equations"
     }
 
     private companion object {

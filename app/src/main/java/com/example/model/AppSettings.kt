@@ -1,7 +1,7 @@
 package com.example.model
 
 enum class ThemeMode(val label: String) {
-    SYSTEM("Same as device"),
+    SYSTEM("Automatic"),
     LIGHT("Light"),
     DARK("Dark"),
 }

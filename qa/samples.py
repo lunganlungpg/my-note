@@ -15,10 +15,11 @@ SQUARE = 24 * DP  # see PaperPattern.GRID_STEP
 class Sheet:
     """One page, written line by line."""
 
-    def __init__(self, seed=11, left=28, top=66, height=25, step=2):
+    def __init__(self, seed=11, left=28, top=66, height=24, step=2.5):
         self.pen = ink.Pen(seed)
         self.left, self.y, self.height, self.step = left * DP, top * DP, height * DP, step * SQUARE
         self.strokes, self.regions, self.texts = [], [], []
+        self.line_height = self.height * 1.15  # what the app measures, see EqualsSignDetector
 
     def line(self, text, answer=None, expression=None, matrix=None, state="ACCEPTED", checked=True, color=None):
         """Writes a line. The answer is placed beside the last "=" or, when the line goes on after it, at the end."""
@@ -32,7 +33,7 @@ class Sheet:
             if text.rstrip()[-1] != "=":
                 right = end
             middle = (first["points"][0][1] + second["points"][0][1]) / 2
-            self.regions.append(ink.region(first, second, (right + 12 * DP, middle), self.height, answer, expression=expression, matrix=matrix, state=state, checked=checked))
+            self.regions.append(ink.region(first, second, (right + 12 * DP, middle), self.line_height, answer, expression=expression, matrix=matrix, state=state, checked=checked))
         self.y += self.step
         return self
 
@@ -48,9 +49,9 @@ class Sheet:
         first, second, right = self.bars(drawn, text)
         middle = (first["points"][0][1] + second["points"][0][1]) / 2
         top = -(-(self.y + 0.3 * SQUARE) // SQUARE) * SQUARE
-        lines = note.strip().count("\n") + 1
+        lines = note.strip().count("\n") + 2
         self.regions.append(ink.region(
-            first, second, (right + 12 * DP, middle), self.height, None, expression=text.rsplit("=", 1)[0].strip(), checked=False,
+            first, second, (right + 12 * DP, middle), self.line_height, None, expression=text.rsplit("=", 1)[0].strip(), checked=False,
             note={"text": note.strip(), "left": self.left, "top": top, "width": width * DP, "height": (lines + 0.5) * SQUARE, "step": SQUARE},
         ))
         return self
@@ -89,8 +90,7 @@ Plants turn light into food: carbon dioxide and water become glucose and oxygen.
 
 def homework(pinned=True):
     """A page of sums: the picture of the app, and something to try the solver on."""
-    sheet = Sheet(top=74).title("Homework")
-    sheet.gap(-0.25)
+    sheet = Sheet(top=88).title("Homework")
     sheet.line("7 × 8 =", "56", "7*8").line("1/2 + 1/3 =", "5/6", "1/2+1/3").line("12(3 + 4) =", "84", "12*(3+4)")
     sheet.line("x² − 5x + 6 = 0", "x = 2, 3", "x^2-5*x+6=0").line("√2 × √8 =", "4", "sqrt(2)*sqrt(8)")
     return {"title": "Homework", "pages": [sheet.page(), {}], "pinned": pinned}

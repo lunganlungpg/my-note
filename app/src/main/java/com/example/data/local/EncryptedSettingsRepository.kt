@@ -8,7 +8,6 @@ import android.util.Base64
 import android.util.Log
 import com.example.model.AiProviderType
 import com.example.model.AppSettings
-import com.example.model.EraserMode
 import com.example.model.NO_PAIRED_PROVIDER_ID
 import com.example.model.PairedAiProvider
 import com.example.model.PaperStyle

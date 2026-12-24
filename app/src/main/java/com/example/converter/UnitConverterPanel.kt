@@ -48,7 +48,7 @@ import com.example.ui.maths.ResultCard
 fun UnitConverter(controller: ConverterController, onInsert: (String) -> Unit) {
     val state by controller.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { controller.open() }
-    ChipRow(UnitCategory.entries, state.category, { it.label }, controller::selectCategory, tag = { "unit_category_${it.name.lowercase()}" })
+    ChipRow(UnitCategory.entries, state.category, { it.label }, controller::selectCategory, tag = { "unit_category_${it.name.lowercase()}" }, inset = 18.dp)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AppField(
             state.inputText, controller::setInput, Modifier.weight(1f).testTag("unit_converter_input"), label = "Amount",

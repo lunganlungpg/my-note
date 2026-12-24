@@ -79,13 +79,18 @@ object NoteLayout {
         // The first baseline sits on the second line of the paper, the way people leave a little room
         var baseline = note.top + step
         var widest = 0f
+        var afterBlank = true
         val centre = baselineToCentre(context, size, fontId, custom)
         for (paragraph in note.text.lines()) {
             if (paragraph.isBlank()) {
-                if (lines.isNotEmpty()) baseline += step
+                if (!afterBlank) baseline += step
+                afterBlank = true
                 continue
             }
             val heading = ExplanationContract.isHeading(paragraph)
+            // Statement and proof are easier to tell apart with an empty line between them
+            if (heading && !afterBlank) baseline += step
+            afterBlank = false
             val bullet = paragraph.startsWith("• ")
             val indent = if (bullet) measure("• ") else 0f
             wrap(if (heading) paragraph.dropLast(1) else paragraph, note.width, indent, measure).forEachIndexed { i, words ->

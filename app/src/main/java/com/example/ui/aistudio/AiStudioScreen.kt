@@ -166,7 +166,7 @@ private fun ModelMenu(viewModel: AiStudioViewModel, chosen: String?) {
     if (models.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     Box {
-        MenuButton(models.firstOrNull { it.first == chosen }?.second ?: "Automatic", "Choose a model", { open = true }, Modifier.testTag("model_menu").widthIn(max = 190.dp))
+        MenuButton(models.firstOrNull { it.first == chosen }?.second ?: "Automatic", "Choose a model", { open = true }, Modifier.testTag("model_menu"))
         AppMenu(open, { open = false }) {
             AppMenuItem("Automatic", { viewModel.chooseModel(null); open = false }, chosen = chosen == null)
             for ((id, label) in models) AppMenuItem(label, { viewModel.chooseModel(id); open = false }, chosen = id == chosen)
@@ -184,7 +184,7 @@ private fun MenuButton(text: String, action: String, onClick: () -> Unit, modifi
         modifier = modifier.pressable(source, 0.96f).clip(RoundedCornerShape(12.dp))
             .clickable(source, ripple(), role = Role.Button, onClickLabel = action, onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(text, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
         Icon(AppIcons.CaretDown, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
     }
 }
@@ -217,7 +217,7 @@ private fun ColumnScope.ChatTab(state: AiStudioUiState, tools: StudioTools) {
         items(state.messages, key = { it.id }) { message -> Bubble(message, tools) }
         if (state.isReplying) item { Working("Thinking…") }
     }
-    if (!isCramped()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
+    if (!isCramped()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 9.dp)) {
         var choosing by remember { mutableStateOf(false) }
         Box {
             MenuButton(state.role.title, "Choose how it answers", { choosing = true })
@@ -238,7 +238,7 @@ private fun ColumnScope.ChatTab(state: AiStudioUiState, tools: StudioTools) {
 }
 
 private val SUGGESTIONS = listOf(
-    AppIcons.Done to "Check my working on this page",
+    AppIcons.Check to "Check my working on this page",
     AppIcons.Steps to "Explain this page step by step",
     AppIcons.Exam to "Give me a practice question like this one",
 )

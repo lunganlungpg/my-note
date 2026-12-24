@@ -182,7 +182,7 @@ fun CanvasScreen(
             }
         }
         // Read here: nested layout scopes can't see the size of this one
-        val showTitle = maxWidth >= 400.dp
+        val showTitle = maxWidth >= 372.dp
         val compact = maxWidth < 348.dp
         // Room the toolbars take at the bottom, so cards and messages sit above them and above the tip of the tool in use
         val dock = if (layout == ChromeLayout.PHONE && !toolsHidden) CASE_DEPTH + TOOL_RISE + 12.dp else 10.dp
@@ -535,18 +535,21 @@ private fun BoxScope.FirstSteps(hasKey: Boolean, onAddKey: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.align(Alignment.Center).padding(horizontal = 40.dp, vertical = 24.dp).widthIn(max = 360.dp).testTag("first_steps"),
     ) {
+        // One sum and one question, so nobody thinks that "=" is only for numbers
+        for ((written, answer) in listOf("7 × 8 = " to "56", "capital of France = " to "Paris")) {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = pencil)) { append(written) }
+                    withStyle(SpanStyle(color = blue)) { append(answer) }
+                },
+                fontFamily = Handwritten, fontSize = 36.sp, lineHeight = 42.sp, textAlign = TextAlign.Center,
+            )
+        }
         Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(color = pencil)) { append("7 × 8 = ") }
-                withStyle(SpanStyle(color = blue)) { append("56") }
-            },
-            fontFamily = Handwritten, fontSize = 46.sp, lineHeight = 50.sp,
+            "Write anything and end it with =", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
         )
         Text(
-            "Write a sum or a question and finish it with =", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
-        )
-        Text(
-            if (hasKey) "The answer comes in blue: a number, a proof or an explanation. Try “Pythagoras theorem =”."
+            if (hasKey) "The answer comes in blue. For the name of a theorem or a law you get the statement and the proof."
             else "To read handwriting the app needs a free AI key. Getting one takes about a minute.",
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )

@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -40,6 +41,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -50,8 +53,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.Handwritten
 import com.example.ui.theme.LocalIsDark
@@ -60,6 +65,20 @@ import com.example.ui.theme.LocalIsDark
 @Composable
 fun paperEdge(): BorderStroke =
     BorderStroke(0.8.dp, if (LocalIsDark.current) Color.White.copy(alpha = 0.08f) else Color(0xFF20242F).copy(alpha = 0.08f))
+
+/** For bars and keys of a fixed size: their text grows with the phone's setting only as far as it fits. */
+@Composable
+fun SteadyText(largest: Float = 1.2f, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(largest)), content = content)
+}
+
+/** Lets a row that scrolls sideways run to the edge of a panel whose content keeps [by] away from it. */
+fun Modifier.bleed(by: Dp): Modifier = layout { measurable, constraints ->
+    val extra = by.roundToPx()
+    val placeable = measurable.measure(constraints.offset(horizontal = 2 * extra))
+    layout((placeable.width - 2 * extra).coerceAtLeast(0), placeable.height) { placeable.place(-extra, 0) }
+}
 
 /** A small piece of paper with tools on it, lying on the page. */
 @Composable
@@ -171,11 +190,15 @@ fun <T> ChoiceRow(
     }
 }
 
-/** A second row of choices under a [ChoiceRow]: quieter, so the two levels don't look alike. */
+/**
+ * A second row of choices under a [ChoiceRow]: quieter, so the two levels don't look alike.
+ *
+ * @param inset the space at the sides of the panel, which the row scrolls through.
+ */
 @Composable
-fun <T> ChipRow(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier, tag: ((T) -> String)? = null) {
+fun <T> ChipRow(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier, tag: ((T) -> String)? = null, inset: Dp = 0.dp) {
     val colors = MaterialTheme.colorScheme
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(modifier.bleed(inset).horizontalScroll(rememberScrollState()).padding(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (option in options) {
             val active = option == selected
             val source = remember { MutableInteractionSource() }
@@ -307,18 +330,18 @@ fun EmptyState(title: String, detail: String, modifier: Modifier = Modifier, act
 
 /** A round colour sample; the chosen one has a ring around it. */
 @Composable
-fun ColorDot(color: Color, label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ColorDot(color: Color, label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 46.dp) {
     val source = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(46.dp)
+            .size(size)
             .clip(CircleShape)
             .selectable(selected, source, indication = null, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = label },
     ) {
         Box(
-            Modifier.size(38.dp)
+            Modifier.size(size - 8.dp)
                 .pressable(source, 0.86f)
                 .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
                 .padding(4.5.dp)

@@ -58,7 +58,7 @@ fun CalculusTool(onInsert: (String) -> Unit, onOpenGraph: (String?) -> Unit) {
     var from by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("0")) }
     var to by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("1")) }
 
-    ChipRow(CalculusTask.entries, task, { it.label }, { task = it }, tag = { "calculus_${it.name.lowercase()}" })
+    ChipRow(CalculusTask.entries, task, { it.label }, { task = it }, tag = { "calculus_${it.name.lowercase()}" }, inset = PANEL_EDGE)
     MathsField(function, { function = it }, "f(x) =", Modifier.testTag("calculus_input"), hint = "x² sin(x)")
     SymbolKeys(FUNCTION_KEYS, { function = function.typed(it) })
     if (task == CalculusTask.AREA) {

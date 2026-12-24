@@ -88,6 +88,7 @@ import com.example.ui.components.AppSlider
 import com.example.ui.components.Motion
 import com.example.ui.components.PanelHeader
 import com.example.ui.components.ToolButton
+import com.example.ui.components.bleed
 import com.example.ui.components.currentLocale
 import com.example.ui.components.isCramped
 import com.example.ui.components.paperEdge
@@ -206,7 +207,7 @@ private fun EquationsPane(
                 if (hasCanvasInk && hasPairedAi) {
                     AppButton("Read the equations on this page", onPlotFromCanvasPage, Modifier.padding(top = 8.dp).testTag("graph_import_page_button"), icon = AppIcons.Notes, small = true)
                 }
-                Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(top = 10.dp).bleed(18.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Try", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
                     for (preset in GraphQuickPresets) AppButton(preset.label, { controller.applyPreset(preset) }, small = true)
                 }

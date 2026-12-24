@@ -34,6 +34,7 @@ import com.example.render.InkPalette
 import com.example.ui.components.AppIcons
 import com.example.ui.components.Island
 import com.example.ui.components.Pointing
+import com.example.ui.components.SteadyText
 import com.example.ui.components.ToolButton
 import com.example.ui.components.pressable
 import com.example.ui.viewmodel.CanvasUiState
@@ -82,6 +83,14 @@ fun BoxScope.CanvasChrome(
     showTools: Boolean,
     aside: StepAside,
 ) {
+    SteadyText { Bars(layout, state, palette, actions, toolsOnRight, mathsOpen, showTitle, compact, caseRoom, showTools, aside) }
+}
+
+@Composable
+private fun BoxScope.Bars(
+    layout: ChromeLayout, state: CanvasUiState, palette: InkPalette, actions: ChromeActions, toolsOnRight: Boolean, mathsOpen: Boolean,
+    showTitle: Boolean, compact: Boolean, caseRoom: Dp, showTools: Boolean, aside: StepAside,
+) {
     val case: @Composable (Pointing, Modifier) -> Unit = { pointing, modifier -> PencilCase(state, palette, actions, mathsOpen, pointing, caseRoom, modifier.stepsAside("tools", aside)) }
     when (layout) {
         ChromeLayout.PHONE -> {
@@ -94,7 +103,7 @@ fun BoxScope.CanvasChrome(
                 Island(Modifier.stepsAside("more", aside)) {
                     Row(Modifier.padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         UndoRedo(state, actions)
-                        PageControls(state, actions, arrows = !compact)
+                        PageControls(state, actions, arrows = !compact, tight = true)
                         MoreButton(actions)
                     }
                 }
@@ -167,14 +176,18 @@ private fun UndoRedo(state: CanvasUiState, actions: ChromeActions) {
     ToolButton(AppIcons.Redo, "Redo", actions.redo, Modifier.testTag("redo_button"), enabled = state.canRedo, size = 42.dp, iconSize = 23.dp)
 }
 
-/** ‹ 2/5 › with a plus instead of the last arrow, so a new page is always one tap away. */
+/**
+ * ‹ 2/5 › with a plus instead of the last arrow, so a new page is always one tap away.
+ *
+ * @param tight leaves the first arrow out on the first page, to have more room for the title.
+ */
 @Composable
-private fun PageControls(state: CanvasUiState, actions: ChromeActions, vertical: Boolean = false, arrows: Boolean = true) {
+private fun PageControls(state: CanvasUiState, actions: ChromeActions, vertical: Boolean = false, arrows: Boolean = true, tight: Boolean = false) {
     val index = state.currentPageIndex
     val count = state.pages.size.coerceAtLeast(1)
     val isLast = index >= count - 1
     val parts: @Composable () -> Unit = {
-        if (count > 1 && arrows) {
+        if (count > 1 && arrows && (index > 0 || !tight)) {
             ToolButton(
                 if (vertical) AppIcons.CaretUp else AppIcons.CaretLeft, "Previous page", actions.previousPage,
                 Modifier.testTag("previous_page_button"), enabled = index > 0, size = 38.dp, iconSize = 16.dp,

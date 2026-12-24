@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -143,12 +144,16 @@ private fun Remark(text: String) =
 @Composable
 private fun Colors(colors: List<Int>, selected: Int, palette: InkPalette, actions: ToolOptionActions) {
     var mixing by remember { mutableStateOf(false) }
-    // The first dot lines up with the text above it
-    Row(Modifier.offset(x = (-4).dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        for (argb in colors.distinct()) {
-            ColorDot(Color(palette.ink(argb or 0xFF000000.toInt())), colorName(argb), selected = argb == selected, onClick = { actions.setColor(argb) })
+    BoxWithConstraints {
+        // On a small phone the usual colours and the palette still fit side by side
+        val dot = ((maxWidth + 8.dp) / (PenColorSwatches.size + 1)).coerceIn(38.dp, 46.dp)
+        // The first dot lines up with the text above it
+        Row(Modifier.offset(x = (-4).dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            for (argb in colors.distinct()) {
+                ColorDot(Color(palette.ink(argb or 0xFF000000.toInt())), colorName(argb), selected = argb == selected, onClick = { actions.setColor(argb) }, size = dot)
+            }
+            ToolButton(AppIcons.Palette, "Mix a colour", { mixing = !mixing }, Modifier.testTag("mix_color"), selected = mixing, size = dot)
         }
-        ToolButton(AppIcons.Palette, "Mix a colour", { mixing = !mixing }, Modifier.testTag("mix_color"), selected = mixing, size = 46.dp)
     }
     if (mixing) {
         ColorMixer(selected) { actions.addColor(it); mixing = false }

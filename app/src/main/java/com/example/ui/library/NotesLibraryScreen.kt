@@ -296,7 +296,7 @@ private fun NoteSheet(
             Column(Modifier.weight(1f).padding(start = 2.dp, top = 2.dp)) {
                 Text(card.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    NoteRepository.formatShortDate(card.updatedAt) + if (card.pageCount > 1) ", ${card.pageCount} pages" else "",
+                    NoteRepository.formatSpokenDate(card.updatedAt) + if (card.pageCount > 1) ", ${card.pageCount} pages" else "",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -367,7 +367,7 @@ private fun TrashScreen(trash: List<NoteLibraryCardData>, viewModel: NotesLibrar
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 9.dp, bottom = 9.dp, end = 6.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text(card.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            card.deletedAt?.let { Text("Deleted ${NoteRepository.formatShortDate(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            card.deletedAt?.let { Text("Deleted ${NoteRepository.formatSpokenDate(it).replaceFirstChar { c -> c.lowercase() }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                         AppButton("Restore", { viewModel.restore(card.id) }, Modifier.testTag("trash_restore"), small = true)
                         ToolButton(AppIcons.Delete, "Delete ${card.title} for good", { confirming = { viewModel.deleteForever(card.id) } }, tint = MaterialTheme.colorScheme.error, size = 44.dp)

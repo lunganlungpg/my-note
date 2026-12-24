@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /** The places that are always one tap away. */
 enum class Place(val label: String, val tag: String) {
@@ -111,8 +110,6 @@ private fun NewNote(onNew: () -> Unit, modifier: Modifier = Modifier) =
 private fun PlaceButton(place: Place, current: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val color = if (current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-    // Labels grow with the phone's text size, but only as far as they fit under their icons
-    val size = LocalDensity.current.fontScale.let { 12.5.sp * (it.coerceAtMost(1.2f) / it) }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         modifier = modifier
@@ -122,10 +119,12 @@ private fun PlaceButton(place: Place, current: Boolean, modifier: Modifier, onCl
             .pressable(source, 0.92f),
     ) {
         Icon(place.icon(current), contentDescription = null, tint = color, modifier = Modifier.size(25.dp))
-        Text(
-            place.label, fontSize = size, lineHeight = size * 1.3f, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelMedium, fontWeight = if (current) FontWeight.ExtraBold else FontWeight.SemiBold,
-            modifier = Modifier.penUnderline(current).padding(start = 1.dp, end = 1.dp, top = 2.dp, bottom = 4.dp),
-        )
+        SteadyText {
+            Text(
+                place.label, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium, fontWeight = if (current) FontWeight.ExtraBold else FontWeight.SemiBold,
+                modifier = Modifier.penUnderline(current).padding(start = 1.dp, end = 1.dp, top = 2.dp, bottom = 4.dp),
+            )
+        }
     }
 }

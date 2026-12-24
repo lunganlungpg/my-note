@@ -2,7 +2,6 @@ package com.example.graphing
 
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.max

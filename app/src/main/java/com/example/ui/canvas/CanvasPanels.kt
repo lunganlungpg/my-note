@@ -70,6 +70,7 @@ import com.example.ui.components.Island
 import com.example.ui.components.MenuRow
 import com.example.ui.components.PanelHeader
 import com.example.ui.components.PaperChoice
+import com.example.ui.components.SteadyText
 import com.example.ui.components.ToolButton
 import com.example.ui.components.isCramped
 import com.example.ui.components.pressable
@@ -173,7 +174,7 @@ fun ColumnScope.PagesGrid(
                     .clickable(source, indication = null, role = Role.Button, onClick = onAdd),
             ) {
                 Icon(AppIcons.Plus, contentDescription = null, modifier = Modifier.size(22.dp))
-                Text("New page", style = MaterialTheme.typography.labelLarge)
+                SteadyText { Text("New page", style = MaterialTheme.typography.labelLarge) }
             }
         }
     }
