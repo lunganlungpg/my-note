@@ -198,7 +198,22 @@ class InkCanvasView(context: Context) : View(context) {
     fun resetZoom() {
         val pivot = Offset(insets.left.toFloat(), height / 2f)
         val (nextZoom, nextPan) = ViewportTransformMath.stepZoomAroundPoint(zoom, pan, 1f / zoom, pivot)
-        moveTo(nextZoom, nextPan, finished = true)
+        moveTo(nextZoom, nextPan, finished = false)
+        moveTo(zoom, Offset(homeX(), pan.y), finished = true)
+    }
+
+    /** Where the left edge of the page belongs. */
+    private fun homeX(): Float = insets.left - min(0f, content.left) * scale
+
+    /** Everything written fits across the screen, so there is no reason to be scrolled sideways. */
+    private fun fitsAcross(): Boolean = (max(content.right, 0f) - min(content.left, 0f)) * scale <= width - insets.left - insets.right
+
+    private var sideways = false
+
+    /** Scrolling up and down stays exactly that, unless the finger clearly goes sideways. */
+    private fun straightened(step: Offset, total: Offset): Offset {
+        if (abs(total.x) > 40f * density && abs(total.x) > abs(total.y)) sideways = true
+        return if (!sideways && fitsAcross() && abs(pan.x - homeX()) < 1.5f) Offset(0f, step.y) else step
     }
 
     /** Where a height on the page currently is on screen, in pixels from the top. */
@@ -269,7 +284,7 @@ class InkCanvasView(context: Context) : View(context) {
     private fun fling() {
         val tracker = velocity ?: return
         tracker.computeCurrentVelocity(1000, 9000f * density)
-        val vx = tracker.xVelocity
+        val vx = if (!sideways && fitsAcross() && abs(pan.x - homeX()) < 1.5f) 0f else tracker.xVelocity
         val vy = tracker.yVelocity
         if (hypot(vx, vy) < 160f * density) return
         scroller.fling(
@@ -531,6 +546,7 @@ class InkCanvasView(context: Context) : View(context) {
         lastAt = downAt
         downTime = now
         movedPastSlop = false
+        sideways = false
         snapped = false
         settling = null
         val toolType = event.getToolType(index)
@@ -636,7 +652,7 @@ class InkCanvasView(context: Context) : View(context) {
             }
             Gesture.SCROLL -> {
                 velocity?.let { track(it, event) }
-                if (movedPastSlop) moveTo(zoom, pan + (here - lastAt), finished = false)
+                if (movedPastSlop) moveTo(zoom, pan + straightened(here - lastAt, here - downAt), finished = false)
             }
             else -> Unit
         }
@@ -761,6 +777,7 @@ class InkCanvasView(context: Context) : View(context) {
             pinchFingers = event.pointerCount
             pinchMoved = false
             zoomChanging = false
+            sideways = false
             pinchStartSpan = span
             pinchStartFocus = focus
             pinchSpan = span
@@ -780,10 +797,12 @@ class InkCanvasView(context: Context) : View(context) {
             if (pinchMoved) {
                 // Scrolling with two fingers shouldn't drift the zoom
                 if (!zoomChanging && abs(span / pinchStartSpan - 1f) > 0.09f) { zoomChanging = true; pinchSpan = span }
-                val (nextZoom, nextPan) = ViewportTransformMath.applyPinchGesture(
-                    zoom, pan, pinchFocus, focus, if (zoomChanging) pinchSpan else 1f, if (zoomChanging) span else 1f,
-                )
-                moveTo(nextZoom, nextPan, finished = false)
+                if (zoomChanging) {
+                    val (nextZoom, nextPan) = ViewportTransformMath.applyPinchGesture(zoom, pan, pinchFocus, focus, pinchSpan, span)
+                    moveTo(nextZoom, nextPan, finished = false)
+                } else {
+                    moveTo(zoom, pan + straightened(focus - pinchFocus, focus - pinchStartFocus), finished = false)
+                }
             }
         }
         pinchSpan = span
@@ -802,6 +821,7 @@ class InkCanvasView(context: Context) : View(context) {
         if (abs(zoom - 1f) < 0.04f && zoomChanging) {
             val (nextZoom, nextPan) = ViewportTransformMath.stepZoomAroundPoint(zoom, pan, 1f / zoom, pinchFocus)
             moveTo(nextZoom, nextPan, finished = false)
+            if (fitsAcross() && abs(pan.x - homeX()) < width * 0.3f) moveTo(zoom, Offset(homeX(), pan.y), finished = false)
         }
         zoomChanging = false
         reportViewport()

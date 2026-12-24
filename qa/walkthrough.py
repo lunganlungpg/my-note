@@ -21,6 +21,21 @@ KEY = "AIzaSyFAKEKEYFORTESTS0123456789"
 results = []
 
 
+start_app = launch
+greeted = [False]
+
+
+def launch(wait=3.0, **extras):  # noqa: F811
+    """Starts the app. A brand-new phone explains full screen once, on top of whatever is open; tap that away like a person would."""
+    start_app(wait, **extras)
+    if not greeted[0]:
+        for _ in range(3):
+            if tap(text="Got it", quiet=True, wait=1.2):
+                break
+            time.sleep(0.8)
+        greeted[0] = True
+
+
 def expect(name, ok, detail=""):
     results.append((bool(ok), name))
     log("  ok  " if ok else " FAIL ", name, "" if ok else f"-> {detail}")
@@ -61,6 +76,7 @@ def hide_keyboard():
 
 def restore(notes):
     fake_ai.files["/qa/notes.zip"] = ink.backup(notes)
+    stop()
     for _ in range(3):
         launch(4, qa_ai_base=fake_ai.BASE, qa_key=KEY, qa_backup=f"{fake_ai.BASE}/qa/notes.zip")
         if wait_for(lambda: "blank" not in (page_text() or "blank"), 10):
@@ -627,6 +643,12 @@ def part_drawing():
     back()
     shot("62_dots")
     expect("the drawing is on the page", "blank" not in page_text(), page_text())
+    # A finger never goes straight up; the page should
+    tap("tool_text")
+    line(W * 0.5, H * 0.75, W * 0.53, H * 0.55, 500)
+    time.sleep(1.2)
+    shot("62_scrolled")
+    tap("tool_pen")
     back(1.2)
     tap("library_menu"); tap(text="Settings", wait=1.4)
     for _ in range(4):
