@@ -1,0 +1,74 @@
+device 1080 1920 android 24 Physical density: 420
+== first use
+  ok   a new user is told what to do 
+ FAIL  a wrong key is explained -> 
+ FAIL  a good key connects -> 
+ FAIL  Back returns to the page -> 
+[first_use] crashes/ANRs: 0
+  ok   no crash during first_use 
+== solving
+ FAIL  the answer appears by itself -> 
+ FAIL  tapping a kept answer shows its details -> 
+ FAIL  the phone checked the sum -> 
+ FAIL  a wrong AI answer is corrected on the phone -> 
+  ok   the wrong value is gone 
+ FAIL  another model steps in when one is busy -> 
+  ok   undo changes the page 
+  ok   rubbing out a sum removes its answer 
+ FAIL  undo brings it back -> 
+[solving] crashes/ANRs: 0
+  ok   no crash during solving 
+== tools
+  ok   tapping the pen again shows its options 
+ FAIL  typed text is on the page -> 
+  ok   tapping selects 
+  ok   all tools are hidden 
+  ok   and come back 
+  ok   the page list shows both pages 
+ FAIL  deleting a page can be undone -> 
+  ! not found: message_action
+[tools] crashes/ANRs: 0
+  ok   no crash during tools 
+== maths tools
+  ok   the calculator is exact 
+ FAIL  results can be put on the page -> 
+  ok   equations are solved offline 
+  ok   derivatives are worked out 
+  ! not found: cell_A_0_0
+  ! not found: cell_A_0_1
+  ! not found: cell_A_1_0
+  ! not found: cell_A_1_1
+ FAIL  matrices work -> 
+  ok   the graph opens 
+[maths] crashes/ANRs: 1
+ FAIL  no crash during maths -> 
+== other screens
+ FAIL  Back from the page opens the library -> 
+  ! not found: library_search
+ FAIL  search finds typed text -> 
+  ! not found: new_note_button
+  ! not found: note_card_menu
+  ! not found: Delete
+ FAIL  deleted notes can be brought back -> 
+  ! not found: library_menu
+  ! not found: Recently deleted
+ FAIL  the note is in Recently deleted -> 
+  ! not found: library_calendar
+  ! not found: open_daily_note
+ FAIL  a daily note opens -> 
+  ! not found: library_ai
+  ! not found: studio_prompt
+  ! not found: studio_send
+ FAIL  the assistant answers -> 
+  ! not found: studio_tab_draw
+  ! not found: studio_prompt
+  ! not found: studio_send
+ FAIL  it draws diagrams -> 
+  ! not found: studio_tab_research
+  ! not found: research_topic
+  ! not found: research_start
+ FAIL  it writes a report with sources -> 
+[other_screens] crashes/ANRs: 0
+  ok   no crash during other_screens 
+== every kind of screen
+ FAIL  a backup is restored and opened -> 
