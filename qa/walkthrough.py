@@ -748,6 +748,14 @@ def choose_downloads():
         wait_for(lambda: not find(text="Save to") and not find(text="Open from"), 10)
 
 
+def press_save():
+    """The button of Android's own dialog. On Android 7 a first tap only gives it the focus."""
+    tap("button1", wait=1.0)
+    if API < 26:
+        tap("button1", quiet=True)
+    time.sleep(3.5)
+
+
 def pull(pattern):
     """Copies the newest matching file from the phone's Downloads. @return its path here, or None."""
     names = [n for n in sh(f"ls -t /sdcard/Download/").split("\n") if re.search(pattern, n)]
@@ -768,25 +776,17 @@ def part_files():
     press("Save", wait=4.0)
     choose_downloads()
     shot("91_save_dialog")
-    tap("button1", wait=0.7)
-    if API < 26:
-        show("save_tapped", 700)
-        log("button:", find(tag="button1") and find(tag="button1").box, "keyboard:", keyboard_is_open(), sh("dumpsys activity activities | grep mResumedActivity"))
-        tap("button1", quiet=True, wait=0.7)
-        show("save_tapped_again", 700)
-    time.sleep(3.5)
+    press_save()
     pdf = pull(r"\.pdf$")
     data = open(pdf, "rb").read() if pdf else b""
-    if not expect("a PDF is saved", data.startswith(b"%PDF") and len(data) > 5_000, f"{pdf} {len(data)} bytes"):
-        log(sh("ls -ld /sdcard /sdcard/Download; ls -l /sdcard/Download; df /sdcard"))
-        log(sh("logcat -d -v time | grep -v AccessibilityNodeInfo | grep -iE 'documents|download|SaveFragment|provider|ActivityManager' | tail -30"))
+    expect("a PDF is saved", data.startswith(b"%PDF") and len(data) > 5_000, f"{pdf} {len(data)} bytes")
     expect("the app says so", find(text="Saved") or find(tag="math_ink_canvas"))
 
     back(1.5) if not find(tag="library_screen") else None
     tap("library_menu", wait=1.0)
     press("Save a backup", wait=4.0)
     choose_downloads()
-    tap("button1", wait=4.0)
+    press_save()
     shot("92_backup_saved")
     archive = pull(r"\.zip$")
     titles = []

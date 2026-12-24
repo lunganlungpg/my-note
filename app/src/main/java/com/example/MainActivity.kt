@@ -1,8 +1,10 @@
 package com.example
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -150,6 +152,20 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // In the app's own scope: it finishes even if this screen is closed right away
         container.scope.launch { container.saveQueue.flush() }
+    }
+
+    /**
+     * Compose works out where the cursor goes from the last layout of the text. A key that comes before the next layout
+     * is ready, on a real keyboard and a slow device, makes it fail with "offset is out of bounds". Nothing has changed
+     * by then, so losing that one key is better than losing the app.
+     */
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = try {
+        super.dispatchKeyEvent(event)
+    } catch (e: IllegalArgumentException) {
+        if (e.message?.contains("out of bounds") != true) throw e
+        Log.w("MainActivity", "A key came before the text was laid out", e)
+        true
     }
 
     /** Shortcuts for tablets and Chromebooks with a keyboard. Text fields handle their own before this is asked. */
