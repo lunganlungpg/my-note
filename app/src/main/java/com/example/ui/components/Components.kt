@@ -33,15 +33,21 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -55,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
@@ -161,7 +168,15 @@ fun <T> ChoiceRow(
     follow: Boolean = false,
 ) {
     val activeChoice = remember { BringIntoViewRequester() }
-    if (follow) LaunchedEffect(selected) { activeChoice.bringIntoView() }
+    var activeSize by remember { mutableStateOf(IntSize.Zero) }
+    val neighbour = with(LocalDensity.current) { 56.dp.toPx() }
+    if (follow) {
+        LaunchedEffect(selected) {
+            withFrameNanos { }
+            // Together with a piece of what lies beside it, so it is clear that there is more
+            activeChoice.bringIntoView(Rect(-neighbour, 0f, activeSize.width + neighbour, activeSize.height.toFloat()))
+        }
+    }
     val style = MaterialTheme.typography.titleMedium
     Row(
         horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -173,7 +188,7 @@ fun <T> ChoiceRow(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .then(if (tag != null) Modifier.testTag(tag(option)) else Modifier)
-                    .then(if (active) Modifier.bringIntoViewRequester(activeChoice) else Modifier)
+                    .then(if (active) Modifier.bringIntoViewRequester(activeChoice).onSizeChanged { activeSize = it } else Modifier)
                     .heightIn(min = 44.dp)
                     .selectable(active, remember { MutableInteractionSource() }, indication = null, role = Role.RadioButton) { onSelect(option) },
             ) {

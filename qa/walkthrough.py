@@ -84,8 +84,11 @@ def keyboard_is_open():
 
 
 def hide_keyboard():
+    """Only presses back while a keyboard is there to stay: a moment after a tap it may be closing by itself."""
     if keyboard_is_open():
-        back(0.6)
+        time.sleep(0.8)
+        if keyboard_is_open():
+            back(0.6)
 
 
 def restore(notes):
@@ -826,7 +829,10 @@ def part_files():
     press("Restore a backup", wait=4.0)
     choose_downloads()
     shot("93_open_dialog")
-    tap(text=".zip", wait=5.0)
+    tap(text=".zip", wait=1.0)
+    if API < 26:
+        tap(text=".zip", quiet=True)
+    time.sleep(4.0)
     shot("94_restored")
     after = len([n for n in nodes() if n.id.endswith("note_card")])
     expect("a deleted note comes back from the backup", before and after == before, f"{before} notes before, {after} after")
@@ -843,7 +849,8 @@ def part_monkey():
                   f"--ignore-crashes -v 3500", timeout=400)
         done = re.search(r"Events injected: (\d+)", text)
         ok = done and f"CRASH: {PKG}" not in text and f"NOT RESPONDING: {PKG}" not in text
-        expect(f"3,500 random actions, series {seed}", ok, text[-900:])
+        if not expect(f"3,500 random actions, series {seed}", ok, text[-900:]):
+            log(sh("logcat -d | grep -A 24 -i 'IN SYSTEM PROCESS\\|FATAL EXCEPTION' | cut -c1-200 | head -60"))
         shot(f"80_random_{seed}")
         wm()
     fresh()
