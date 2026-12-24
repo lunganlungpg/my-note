@@ -212,20 +212,22 @@ class SelectionActions(
 fun SelectionBar(actions: SelectionActions, palette: InkPalette, modifier: Modifier = Modifier) {
     var colors by remember { mutableStateOf(false) }
     Island(modifier.testTag("selection_bar"), RoundedCornerShape(20.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (colors) {
-                PenColorSwatches.forEach { c -> ColorDot(Color(palette.ink(c)), "Use this colour", false, { actions.recolor(c); colors = false }) }
-                ToolButton(AppIcons.Close, "Back", { colors = false })
-            } else {
-                Labelled(AppIcons.Equals, "Answer", actions.solve)
-                Labelled(AppIcons.Text, "To text", actions.toText)
-                Labelled(AppIcons.Palette, "Colour", { colors = true })
-                Labelled(AppIcons.Duplicate, "Duplicate", actions.duplicate, Modifier.testTag("selection_duplicate"))
-                Labelled(AppIcons.Copy, "Copy", actions.copy)
-                Labelled(AppIcons.Graph, "Graph", actions.plot)
-                Labelled(AppIcons.Delete, "Delete", actions.delete, Modifier.testTag("selection_delete"), MaterialTheme.colorScheme.error)
-                Labelled(AppIcons.Close, "Done", actions.clear)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // What is needed most comes first: a narrow phone cuts the end off until the row is moved
+            Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (colors) {
+                    PenColorSwatches.forEach { c -> ColorDot(Color(palette.ink(c)), "Use this colour", false, { actions.recolor(c); colors = false }) }
+                } else {
+                    Labelled(AppIcons.Equals, "Answer", actions.solve)
+                    Labelled(AppIcons.Copy, "Copy", actions.copy)
+                    Labelled(AppIcons.Duplicate, "Duplicate", actions.duplicate, Modifier.testTag("selection_duplicate"))
+                    Labelled(AppIcons.Palette, "Colour", { colors = true })
+                    Labelled(AppIcons.Delete, "Delete", actions.delete, Modifier.testTag("selection_delete"), MaterialTheme.colorScheme.error)
+                    Labelled(AppIcons.Text, "To text", actions.toText)
+                    Labelled(AppIcons.Graph, "Graph", actions.plot)
+                }
             }
+            ToolButton(AppIcons.Close, if (colors) "Back" else "Done", { if (colors) colors = false else actions.clear() }, Modifier.testTag("selection_done"), size = 46.dp, iconSize = 20.dp)
         }
     }
 }

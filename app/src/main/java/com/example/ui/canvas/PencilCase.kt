@@ -55,6 +55,7 @@ import com.example.ui.components.softShadow
 import com.example.ui.theme.HighlighterColorSwatches
 import com.example.ui.theme.PenColorSwatches
 import com.example.ui.viewmodel.CanvasUiState
+import kotlin.math.roundToInt
 
 /** The case itself, and how far the tool in use looks out of it. */
 val CASE_DEPTH = 60.dp
@@ -136,7 +137,7 @@ fun PencilCase(
 }
 
 /** Hides the lower ends of the tools behind the rounded edge of the case, but lets the tips look out. */
-private fun Modifier.insideCase(pointing: Pointing): Modifier = if (com.example.Probe.without("clip")) this else drawWithCache {
+private fun Modifier.insideCase(pointing: Pointing): Modifier = drawWithCache {
     val round = CornerRadius(CORNER.toPx())
     val none = CornerRadius.Zero
     val area = Rect(0f, 0f, size.width, size.height)
@@ -176,7 +177,8 @@ private fun Standing(tool: DrawnTool, label: String, ink: Color, active: Boolean
             Modifier.align(Alignment.Center)
                 .then(if (upright) Modifier.width(TOOL_WIDTH).fillMaxHeight() else Modifier.height(TOOL_WIDTH).fillMaxWidth())
                 .graphicsLayer {
-                    val sunk = (LIFT - out).toPx()
+                    // Whole pixels keep the picture sharp
+                    val sunk = (LIFT - out).toPx().roundToInt().toFloat()
                     when (pointing) {
                         Pointing.UP -> translationY = sunk
                         Pointing.DOWN -> translationY = -sunk

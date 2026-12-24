@@ -7,15 +7,19 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.toPath
+import kotlin.math.ceil
 
 /** Tools drawn as things from a pencil case. */
 enum class DrawnTool { PEN, CALLIGRAPHY, HIGHLIGHTER, ERASER, LASSO }
@@ -26,7 +30,9 @@ enum class Pointing { UP, DOWN, LEFT, RIGHT }
 /**
  * A plain white tool standing in its case. Only the tip and one thin ring show the [ink].
  *
- * It is drawn on a strip 40 units wide with the tip near the end, as long as the space it gets.
+ * It is drawn on a strip 40 units wide with the tip near the end, as long as the space it gets. That happens once; from
+ * then on only the finished picture is shown. So the tools cost nothing while someone writes, and weak graphics chips
+ * don't have to cope with all the small gradients.
  */
 @Composable
 fun ToolDrawing(tool: DrawnTool, ink: Color, pointing: Pointing, modifier: Modifier = Modifier) {
@@ -37,20 +43,8 @@ fun ToolDrawing(tool: DrawnTool, ink: Color, pointing: Pointing, modifier: Modif
             val along = if (upright) size.height else size.width
             val unit = across / WIDTH
             val art = ToolArt(tool, ink)
-            if (com.example.Probe.without("art")) return@drawWithCache onDrawBehind { }
-            if (com.example.Probe.without("live")) {
-                val image = androidx.compose.ui.graphics.ImageBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
-                androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(image), size) {
-                    withTransform({
-                        translate(size.width / 2, size.height / 2)
-                        rotate(when (pointing) { Pointing.UP -> 0f; Pointing.RIGHT -> 90f; Pointing.DOWN -> 180f; Pointing.LEFT -> 270f }, pivot = Offset.Zero)
-                        translate(-across / 2, -along / 2)
-                        scale(unit, unit, pivot = Offset.Zero)
-                    }) { with(art) { draw(length = along / unit) } }
-                }
-                return@drawWithCache onDrawBehind { drawImage(image) }
-            }
-            onDrawBehind {
+            val picture = ImageBitmap(ceil(size.width).toInt().coerceAtLeast(1), ceil(size.height).toInt().coerceAtLeast(1))
+            CanvasDrawScope().draw(this, layoutDirection, Canvas(picture), size) {
                 withTransform({
                     // Drawn pointing up, then turned around the middle of the strip
                     translate(size.width / 2, size.height / 2)
@@ -59,6 +53,7 @@ fun ToolDrawing(tool: DrawnTool, ink: Color, pointing: Pointing, modifier: Modif
                     scale(unit, unit, pivot = Offset.Zero)
                 }) { with(art) { draw(length = along / unit) } }
             }
+            onDrawBehind { drawImage(picture) }
         },
     )
 }

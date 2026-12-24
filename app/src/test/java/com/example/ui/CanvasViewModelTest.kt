@@ -258,8 +258,11 @@ class CanvasViewModelTest {
         assertEquals(140f, page.strokes.first { it.id in vm.uiState.value.selectedIds }.bounds.left, 0.5f)
         vm.scaleSelection(2f, 140f, 125f)
         assertEquals(200f, page.strokes.first { it.id in vm.uiState.value.selectedIds }.bounds.width(), 1f)
+        val original = page.strokes.first { it.id in vm.uiState.value.selectedIds }.bounds
         vm.duplicateSelection()
         assertEquals(3, page.strokes.size)
+        val copy = page.strokes.first { it.id in vm.uiState.value.selectedIds }.bounds
+        assertTrue("the copy lies below the original", copy.top > original.bottom && copy.left == original.left)
         vm.deleteSelection()
         assertEquals(2, page.strokes.size)
         repeat(4) { vm.undo() }

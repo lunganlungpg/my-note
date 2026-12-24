@@ -528,7 +528,6 @@ private fun BoxScope.PageNotice(title: String, detail: String) {
 /** Shown on an empty note only, so a new user knows what to do first: an example, written like it will look. */
 @Composable
 private fun BoxScope.FirstSteps(hasKey: Boolean, onAddKey: () -> Unit) {
-    if (com.example.Probe.without("text")) return
     val pencil = MaterialTheme.colorScheme.outline
     val blue = MaterialTheme.colorScheme.primary
     Column(

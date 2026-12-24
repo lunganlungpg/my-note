@@ -283,7 +283,7 @@ def part_tools():
     shot("13_text_editor")
     tap("text_save")
     hide_keyboard()
-    expect("typed text is on the page", "Pythagoras" in page_text(), page_text())
+    expect("typed text is on the page", "Text: Pythagoras: a2 + b2 = c2" in page_text(), page_text())
     tap("tool_lasso")
     sh(f"input tap {int(W * 0.2)} {int(H * 0.62)}")
     time.sleep(0.8)
@@ -294,11 +294,15 @@ def part_tools():
     tap("selection_delete")
     if API >= 30:
         top = H * 0.17
+        tap("tool_pen")
+        draw("7 x 8", W * 0.08, H * 0.2, W * 0.075)
+        tap("tool_lasso")
         path([(W * 0.04, top), (W * 0.5, top - 20), (W * 0.8, top + 10), (W * 0.82, top + 260), (W * 0.4, top + 300), (W * 0.05, top + 270), (W * 0.04, top + 40)])
         time.sleep(0.8)
-        expect("drawing around writing selects it", find(tag="selection_bar"))
+        selected = expect("drawing around writing selects it", find(tag="selection_bar"))
         shot("16_lasso")
-        back()
+        if selected:
+            back()
     tap("tool_pen")
     tap("more_button")
     shot("17_more_menu")
@@ -546,7 +550,7 @@ def part_looks():
 
 def film(name, action, seconds=4):
     """Records the screen while something moves, to look at it frame by frame."""
-    recorder = subprocess.Popen(["adb", "shell", f"screenrecord --bit-rate 16000000 --time-limit {seconds} /sdcard/{name}.mp4"])
+    recorder = subprocess.Popen(["adb", "shell", f"screenrecord --size {W // 4 * 2}x{H // 4 * 2} --bit-rate 5000000 --time-limit {seconds} /sdcard/{name}.mp4"])
     time.sleep(1.2)
     action()
     recorder.wait(timeout=seconds + 20)

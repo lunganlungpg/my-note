@@ -44,7 +44,7 @@ fun Modifier.pressable(source: InteractionSource, to: Float = 0.94f): Modifier =
 }
 
 /** Underlines something with the pen while it is [active]. This is how the app marks what is chosen. */
-fun Modifier.penUnderline(active: Boolean): Modifier = if (com.example.Probe.without("under")) this else composed {
+fun Modifier.penUnderline(active: Boolean): Modifier = composed {
     val color = MaterialTheme.colorScheme.primary
     val drawn = animateFloatAsState(if (active) 1f else 0f, tween(if (active) 280 else 110, easing = FastOutSlowInEasing), label = "underline")
     drawWithCache {
@@ -69,7 +69,7 @@ fun Modifier.penUnderline(active: Boolean): Modifier = if (com.example.Probe.wit
 }
 
 /** A soft shadow, the way a sheet lies on a table. On dark paper it only separates layers. */
-fun Modifier.softShadow(shape: Shape, lift: Dp = 9.dp): Modifier = if (com.example.Probe.without("shadow")) this else composed {
+fun Modifier.softShadow(shape: Shape, lift: Dp = 9.dp): Modifier = composed {
     val shade = if (LocalIsDark.current) Color.Black else Color(0xFF2A3142)
     shadow(lift, shape, clip = false, ambientColor = shade.copy(alpha = 0.7f), spotColor = shade.copy(alpha = 0.8f))
 }

@@ -1001,7 +1001,22 @@ class CanvasViewModel(
         _uiState.update { it.copy(activeTool = DrawingTool.LASSO, selectedIds = (strokes.map { s -> s.id } + regions.map { r -> r.id } + texts.map { t -> t.id }).toSet()) }
     }
 
-    fun duplicateSelection() = selectionAsClipboard()?.let { insert(it, 14f * DENSITY, 14f * DENSITY) } ?: Unit
+    private fun boxOf(content: Clipboard): RectF? {
+        val fonts = pageFonts()
+        val parts = content.strokes.map { it.bounds } + content.texts.map { it.estimatedBounds() } +
+            content.regions.map { r -> r.note?.bounds ?: AnswerLayout.place(appContext, r, fonts.mathFontId, fonts.custom).bounds }
+        return parts.firstOrNull()?.let { first -> parts.fold(RectF(first)) { all, part -> all.apply { include(part) } } }
+    }
+
+    /** The copy goes right below, where it can be read and changed. One that is too tall for that only moves aside a little. */
+    fun duplicateSelection() {
+        val content = selectionAsClipboard() ?: return
+        val box = boxOf(content) ?: return
+        val below = box.height() + 10f * DENSITY
+        if (below > (visibleArea?.height() ?: 1600f) * 0.6f) return insert(content, 14f * DENSITY, 14f * DENSITY)
+        insert(content, 0f, below)
+        _uiState.update { it.copy(reveal = box.apply { offset(0f, below) }) }
+    }
 
     fun copySelection() {
         clipboard = selectionAsClipboard() ?: return
@@ -1011,8 +1026,7 @@ class CanvasViewModel(
 
     fun paste() {
         val content = clipboard ?: return
-        val box = (content.strokes.map { it.bounds } + content.texts.map { it.estimatedBounds() }).ifEmpty { return }
-            .fold(null as RectF?) { all, b -> (all ?: RectF(b)).apply { include(b) } } ?: return
+        val box = boxOf(content) ?: return
         val area = visibleArea ?: RectF(0f, 0f, PageSpace.PHONE_PAGE_WIDTH, 1600f)
         insert(content, area.centerX() - box.centerX(), area.centerY() - box.centerY())
     }
