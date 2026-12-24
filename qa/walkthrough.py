@@ -803,13 +803,15 @@ def open_file(name):
 
 
 def pull(pattern):
-    """Copies the newest matching file from the phone's Downloads. @return its path here, or None."""
-    names = [n for n in sh(f"ls -t /sdcard/Download/").split("\n") if re.search(pattern, n)]
-    if not names:
-        return None
-    target = os.path.join(OUT, re.sub(r"[^A-Za-z0-9._-]", "_", names[0].strip()))
-    adb("pull", f"/sdcard/Download/{names[0].strip()}", target)
-    return target
+    """Copies the newest matching file from the phone's Downloads as soon as it is written. @return its path here, or None."""
+    def copy():
+        names = [n.strip() for n in sh("ls -t /sdcard/Download/").split("\n") if re.search(pattern, n)]
+        if not names:
+            return None
+        target = os.path.join(OUT, re.sub(r"[^A-Za-z0-9._-]", "_", names[0]))
+        adb("pull", f"/sdcard/Download/{names[0]}", target)
+        return target if os.path.exists(target) and os.path.getsize(target) else None
+    return wait_for(copy, 20)
 
 
 def part_files():
