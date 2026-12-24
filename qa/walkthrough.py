@@ -772,15 +772,9 @@ def choose_downloads():
         sh(f"input tap {int(W * 0.068)} {int(W * 0.124)}")  # the menu button, which has no name
         time.sleep(1.2)
         press("Downloads", wait=1.5)
-        wait_for(lambda: not find(text="Save to") and not find(text="Open from"), 10)
-
-
-def press_save():
-    """The button of Android's own dialog. On Android 7 a first tap only gives it the focus."""
-    tap("button1", wait=1.0)
-    if API < 26:
-        tap("button1", quiet=True)
-    time.sleep(3.5)
+        if find(text="Save to") or find(text="Open from"):
+            sh(f"input tap {int(W * 0.9)} {int(H * 0.5)}")  # the list of places stays open; a tap beside it closes it
+            time.sleep(1.2)
 
 
 def pull(pattern):
@@ -803,7 +797,7 @@ def part_files():
     press("Save", wait=4.0)
     choose_downloads()
     shot("91_save_dialog")
-    press_save()
+    tap("button1", wait=4.0)
     pdf = pull(r"\.pdf$")
     data = open(pdf, "rb").read() if pdf else b""
     expect("a PDF is saved", data.startswith(b"%PDF") and len(data) > 5_000, f"{pdf} {len(data)} bytes")
@@ -813,7 +807,7 @@ def part_files():
     tap("library_menu", wait=1.0)
     press("Save a backup", wait=4.0)
     choose_downloads()
-    press_save()
+    tap("button1", wait=4.0)
     shot("92_backup_saved")
     archive = pull(r"\.zip$")
     titles = []
@@ -829,10 +823,7 @@ def part_files():
     press("Restore a backup", wait=4.0)
     choose_downloads()
     shot("93_open_dialog")
-    tap(text=".zip", wait=1.0)
-    if API < 26:
-        tap(text=".zip", quiet=True)
-    time.sleep(4.0)
+    tap(text=".zip", wait=5.0)
     shot("94_restored")
     after = len([n for n in nodes() if n.id.endswith("note_card")])
     expect("a deleted note comes back from the backup", before and after == before, f"{before} notes before, {after} after")

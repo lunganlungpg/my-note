@@ -47,6 +47,6 @@ A rebuild of the whole app. It feels like writing on paper, `=` answers any ques
 - Ink is drawn at the highest rate the screen offers, 90 or 120 times a second on many phones.
 - Releases are tested on Android 7, 10, 14 and 16 before they are published.
 
-## 7.0.2 and older
+## 7 and older
 
 See the [release page](https://github.com/lunganlungpg/my-note/releases).
