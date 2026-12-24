@@ -326,14 +326,21 @@ fun ColumnScope.TextEditor(
     onDelete: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
-    // Beside the field, the button stays in reach when the keyboard leaves room for one line only.
-    // The field keeps its place in both layouts, or it would lose the cursor and close the keyboard again.
+    // The button is at the top, where no keyboard and no large text can push it out of sight. When the keyboard leaves
+    // room for one line only, everything goes beside the field. The field keeps its place in both layouts, or it would
+    // lose the cursor and close the keyboard again.
     val cramped = isCramped()
     var current by remember(draft.itemId, draft.x, draft.y) { mutableStateOf(draft) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val save: @Composable (Modifier) -> Unit = { modifier ->
-        AppButton(if (draft.itemId == null) "Put on page" else "Save", { onSave(current) }, modifier.testTag("text_save"), ButtonLook.MAIN)
+    val save: @Composable (Boolean) -> Unit = { small ->
+        AppButton(if (draft.itemId == null) "Put on page" else "Save", { onSave(current) }, Modifier.testTag("text_save"), ButtonLook.MAIN, small = small)
+    }
+    if (!cramped) {
+        PanelHeader(if (draft.itemId == null) "New text" else "Text", onClose) {
+            if (onDelete != null) ToolButton(AppIcons.Delete, "Delete", onDelete, Modifier.testTag("text_delete"))
+            save(true)
+        }
     }
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -346,13 +353,9 @@ fun ColumnScope.TextEditor(
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             )
             if (cramped) {
-                save(Modifier)
+                save(false)
                 ToolButton(AppIcons.Close, "Close", onClose)
             }
-        }
-        if (!cramped) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            save(Modifier.weight(1f))
-            if (onDelete != null) AppButton("Delete", onDelete, look = ButtonLook.DANGER)
         }
         FontRow(current.fontId, fonts, { current = current.copy(fontId = it) })
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

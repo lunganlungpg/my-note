@@ -51,6 +51,9 @@ class Node:
     @property
     def center(self):
         left, top, right, bottom = self.box
+        if right - left < (bottom - top) // 3:
+            # Up to Android 10 the tool cuts buttons off where the navigation bar would be, though it is hidden
+            return left + (bottom - top) // 2, (top + bottom) // 2
         return (left + right) // 2, (top + bottom) // 2
 
 

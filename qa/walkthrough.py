@@ -3,6 +3,7 @@
 Runs against the qa build: the same shrunk code as the release, with a switch for a stand-in AI server.
 Every check is listed in report.txt; any failure or crash makes the job fail.
 """
+import io
 import json
 import os
 import re
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import time
 import zipfile
+
+from PIL import Image
 
 import fake_ai
 import ink
@@ -112,11 +115,20 @@ def turn():
     log("  ! the screen did not turn")
 
 
+theme = ["SYSTEM"]
+
+
 def fresh(wait=3.0):
     """Starts the app again, on the page."""
     stop()
-    launch(wait, qa_ai_base=fake_ai.BASE, qa_key=KEY)
+    launch(wait, qa_ai_base=fake_ai.BASE, qa_key=KEY, qa_theme=theme[0])
     turn()
+
+
+def is_dark():
+    """Whether most of the screen is dark."""
+    picture = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", binary=True))).convert("L").resize((40, 80))
+    return sum(picture.getdata()) / 3200 < 90
 
 
 def frames(label):
@@ -463,6 +475,9 @@ def look(prefix, *what):
             type_text("Area")
             shot(f"{prefix}_text")
             expect(f"{prefix}: the text field stays visible above the keyboard", find(tag="text_save"))
+            # adb types like a real keyboard, and after a real keyboard Android puts the focus into the first field it
+            # finds. A touch ends that, as it would for a person who goes on with the finger.
+            tap(desc="Close")
             fresh()
         elif name == "graph":
             tap("more_button", wait=1.0)
@@ -510,9 +525,16 @@ def part_looks():
     restore(showcase_notes())
     expect("a backup is restored and opened", "56" in page_text(), page_text())
     shot("40_showcase")
-    sh("cmd uimode night yes"); time.sleep(1)
+    by_phone = API >= 30
+    if by_phone:
+        sh("cmd uimode night yes"); time.sleep(1)
+    else:
+        theme[0] = "DARK"
     look("41_dark", "maths", "graph", "library", "calendar", "settings", "assistant")
-    sh("cmd uimode night no"); time.sleep(1)
+    expect("41_dark: the paper is dark", is_dark())
+    if by_phone:
+        sh("cmd uimode night no"); time.sleep(1)
+    theme[0] = "SYSTEM"
     wm(rotation=1)
     look("42_landscape", "maths", "pen", "pages", "more", "text", "graph", "library", "settings", "assistant")
     wm(rotation=1); fresh(); calculator_fits("42_landscape")
@@ -555,43 +577,6 @@ def part_motion():
     back(1.2)
     film("m8_other_place", touch("library_settings"))
     log("still alive:", bool(find(tag="settings_screen")))
-
-
-def part_probe():
-    """Where do touches go near the right edge of a phone held sideways?"""
-    log("== probe")
-    restore(showcase_notes())
-    sh("settings put system show_touches 1; settings put system pointer_location 1")
-    for rotation in (1, 3):
-        wm(rotation=rotation)
-        fresh()
-        node = find(tag="more_button")
-        log("rotation", rotation, "size", W, H, "more_button", node and node.box, "mode:", sh("settings get secure navigation_mode").strip())
-        log(sh("dumpsys window windows | grep -iE 'Window #|mFrame=|touchable|mSystemUiVisibility|isOnScreen|mHasSurface|vis=' | head -60"))
-        log(sh("dumpsys input | grep -iE 'NavigationBar|MainActivity|touchableRegion|InputConsumer|gesture' | cut -c1-330 | head -40"))
-        if not node:
-            continue
-        x, y = node.center
-        for dx, how in ((0, "tap"), (0, "hold"), (-20, "tap"), (12, "tap"), (0, "tap")):
-            if how == "tap":
-                sh(f"input tap {x + dx} {y}")
-            else:
-                sh(f"input swipe {x + dx} {y} {x + dx} {y} 130")
-            time.sleep(1.0)
-            log(f"  {how} at {dx:+d}: menu open:", bool(find(tag="more_menu")))
-            show(f"probe_{rotation}_{how}_{dx}", 900)
-            if find(tag="more_menu"):
-                back()
-        for tag in ("undo_button", "next_page_button", "pages_button", "open_library_button"):
-            before = visible()
-            tap(tag, wait=1.2)
-            log(f"  {tag}: changed:", visible() != before)
-            if find(tag="pages_panel"):
-                back()
-        if find(tag="library_screen"):
-            log("  the library did open")
-    sh("settings put system show_touches 0; settings put system pointer_location 0")
-    wm()
 
 
 def part_sizes():
@@ -849,10 +834,10 @@ log("device", W, H, "android", API, sh("wm density").strip())
 parts = {
     "first_use": part_first_use, "solving": part_solving, "tools": part_tools, "maths": part_maths,
     "other_screens": part_other_screens, "looks": part_looks, "sizes": part_sizes, "safety": part_safety, "monkey": part_monkey,
-    "drawing": part_drawing, "files": part_files, "motion": part_motion, "probe": part_probe,
+    "drawing": part_drawing, "files": part_files, "motion": part_motion,
 }
 for name, part in parts.items():
-    if name in PARTS or (not PARTS and name != "probe"):
+    if not PARTS or name in PARTS:
         run(name, part)
 memory("at the end")
 wm()

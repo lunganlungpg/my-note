@@ -367,7 +367,6 @@ fun CanvasScreen(
         ) {
             val draft = state.textDraft
             if (draft != null) {
-                if (!cramped) PanelHeader(if (draft.itemId == null) "New text" else "Text", viewModel::cancelText)
                 TextEditor(draft, customFonts, palette, viewModel::saveText, draft.itemId?.let { id -> { viewModel.deleteText(id) } }, viewModel::cancelText)
             }
         }

@@ -287,7 +287,8 @@ class NoteRepository(
             }
         }.trim()
 
-        fun formatDefaultNoteTitle(timestampMs: Long): String = "Notes ${formatShortDate(timestampMs)}"
+        /** Short enough to be read in full at the top of a phone. The year is shown where it matters, below the note. */
+        fun formatDefaultNoteTitle(timestampMs: Long): String = SimpleDateFormat("d MMMM", Locale.getDefault()).format(Date(timestampMs))
 
         fun formatShortDate(timestampMs: Long): String =
             SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(timestampMs))

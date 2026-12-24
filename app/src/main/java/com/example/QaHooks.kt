@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.ai.AiEndpoints
 import com.example.model.AiProviderType
 import com.example.model.PairedAiProvider
+import com.example.model.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -19,6 +20,8 @@ internal object QaHooks {
             val provider = PairedAiProvider("qa", AiProviderType.GOOGLE_GEMINI, key, modelsCheckedAt = System.currentTimeMillis())
             container.settings.updateSettings { it.copy(pairedProviders = listOf(provider), activeProviderId = provider.id) }
         }
+        // Before Android 10 the phone itself has no dark mode
+        intent.getStringExtra("qa_theme")?.let { name -> container.settings.updateSettings { it.copy(themeMode = ThemeMode.valueOf(name)) } }
         intent.getStringExtra("qa_backup")?.let { address ->
             container.scope.launch(Dispatchers.IO) {
                 runCatching { URL(address).openStream().use { container.backup.read(it) } }
