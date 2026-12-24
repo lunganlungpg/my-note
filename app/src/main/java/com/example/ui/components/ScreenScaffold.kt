@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -45,6 +48,20 @@ fun windowHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.co
 /** Typing on a phone held sideways leaves about 150 dp: only what is being typed should use it. */
 @Composable
 fun isCramped(): Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0 && windowHeight() < 480.dp
+
+/**
+ * Closes the phone's keyboard. Before Android 9 a view that gives up the focus gets it straight back, which would
+ * open the keyboard again, so there the text field keeps it.
+ */
+@Composable
+fun rememberCloseKeyboard(): () -> Unit {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    return {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) focus.clearFocus()
+        keyboard?.hide()
+    }
+}
 
 /** A full screen with a title bar. Content is centred and never wider than [maxWidth], so it reads well on tablets. */
 @Composable

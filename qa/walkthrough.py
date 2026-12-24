@@ -60,7 +60,10 @@ def hide_keyboard():
 
 def restore(notes):
     fake_ai.files["/qa/notes.zip"] = ink.backup(notes)
-    launch(4, qa_ai_base=fake_ai.BASE, qa_key=KEY, qa_backup=f"{fake_ai.BASE}/qa/notes.zip")
+    for _ in range(3):
+        launch(4, qa_ai_base=fake_ai.BASE, qa_key=KEY, qa_backup=f"{fake_ai.BASE}/qa/notes.zip")
+        if wait_for(lambda: "blank" not in (page_text() or "blank"), 10):
+            return
 
 
 def ready():
@@ -69,10 +72,27 @@ def ready():
         launch(4, qa_ai_base=fake_ai.BASE, qa_key=KEY)
 
 
+turned = [0]
+
+
+def turn():
+    """Turns the screen. Only sticks while an app that allows it is in front, so it is checked and repeated."""
+    for _ in range(4):
+        sh(f"settings put system accelerometer_rotation 0; settings put system user_rotation {turned[0]}")
+        if API >= 30:
+            sh(f"wm user-rotation lock {turned[0]}")
+        time.sleep(1.5)
+        now = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays"))
+        if now and (int(now[1]) > int(now[2])) == (turned[0] in (1, 3)):
+            return
+    log("  ! the screen did not turn")
+
+
 def fresh(wait=3.0):
     """Starts the app again, on the page."""
     stop()
     launch(wait, qa_ai_base=fake_ai.BASE, qa_key=KEY)
+    turn()
 
 
 def frames(label):
@@ -99,8 +119,9 @@ def reset_frames():
 
 
 def wm(size=None, density=None, rotation=0, wait=3.0):
-    sh("settings put system accelerometer_rotation 0")
-    sh(f"wm size {size or 'reset'}; wm density {density or 'reset'}; settings put system user_rotation {rotation}")
+    sh(f"wm size {size or 'reset'}; wm density {density or 'reset'}")
+    turned[0] = rotation
+    turn()
     time.sleep(wait)
     global W, H
     W, H = screen_size()
@@ -435,6 +456,7 @@ def look(prefix, *what):
             if expect(f"{prefix}: {name} opens", find(tag=panel)):
                 back()
         elif name == "text":
+            fresh()
             tap("tool_text")
             # An empty spot on the showcase page
             sh(f"input tap {int(W * (0.68 if W > H else 0.4))} {int(H * 0.62)}")
@@ -442,8 +464,7 @@ def look(prefix, *what):
             type_text("Area")
             shot(f"{prefix}_text")
             expect(f"{prefix}: the text field stays visible above the keyboard", find(tag="text_save"))
-            hide_keyboard()
-            back()
+            fresh()
         elif name == "graph":
             tap("more_button", wait=1.0)
             tap("plot_page_button", wait=3.0)

@@ -72,7 +72,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +92,7 @@ import com.example.ui.components.MessageBar
 import com.example.ui.components.RenameDialog
 import com.example.ui.components.ScreenScaffold
 import com.example.ui.components.ToolButton
+import com.example.ui.components.rememberCloseKeyboard
 import com.example.ui.components.windowWidth
 import com.example.ui.viewmodel.LibraryFilter
 import com.example.ui.viewmodel.LibrarySortOrder
@@ -213,7 +213,7 @@ fun LibraryMessageBar(viewModel: NotesLibraryViewModel, modifier: Modifier = Mod
 
 @Composable
 private fun SearchBar(state: NotesLibraryUiState, viewModel: NotesLibraryViewModel) {
-    val focus = LocalFocusManager.current
+    val closeKeyboard = rememberCloseKeyboard()
     var text by rememberSaveable { mutableStateOf(state.query) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
@@ -222,7 +222,7 @@ private fun SearchBar(state: NotesLibraryUiState, viewModel: NotesLibraryViewMod
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = { if (text.isNotEmpty()) ToolButton(Icons.Filled.Close, "Clear search", { text = ""; viewModel.setQuery("") }) },
             singleLine = true, shape = RoundedCornerShape(16.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { closeKeyboard() }),
             modifier = Modifier.fillMaxWidth().testTag("library_search"),
         )
         ChoiceRow(LibraryFilter.entries, state.filter, { it.label }, viewModel::setFilter, tag = { "filter_${it.name.lowercase()}" })

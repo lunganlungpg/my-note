@@ -5,7 +5,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-PKG = os.environ.get("QA_PKG", "com.aistudio.livemathsnote.kxmpzr.qa")
+PKG = os.environ.get("QA_PKG", "io.github.lunganlungpg.livemaths.qa")
 ACTIVITY = f"{PKG}/com.example.MainActivity"
 OUT = os.environ.get("QA_OUT", "qa-out")
 os.makedirs(OUT, exist_ok=True)

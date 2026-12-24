@@ -13,7 +13,9 @@ android {
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "com.aistudio.livemathsnote.kxmpzr"
+    // New in version 8. Every older release was signed with a different, lost key, so none can be updated in place;
+    // under its own name version 8 installs beside them and their notes stay readable.
+    applicationId = "io.github.lunganlungpg.livemaths"
     minSdk = 24
     targetSdk = 36
     // major * 10000 + minor * 100 + patch, so 8.0.1 is 80001
