@@ -30,3 +30,9 @@ Without the secrets, sign the APK on your computer and push it to a branch named
 ```bash
 apksigner sign --ks livemaths-release.p12 --ks-key-alias upload --out LiveMathsNote-8.0.1.apk app-release.apk
 ```
+
+## Registering with Google
+
+From 2027 on, Google extends its [developer verification](https://developer.android.com/developer-verification) to every country and to apps that don't come from a store. An app whose developer isn't registered can then only be installed with extra steps.
+
+For students and hobbyists there is a free *limited distribution* account. It needs no identity document and covers up to 50 phones; for more there is a full account. Registering this app takes its ID, `io.github.lunganlungpg.livemaths`, and the fingerprint in `certificate.sha256`.

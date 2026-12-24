@@ -40,7 +40,7 @@
 ## Install
 
 1. On your phone, open the [latest release](https://github.com/lunganlungpg/my-note/releases/latest) and tap **LiveMathsNote-….apk**.
-2. Android asks whether your browser may install apps. Allow it, then tap **Install**.
+2. Android asks whether your browser may install apps. Allow it, then tap **Install**. Google may offer to scan the app first, because it doesn't come from the Play Store.
 3. Open the app, tap **Add a free key** and follow the three steps. Reading handwriting needs a key from an AI service; Google's is free.
 
 > [!NOTE]
