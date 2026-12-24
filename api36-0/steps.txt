@@ -1,0 +1,14 @@
+device 1080 2400 android 36 Physical density: 420
+memory before files: emulator 3841 MB, app {}
+== files
+  ok   a PDF is saved 
+  ok   the app says so 
+  ok   a backup is saved with every note in it 
+  ok   a deleted note comes back from the backup 
+memory after 4 checks: emulator 4087 MB, app {'Java Heap': 7, 'Native Heap': 21, 'Graphics': 0, 'TOTAL PSS': 47}
+[files] crashes/ANRs: 0
+  ok   no crash during files 
+memory at the end: emulator 4087 MB, app {'Java Heap': 6, 'Native Heap': 15, 'Graphics': 0, 'TOTAL PSS': 43}
+
+5 of 5 checks passed
+requests to the AI: []

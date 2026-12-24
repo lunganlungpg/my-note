@@ -1,0 +1,5 @@
+ok    a PDF is saved
+ok    the app says so
+ok    a backup is saved with every note in it
+ok    a deleted note comes back from the backup
+ok    no crash during files
