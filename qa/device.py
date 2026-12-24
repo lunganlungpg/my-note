@@ -154,7 +154,8 @@ def draw(text, x, y, size):
 def crash_report(label):
     text = adb("logcat", "-d", "-v", "time", timeout=120)
     lines = text.splitlines()
-    hits = [i for i, l in enumerate(lines) if "FATAL EXCEPTION" in l or "ANR in " + PKG in l]
+    # Only this app: old Android versions crash some of their own apps by themselves
+    hits = [i for i, l in enumerate(lines) if ("FATAL EXCEPTION" in l and any(PKG in after for after in lines[i:i + 4])) or "ANR in " + PKG in l]
     with open(os.path.join(OUT, f"logcat_{label}.txt"), "w") as handle:
         for i in hits:
             handle.write("\n".join(lines[i:i + 45]) + "\n-----\n")

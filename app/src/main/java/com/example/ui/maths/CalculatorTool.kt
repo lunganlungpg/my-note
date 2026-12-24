@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -110,32 +111,44 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
         finished = false
     }
 
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp, vertical = if (room < 680.dp) 4.dp else 10.dp),
-    ) {
+    val sum: @Composable (Modifier) -> Unit = { modifier ->
         // The keypad below replaces the phone's keyboard, but the cursor and a real keyboard still work
         InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
             BasicTextField(
                 input, { input = it; finished = false },
                 textStyle = LocalTextStyle.current.merge(MaterialTheme.typography.titleLarge).copy(color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.End),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                maxLines = 3,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 30.dp).semantics { contentDescription = "Calculation" }.testTag("calculator_input"),
+                maxLines = if (low) 1 else 3, singleLine = low,
+                modifier = modifier.heightIn(min = 30.dp).semantics { contentDescription = "Calculation" }.testTag("calculator_input"),
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = if (low) 30.dp else 38.dp)) {
-            value?.alternate()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Text(
-                when {
-                    value != null -> "= ${value.display()}"
-                    finished && result != null -> problem(result.exceptionOrNull())
-                    else -> ""
-                },
-                style = if (value != null) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.bodyLarge,
-                color = if (value != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }.testTag("calculator_result"),
-            )
+    }
+    val answer: @Composable (Modifier) -> Unit = { modifier ->
+        Text(
+            when {
+                value != null -> "= ${value.display()}"
+                finished && result != null -> problem(result.exceptionOrNull())
+                else -> ""
+            },
+            style = if (value != null) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.bodyLarge,
+            color = if (value != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End, maxLines = if (low) 1 else 2, overflow = TextOverflow.Ellipsis,
+            modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("calculator_result"),
+        )
+    }
+    val display = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+    if (low) {
+        Row(display.height(42.dp).padding(horizontal = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            sum(Modifier.weight(1f))
+            answer(Modifier.widthIn(max = 220.dp))
+        }
+    } else {
+        Column(display.padding(horizontal = 16.dp, vertical = if (room < 680.dp) 4.dp else 10.dp)) {
+            sum(Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp)) {
+                value?.alternate()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                answer(Modifier.weight(1f))
+            }
         }
     }
     val actions: @Composable () -> Unit = {
@@ -145,7 +158,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
         Action(if (inDegrees) "Angles: degrees" else "Angles: radians", { onDegrees(!inDegrees) }, Modifier.testTag("angle_unit"))
     }
     if (low) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(40.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             actions()
             SymbolKeys(LOW_EXTRA_KEYS, ::press, scrolls = false)
         }
@@ -155,7 +168,7 @@ fun CalculatorTool(inDegrees: Boolean, onDegrees: (Boolean) -> Unit, onInsert: (
     }
     for (row in if (low) LOW_KEYPAD else KEYPAD) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (key in row) Key(key, Modifier.weight(1f).height(if (low) 42.dp else if (room < 680.dp) 40.dp else 48.dp), strong = key == "=") { press(key) }
+            for (key in row) Key(key, Modifier.weight(1f).height(if (low) 40.dp else if (room < 680.dp) 40.dp else 48.dp), strong = key == "=") { press(key) }
         }
     }
     if (history.isNotEmpty()) {

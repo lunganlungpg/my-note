@@ -53,7 +53,7 @@ fun ColumnScope.MathsPanel(
         )
     }
     if (windowHeight() < 680.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)) {
             tabs(Modifier.weight(1f))
             ToolButton(Icons.Filled.Close, "Close", onClose, Modifier.testTag("panel_close"))
         }
@@ -62,7 +62,7 @@ fun ColumnScope.MathsPanel(
         tabs(Modifier.padding(bottom = 8.dp))
     }
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (windowHeight() < 480.dp) 5.dp else 8.dp),
         modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp),
     ) {
         when (tab) {

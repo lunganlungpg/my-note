@@ -58,6 +58,7 @@ jobs:
           - { api: 24, target: default, arch: x86, profile: pixel, parts: 'first_use solving tools' }
           - { api: 24, target: default, arch: x86, profile: pixel, parts: 'maths other_screens safety' }
           - { api: 24, target: default, arch: x86, profile: pixel, parts: 'monkey' }
+          - { api: 29, target: default, arch: x86_64, profile: pixel_3a, parts: 'first_use solving tools safety' }
           - { api: 36, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'first_use solving tools safety' }
     steps:
       - uses: actions/checkout@v4

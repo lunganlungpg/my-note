@@ -143,7 +143,7 @@ def backup(notes):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         index = []
-        now = int(time.time() * 1000)
+        now = int(time.time() * 1000) + 120_000  # newer than anything on the device, so it opens first
         for n, note in enumerate(notes):
             pages = []
             for page in note["pages"]:

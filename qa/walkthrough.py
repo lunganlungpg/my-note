@@ -167,6 +167,7 @@ def part_first_use():
     time.sleep(2.5)
     log("requests so far:", fake_ai.log)
     expect("a wrong key is explained", wait_for(lambda: find(tag="key_error")))
+    expect("and the field is still there to try again", find(tag="connect_key"))
     shot("03_wrong_key")
     tap("api_key_field")
     clear_field()
@@ -319,6 +320,7 @@ def part_maths():
                 line(W * 0.8, y, W * 0.2, y, 200)
                 time.sleep(0.6)
         tap(f"maths_tab_{tab}")
+        time.sleep(0.4)
         if tab == "matrix":
             for cell, value in (("cell_A_0_0", "2"), ("cell_A_0_1", "3"), ("cell_A_1_0", "4"), ("cell_A_1_1", "5")):
                 tap(cell, wait=0.3)
@@ -434,7 +436,8 @@ def look(prefix, *what):
                 back()
         elif name == "text":
             tap("tool_text")
-            sh(f"input tap {int(W * 0.4)} {int(H * 0.5)}")
+            # An empty spot on the showcase page
+            sh(f"input tap {int(W * (0.68 if W > H else 0.4))} {int(H * 0.62)}")
             time.sleep(1.5)
             type_text("Area")
             shot(f"{prefix}_text")
@@ -474,6 +477,16 @@ def showcase_notes():
     return [showcase(), lined, dense_page(300)]
 
 
+def calculator_fits(where):
+    tap("maths_button", wait=1.2)
+    for key in ("7", "×", "8", "="):
+        tap(f"key_{key}", wait=0.2)
+    result = find(tag="calculator_result")
+    expect(f"{where}: every calculator key is in reach", result and "56" in result.text, result and result.text)
+    shot(f"{where}_calculator")
+    back()
+
+
 def part_looks():
     log("== every kind of screen: phone")
     restore(showcase_notes())
@@ -484,6 +497,7 @@ def part_looks():
     sh("cmd uimode night no"); time.sleep(1)
     wm(rotation=1)
     look("42_landscape", "maths", "pen", "pages", "more", "text", "graph", "library", "settings", "assistant")
+    fresh(); calculator_fits("42_landscape")
     wm()
     sh("settings put system font_scale 1.8"); time.sleep(1)
     look("43_large_text", "maths", "pen", "more", "text", "library", "settings")
@@ -495,6 +509,7 @@ def part_sizes():
     restore(showcase_notes())
     wm("720x1280", 360)
     look("50_small_phone", "maths", "pen", "text", "graph", "library")
+    fresh(); calculator_fits("50_small_phone")
     wm("1080x2400", 640)
     look("51_very_large_display", "maths", "pen", "more", "library", "settings")
     wm("1600x2560", 320)
@@ -511,7 +526,7 @@ def part_sizes():
 def part_safety():
     log("== keeping work safe")
     launch(3, qa_ai_base=fake_ai.BASE)
-    tap("back_button", quiet=True)
+    tap("open_library_button", quiet=True)
     if find(tag="library_screen"):
         tap("new_note_button", wait=1.8)
     shot("70_before_kill")
