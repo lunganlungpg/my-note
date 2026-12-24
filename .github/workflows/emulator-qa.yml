@@ -1,7 +1,10 @@
 name: Emulator QA
 
-# Uses the app on real Android systems. It takes a while, so it runs when asked:
-# by hand, or for a commit whose message contains [emulator].
+# Uses the app on real Android systems (see docs/testing.md). It takes about 15 minutes, so it runs when asked:
+# by hand, or for a commit whose message contains
+#   [emulator]                  everything
+#   [emulator: drawing files]   only these parts, on every Android version
+#   [signed]                    the signed APK from the branch signed-apk/v<version>, as it will be published
 on:
   push:
     branches: ['**']
@@ -10,14 +13,45 @@ on:
 permissions:
   contents: read
 
+env:
+  MESSAGE: ${{ github.event.head_commit.message }}
+
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emulator]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emulator') || contains(github.event.head_commit.message, '[signed]')
     name: Build
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      package: ${{ steps.plan.outputs.package }}
+      signed: ${{ steps.plan.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
+      - name: Decide what to run
+        id: plan
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          message = os.environ["MESSAGE"]
+          signed = "[signed]" in message
+          chosen = re.search(r"\[emulator: ([a-z_ ]+)\]", message)
+          full = {
+              24: ["first_use solving tools", "maths other_screens safety", "monkey", "drawing files"],
+              29: ["first_use solving tools safety", "drawing files"],
+              34: ["first_use solving tools", "maths other_screens", "looks", "sizes", "safety monkey", "drawing files"],
+              36: ["first_use solving tools safety", "drawing files"],
+          }
+          if signed:
+              full = {api: ["maths tools drawing"] for api in full}
+          elif chosen:
+              full = {api: [chosen[1]] for api in full}
+          phone = {24: ("default", "x86", "pixel"), 29: ("default", "x86_64", "pixel_3a"), 34: ("google_apis", "x86_64", "pixel_6"), 36: ("google_apis", "x86_64", "pixel_6")}
+          jobs = [dict(zip(("target", "arch", "profile"), phone[api]), api=api, parts=parts) for api, all_parts in full.items() for parts in all_parts]
+          print("jobs=" + json.dumps(jobs))
+          print("signed=" + str(signed).lower())
+          print("package=io.github.lunganlungpg.livemaths" + ("" if signed else ".qa"))
+          PY
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -30,41 +64,45 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
       - name: Build the qa version
+        if: steps.plan.outputs.signed == 'false'
         run: |
           keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
             -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           ./gradlew :app:assembleQa --console=plain
+          cp app/build/outputs/apk/qa/app-qa.apk app-under-test.apk
+      - name: Fetch the signed APK and check its signature
+        if: steps.plan.outputs.signed == 'true'
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          git fetch --quiet --depth 1 origin "signed-apk/v$version"
+          git show "FETCH_HEAD:LiveMathsNote-$version.apk" > app-under-test.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/zipalign" -c -v 4 app-under-test.apk | tail -1
+          "$tools/apksigner" verify --verbose --print-certs app-under-test.apk | tee signature.txt
+          grep -q "$(cut -d ' ' -f 1 signing/certificate.sha256)" signature.txt
+          "$tools/aapt2" dump badging app-under-test.apk | head -3
+          sha256sum app-under-test.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: qa-apk
-          path: app/build/outputs/apk/qa/app-qa.apk
+          name: app-under-test
+          path: app-under-test.apk
           if-no-files-found: error
           retention-days: 3
 
   emulator:
     needs: build
-    name: Android ${{ matrix.api }}, ${{ matrix.parts }}
+    name: Android ${{ matrix.job.api }}, ${{ matrix.job.parts }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'first_use solving tools' }
-          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'maths other_screens' }
-          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'looks' }
-          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'sizes' }
-          - { api: 34, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'safety monkey' }
-          - { api: 24, target: default, arch: x86, profile: pixel, parts: 'first_use solving tools' }
-          - { api: 24, target: default, arch: x86, profile: pixel, parts: 'maths other_screens safety' }
-          - { api: 24, target: default, arch: x86, profile: pixel, parts: 'monkey' }
-          - { api: 29, target: default, arch: x86_64, profile: pixel_3a, parts: 'first_use solving tools safety' }
-          - { api: 36, target: google_apis, arch: x86_64, profile: pixel_6, parts: 'first_use solving tools safety' }
+        job: ${{ fromJson(needs.build.outputs.jobs) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: qa-apk
+          name: app-under-test
       - name: Allow hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -73,18 +111,21 @@ jobs:
           pip install --quiet -r qa/requirements.txt
       - name: Use the app
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          QA_PKG: ${{ needs.build.outputs.package }}
+          QA_OUT: ../qa-out
         with:
-          api-level: ${{ matrix.api }}
-          target: ${{ matrix.target }}
-          arch: ${{ matrix.arch }}
-          profile: ${{ matrix.profile }}
+          api-level: ${{ matrix.job.api }}
+          target: ${{ matrix.job.target }}
+          arch: ${{ matrix.job.arch }}
+          profile: ${{ matrix.job.profile }}
           ram-size: 3072M
           heap-size: 512M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            adb install -r app-qa.apk
-            cd qa && QA_OUT=../qa-out python3 walkthrough.py ${{ matrix.parts }}
+            adb install -r app-under-test.apk
+            cd qa && python3 walkthrough.py ${{ matrix.job.parts }}
       - name: Shrink the screenshots
         if: always()
         run: |
@@ -103,13 +144,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: api${{ matrix.api }}-${{ strategy.job-index }}
+          name: api${{ matrix.job.api }}-${{ strategy.job-index }}
           path: qa-out/
-          retention-days: 7
+          retention-days: 14
 
   publish:
-    needs: emulator
-    if: always() && needs.build.result != 'skipped' && needs.emulator.result != 'skipped'
+    needs: [build, emulator]
+    if: always() && needs.build.result == 'success' && needs.emulator.result != 'skipped'
     name: Publish screenshots to a scratch branch
     runs-on: ubuntu-latest
     permissions:

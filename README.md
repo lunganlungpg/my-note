@@ -1,62 +1,93 @@
-<h1 align="center">✍️ LiveMaths Note</h1>
-
-<p align="center"><b>Write maths by hand. Draw an equals sign. Watch the answer appear in your own notebook.</b></p>
+<p align="center"><img src="docs/images/banner.svg" alt="LiveMaths Note: write 7 × 8 = by hand and 56 appears beside it" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/lunganlungpg/my-note/releases/latest"><img src="https://img.shields.io/github/v/release/lunganlungpg/my-note?label=APK&color=2E7D32" alt="Latest APK release" /></a>
-  <a href="https://github.com/lunganlungpg/my-note/actions/workflows/ci.yml"><img src="https://github.com/lunganlungpg/my-note/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
-  <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 7.0+" />
-  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose" />
+  <a href="https://github.com/lunganlungpg/my-note/releases/latest"><img src="https://img.shields.io/github/v/release/lunganlungpg/my-note?label=APK&color=1D4ED8" alt="Latest release"></a>
+  <a href="https://github.com/lunganlungpg/my-note/actions/workflows/ci.yml"><img src="https://github.com/lunganlungpg/my-note/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 7.0 or later">
+  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
 </p>
 
-LiveMaths Note is an Android notebook for handwritten mathematics, with on-page math solving and an optional AI Studio for chat, image tools, and research.
+**LiveMaths Note is an Android notebook for handwritten maths.** Write a sum with your finger or a pen, finish it with `=`, and the answer appears beside it.
 
-```text
-   2 + 3 =  5          d/dx x² + 2 =  2x          | A | =  -2
-   ‾‾‾‾‾‾‾‾‾‾          ‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾          ‾‾‾‾‾‾‾‾‾‾
-   your ink   the app's ink, right next to it, in your notebook
+**[Download the APK](https://github.com/lunganlungpg/my-note/releases/latest)** · [What's new](CHANGELOG.md) · [How the maths works](docs/mathematics.md)
+
+<p align="center">
+  <img src="docs/images/page.jpg" width="24%" alt="A page of handwritten sums with their answers">
+  <img src="docs/images/calculator.jpg" width="24%" alt="The calculator opens below the page">
+  <img src="docs/images/graph.jpg" width="24%" alt="Two curves in the graphing calculator">
+  <img src="docs/images/dark.jpg" width="24%" alt="The same page in dark mode">
+</p>
+<p align="center"><img src="docs/images/tablet.jpg" width="97%" alt="On a tablet the maths tools open beside the page"></p>
+
+## What it does
+
+| | |
+|---|---|
+| **Answers in place** | The app finds your equals sign, reads the line and writes the answer next to it. Whatever the phone can work out itself is checked there, and a wrong answer is corrected. |
+| **Nearly all page** | Full screen, right up to the camera. Toolbars step aside when the pen comes near, and one tap hides them all. |
+| **Fits every screen** | Phones upright or sideways, tablets, foldables, split screen, large text, light and dark. |
+| **Maths without internet** | Exact calculator, equations with their working, graphs, derivatives and integrals, matrices, statistics, unit conversion. |
+| **Notes you can't lose** | Saved while you write, undo for everything, 30 days in *Recently deleted*, backups to one file, PDF export. |
+| **An assistant, if you want one** | Ask about the page you have open, get diagrams, or a short report with its sources. |
+
+## Install
+
+1. On your phone, open the [latest release](https://github.com/lunganlungpg/my-note/releases/latest) and tap **LiveMathsNote-….apk**.
+2. Android asks whether your browser may install apps. Allow it, then tap **Install**.
+3. Open the app, tap **Add a free key** and follow the three steps. Reading handwriting needs a key from an AI service; Google's is free.
+
+> [!IMPORTANT]
+> **Coming from version 7 or older?** Version 8 installs beside the old app. It can't open the old notes, so save the ones you want as PDF in the old app before you uninstall it. From version 8 on, updates install over each other and keep your notes.
+
+| Needs internet and a key | Works anywhere |
+|---|---|
+| Reading handwriting, the assistant | Writing, notes, calendar, all maths tools, PDF, backups |
+
+**Privacy.** Notes stay on your phone. When you ask for an answer, a picture of that equation goes to the AI service you chose, and nowhere else. Keys are encrypted with the phone's own key store. There are no ads and no tracking.
+
+## How an answer appears
+
+```mermaid
+flowchart LR
+    pen([Pen or finger]) --> ink[Strokes]
+    ink --> eq{Is this an<br/>equals sign?}
+    eq -- no --> page[(Page)]
+    eq -- yes --> group[Collect the ink<br/>that belongs to it]
+    group --> picture[Small picture]
+    picture --> ai[[AI model reads it]]
+    ai --> check{Can the phone<br/>recompute it?}
+    check -- yes --> fix[Tick it or correct it]
+    check -- no --> show[Show it as a suggestion]
+    fix --> page
+    show --> page
 ```
 
-## At a glance
+Finding the equals sign is plain geometry and happens on the phone. With $u$ the size of a density-independent pixel at the current zoom, two nearly straight strokes with lengths $L_1, L_2$, directions $\theta_1, \theta_2$, distance $g$ across and shift $s$ along them count as an equals sign when
 
-- **Write and organize:** draw with a finger or stylus, keep notes in searchable multi-page notebooks, and use pen, highlighter, eraser, lasso, undo, and redo tools. Palm rejection lets you rest your hand on the screen while writing with a stylus.
-- **Daily notes and calendar:** open today's note in one tap, browse notes by date on a month calendar, and keep a writing streak.
-- **Work through math:** automatically detect handwritten equations and place solutions on the page. Supports vertical equals signs and column-style working.
-- **Graph and convert:** plot equations (including ones taken from your handwriting) in the graphing calculator, and convert units and currencies with live exchange rates that keep working offline from a cache.
-- **Make it yours:** choose paper styles and add calligraphy using built-in or custom handwriting fonts.
-- **Use AI when you need it:** open Chat, Image Studio, or Deep Research. Connect a provider API key in Settings; supported providers include Gemini, Groq, OpenRouter, OpenAI, Claude, and Grok.
-- **Take your work with you:** export the current page or a whole notebook as a PDF, preserving handwriting and page layout.
-- **Keep notes on-device:** notebooks are stored locally. Internet access and a provider API key are needed for online AI features; provider usage charges may apply.
+$$
+|\theta_1-\theta_2|\le 26^\circ,\qquad \frac{\min(L_1,L_2)}{\max(L_1,L_2)}\ge 0.3,\qquad 2.4\,u\le g\le\max(1.25\,L_{\max},\,20\,u),\qquad s\le\max(0.76\,L_{\max},\,10\,u)
+$$
 
-## Try these in your first five minutes
+and nothing crosses or joins them, which rules out `+`, `≠`, `F`, `E`, table lines and double underlines. The [maths notes](docs/mathematics.md) cover this, the exact arithmetic, numerical integration, root finding and the statistics.
 
-0. **Paste an AI provider key in Settings.** On-page solving sends the handwriting near an equals sign to your chosen model to read and solve it. The notebook, calendar, graphing and converter all work without one.
-1. **Write `12 × 7 =`** with your finger and pause. The answer lands next to the equals sign.
-2. **Draw a 2 × 2 matrix in brackets** and call it `A`, then write `|A| =` underneath to get the determinant.
-3. **Open the graphing calculator and type `y = x^(1/3)`.** Cube roots of negative numbers are real, so you get the full S-shaped curve, not half of one. Then try `x^2 + y^2 = 9` for a circle, or `y = a·sin(kx)` and drag the `a` and `k` sliders.
-4. **Convert `350 °F` to °C** before your oven ruins dinner, or check today's currency rates (they keep working offline from the last download).
-5. **Tap today's date** on the calendar to start a daily note and begin a writing streak. Don't break it.
-6. **Export the page as a PDF** and hand in homework that still looks handwritten, because it is.
+## For developers
 
-## Under the hood
+```bash
+git clone https://github.com/lunganlungpg/my-note.git && cd my-note
+keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+  -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
 
-| Piece | What it does |
+You need JDK 21 and the Android SDK (platform 36); [Android Studio](https://developer.android.com/studio) brings both. All library versions are pinned in [`gradle/libs.versions.toml`](gradle/libs.versions.toml).
+
+| Read | About |
 |---|---|
-| `math/EqualsSignDetector.kt`, `StrokeClusterer.kt` | Finds the equals signs in your strokes (horizontal or vertical) and groups the ink that belongs to each equation |
-| `graphing/MathExpressionEvaluator.kt` | A hand-written recursive-descent parser: implicit multiplication (`2x`, `(x+1)(x-1)`), `|x|`, `√`, `π`, LaTeX fractions, implicit curves and live parameters |
-| `converter/` | Unit conversion engine plus a cached currency-rate repository |
-| `ai/` | Multi-provider REST clients with automatic failover between your configured models |
-| `export/NotePdfExporter.kt` | Renders pages, ink and layout into a PDF |
-| `data/local/` | Room database: notebooks stay on your device |
+| [docs/architecture.md](docs/architecture.md) | How the code is organised |
+| [docs/mathematics.md](docs/mathematics.md) | Methods, assumptions and limits |
+| [docs/testing.md](docs/testing.md) | Unit tests, and the app used on real Android systems |
+| [signing/README.md](signing/README.md) | Publishing a new version |
 
-Unit and Robolectric tests live in [`app/src/test`](app/src/test/java/com/example) and run on every push in [CI](.github/workflows/ci.yml), which also builds a debug APK. Pushing a `v*` tag builds the release APK and attaches it to a GitHub release.
+## Licence
 
-## Download
-
-Get the **LiveMaths Note 7.0.2 APK** from the [v7.0.2 release](https://github.com/lunganlungpg/my-note/releases/tag/v7.0.2). Download `app-release.apk` for normal installation. Android may ask you to allow installation from your browser or file manager.
-
-**Requirements:** Android 7.0 (API 24) or newer. AI features require an internet connection and your own API key.
-
-## Build from source
-
-Open this project in [Android Studio](https://developer.android.com/studio), allow Gradle sync to finish, then build and run the `app` configuration on an Android device or emulator. Keep API keys out of source control; use the repository's `.env.example` as a reference for local configuration.
+This repository has no licence file yet, so all rights are reserved. The bundled fonts are under the [SIL Open Font License](docs/font-licences.md).

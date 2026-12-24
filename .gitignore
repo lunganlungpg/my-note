@@ -18,3 +18,7 @@ local.properties
 debug.keystore
 __pycache__/
 qa-out/
+# Signing keys and passwords never belong in the repository
+*.p12
+*.jks
+*.keystore

@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import time
+import zipfile
 
 import fake_ai
 import ink
@@ -596,6 +597,109 @@ def part_safety():
     shot("73_library_dense")
 
 
+def part_drawing():
+    """Every way to put something on the page, in one picture each."""
+    log("== drawing")
+    fresh()
+    back(1.2)
+    tap("new_note_button", wait=1.8)
+    draw("7 x 8 =", W * 0.08, H * 0.2, W * 0.075)
+    tap("tool_highlighter")
+    line(W * 0.06, H * 0.215, W * 0.5, H * 0.215, 500)
+    tap("tool_pen")
+    tap("tool_pen", wait=1.0)
+    tap("pen_type_calligraphy", wait=0.6)
+    tap("panel_close")
+    wave = [(W * (0.1 + 0.02 * i), H * 0.36 + W * 0.05 * (1 if i % 4 in (1, 2) else -1)) for i in range(38)]
+    if API >= 30:
+        path(wave)
+    else:
+        line(*wave[0], *wave[-1], 400)
+    time.sleep(1.0)
+    shot("60_pens")
+    tap("more_button", wait=1.0)
+    tap(desc="Zoom in", wait=0.5); tap(desc="Zoom in", wait=0.5); tap(desc="Zoom in", wait=0.5)
+    back()
+    shot("61_zoomed_in")
+    tap("more_button", wait=1.0)
+    tap(text="%", wait=0.6)
+    tap(text="Dots", wait=0.6)
+    back()
+    shot("62_dots")
+    expect("the drawing is on the page", "blank" not in page_text(), page_text())
+    back(1.2)
+    tap("library_menu"); tap(text="Settings", wait=1.4)
+    for _ in range(4):
+        if find(tag="open_font_studio"):
+            break
+        line(W * 0.5, H * 0.8, W * 0.5, H * 0.3, 300); time.sleep(0.6)
+    tap("open_font_studio", wait=1.5)
+    shot("63_fonts")
+    tap("draw_new_font", wait=1.2)
+    pad = find(tag="letter_pad")
+    if expect("letters can be drawn", pad):
+        left, top, right, bottom = pad.box
+        w, h = right - left, bottom - top
+        for _ in range(3):
+            line(left + w * 0.3, top + h * 0.75, left + w * 0.5, top + h * 0.25, 250)
+            line(left + w * 0.5, top + h * 0.25, left + w * 0.7, top + h * 0.75, 250)
+            line(left + w * 0.38, top + h * 0.55, left + w * 0.62, top + h * 0.55, 250)
+            shot("64_letter")
+            tap("next_letter", wait=0.6)
+        tap("save_font", wait=1.5)
+        shot("65_font_saved")
+        expect("the font is saved", find(tag="saved_font"))
+
+
+def pull(pattern):
+    """Copies the newest matching file from the phone's Downloads. @return its path here, or None."""
+    names = [n for n in sh(f"ls -t /sdcard/Download/").split("\n") if re.search(pattern, n)]
+    if not names:
+        return None
+    target = os.path.join(OUT, re.sub(r"[^A-Za-z0-9._-]", "_", names[0].strip()))
+    adb("pull", f"/sdcard/Download/{names[0].strip()}", target)
+    return target
+
+
+def part_files():
+    """Saving through Android's own file dialogs."""
+    log("== files")
+    restore(showcase_notes())
+    tap("more_button", wait=1.0)
+    tap("export_pdf_button", wait=1.2)
+    shot("90_export")
+    tap("export_save", wait=4.0)
+    shot("91_save_dialog")
+    tap("button1", wait=4.0)
+    pdf = pull(r"\.pdf$")
+    data = open(pdf, "rb").read() if pdf else b""
+    expect("a PDF is saved", data.startswith(b"%PDF") and len(data) > 5_000, f"{pdf} {len(data)} bytes")
+    expect("the app says so", find(text="Saved") or find(tag="math_ink_canvas"))
+
+    back(1.5) if not find(tag="library_screen") else None
+    tap("library_menu", wait=1.0)
+    tap("library_backup", wait=4.0)
+    tap("button1", wait=4.0)
+    shot("92_backup_saved")
+    archive = pull(r"\.zip$")
+    titles = []
+    if archive:
+        with zipfile.ZipFile(archive) as content:
+            titles = [n["title"] for n in json.loads(content.read("backup.json"))["notes"]]
+    expect("a backup is saved with every note in it", {"Homework", "Quadratics", "Dense page"} <= set(titles), titles)
+    # Lose a note, then get it back from the file
+    before = len([n for n in nodes() if n.id.endswith("note_card")])
+    tap("note_card_menu", wait=0.8)
+    tap(text="Delete", wait=1.2)
+    tap("library_menu", wait=1.0)
+    tap("library_restore", wait=4.0)
+    shot("93_open_dialog")
+    tap(text=".zip", wait=5.0)
+    shot("94_restored")
+    after = len([n for n in nodes() if n.id.endswith("note_card")])
+    expect("a deleted note comes back from the backup", before and after == before, f"{before} notes before, {after} after")
+
+
 def part_monkey():
     """Thousands of random taps, swipes, rotations and keys. Nothing a person does by accident may crash the app."""
     log("== random use")
@@ -632,6 +736,7 @@ log("device", W, H, "android", API, sh("wm density").strip())
 parts = {
     "first_use": part_first_use, "solving": part_solving, "tools": part_tools, "maths": part_maths,
     "other_screens": part_other_screens, "looks": part_looks, "sizes": part_sizes, "safety": part_safety, "monkey": part_monkey,
+    "drawing": part_drawing, "files": part_files,
 }
 for name, part in parts.items():
     if not PARTS or name in PARTS:
