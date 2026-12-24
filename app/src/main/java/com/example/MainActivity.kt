@@ -14,6 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -109,7 +112,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             LiveMathsNoteTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+                @OptIn(ExperimentalComposeUiApi::class)
+                Surface(modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                     LiveMathsAppRoot(
                         canvasViewModel = canvasViewModel,
                         libraryViewModel = libraryViewModel,
