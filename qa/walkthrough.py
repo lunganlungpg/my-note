@@ -823,7 +823,9 @@ def part_files():
     press("Restore a backup", wait=4.0)
     choose_downloads()
     shot("93_open_dialog")
-    tap(text=".zip", wait=5.0)
+    for _ in range(3):  # Android 7 can take the first tap as choosing the file, not opening it
+        if find(text=".zip"):
+            tap(text=".zip", wait=4.0)
     shot("94_restored")
     after = len([n for n in nodes() if n.id.endswith("note_card")])
     expect("a deleted note comes back from the backup", before and after == before, f"{before} notes before, {after} after")
